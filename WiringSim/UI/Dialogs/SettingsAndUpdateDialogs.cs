@@ -43,6 +43,7 @@ public sealed class SettingsDialog : Window
         SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
 
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         var root = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
 
@@ -71,8 +72,9 @@ public sealed class SettingsDialog : Window
         _langCombo.SelectionChanged += OnLanguageSelectionChanged;
         root.Children.Add(_langCombo);
 
-        // 3. URL Kiểm tra cập nhật (GitHub Releases API)
-        root.Children.Add(CreateFieldLabel("Str.Settings.UpdateUrlLabel"));
+        bool isStoreBuild = UpdateService.IsRunningAsUwpOrMsix();
+
+        // 3. URL Kiểm tra cập nhật (GitHub Releases API) — ẩn trên bản Microsoft Store (MSIX)
         _urlBox = new TextBox
         {
             Text = string.IsNullOrWhiteSpace(settings.UpdateFeedUrl) ? UpdateService.DefaultApiUrl : settings.UpdateFeedUrl,
@@ -85,7 +87,11 @@ public sealed class SettingsDialog : Window
         _urlBox.SetResourceReference(TextBox.ForegroundProperty, "TextPrimaryBrush");
         _urlBox.SetResourceReference(TextBox.CaretBrushProperty, "TextPrimaryBrush");
         _urlBox.SetResourceReference(TextBox.BorderBrushProperty, "ButtonBorderBrush");
-        root.Children.Add(_urlBox);
+        if (!isStoreBuild)
+        {
+            root.Children.Add(CreateFieldLabel("Str.Settings.UpdateUrlLabel"));
+            root.Children.Add(_urlBox);
+        }
 
         // Hàng nút phía dưới
         var footer = new DockPanel();
@@ -94,6 +100,12 @@ public sealed class SettingsDialog : Window
         btnCheckUpdate.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
         btnCheckUpdate.Click += (_, _) =>
         {
+            if (isStoreBuild)
+            {
+                UpdateService.OpenMicrosoftStorePage();
+                return;
+            }
+
             _settings.UpdateFeedUrl = _urlBox.Text.Trim();
             AppSettingsStore.Save(_settings);
             new UpdateDialog(this, _settings, preloadedResult: null, prepareForUpdateExit: _prepareForUpdateExit).ShowDialog();
@@ -107,7 +119,10 @@ public sealed class SettingsDialog : Window
         btnClose.SetResourceReference(BorderBrushProperty, "AccentCyanBrush");
         btnClose.Click += (_, _) =>
         {
-            _settings.UpdateFeedUrl = _urlBox.Text.Trim();
+            if (!isStoreBuild)
+            {
+                _settings.UpdateFeedUrl = _urlBox.Text.Trim();
+            }
             AppSettingsStore.Save(_settings);
             Close();
         };
@@ -243,6 +258,7 @@ public sealed class UpdateDialog : Window
         SetResourceReference(BackgroundProperty, "SurfaceBgBrush");
         SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         var root = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
 
@@ -511,6 +527,12 @@ public sealed class UpdateDialog : Window
 
     private async Task DownloadAndInstallAsync()
     {
+        if (UpdateService.IsRunningAsUwpOrMsix())
+        {
+            UpdateService.OpenMicrosoftStorePage();
+            return;
+        }
+
         if (_isDownloading || _lastResult is null) return;
 
         var (assetUrl, fileName, isSetupInstaller) = UpdateService.SelectPreferredAsset(_lastResult);
@@ -630,6 +652,7 @@ public sealed class ConfirmSaveDialog : Window
         SetResourceReference(BackgroundProperty, "SurfaceBgBrush");
         SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         var root = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
 

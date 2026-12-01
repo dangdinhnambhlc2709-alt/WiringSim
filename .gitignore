@@ -2,6 +2,9 @@
 bin/
 obj/
 publish/
+publish_msix/
+.tools/
+*.msix
 *.user
 *.suo
 *.cache

@@ -20,6 +20,8 @@ public partial class PlcCalculateDialog : Window
     public PlcCalculateDialog(string currentDataType, string currentExpression)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         SelectedDataType = string.IsNullOrWhiteSpace(currentDataType) ? "Real" : currentDataType;
         ExpressionText = string.IsNullOrWhiteSpace(currentExpression) ? "IN1 + IN2" : currentExpression;

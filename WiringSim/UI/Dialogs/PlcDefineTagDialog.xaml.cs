@@ -21,6 +21,8 @@ public partial class PlcDefineTagDialog : Window
     public PlcDefineTagDialog(PlcProgramModel program, string suggestedName, string suggestedAddress, string suggestedType)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
         _program = program;
 
         TagName = PlcAddressHelper.StripQuotes(suggestedName);

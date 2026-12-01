@@ -4,11 +4,11 @@
         xmlns:controls="clr-namespace:WiringSim.UI.Controls"
         Title="WiringSim"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="1520"
-        Height="900"
-        MinWidth="1160"
-        MinHeight="700"
-        WindowStartupLocation="CenterScreen"
+        Width="1360"
+        Height="820"
+        MinWidth="760"
+        MinHeight="520"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="False"
         Background="{DynamicResource AppBgBrush}"
@@ -51,69 +51,24 @@
                     BorderThickness="0,0,0,1"
                     CornerRadius="7,7,0,0">
                 <DockPanel LastChildFill="True">
-                    <!-- Logo Vector + Tên ứng dụng ngắn gọn "WiringSim" + Tên dự án đang mở -->
-                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <Border Background="{DynamicResource AccentBlueBrush}" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
-                            <Path Data="M11,2 L4,12 H10 L9,20 L16,10 H10 Z"
-                                  Fill="White"
-                                  Stretch="Uniform"
-                                  Margin="4" />
-                        </Border>
-                        <TextBlock Text="{DynamicResource Str.App.Title}"
-                                   FontSize="13.5"
-                                   FontWeight="Bold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   VerticalAlignment="Center" />
-                        <Border Background="{DynamicResource SubtleSurfaceBrush}"
-                                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="6,1.5"
-                                Margin="8,0,0,0"
-                                VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtAppVersionBadge"
-                                       Text="v1.3.2_Release"
-                                       FontSize="10"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource AccentCyanBrush}" />
-                        </Border>
-                        <TextBlock Text="•"
-                                   Margin="9,0"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   VerticalAlignment="Center" />
-                        <TextBlock x:Name="TxtProjectName"
-                                   Text="{DynamicResource Str.Project.Untitled}"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-
-                    <!-- Cụm nút Cài đặt + Kiểm tra cập nhật + 3 nút điều khiển cửa sổ -->
+                    <!-- Cụm nút Cài đặt + Cập nhật (Icon-only) + 3 nút điều khiển cửa sổ cố định bên phải -->
                     <StackPanel DockPanel.Dock="Right"
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
 
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="9,4"
-                                Margin="0,0,6,0"
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
+                                Margin="0,0,5,0"
                                 Click="OnOpenSettingsClick"
                                 ToolTip="{DynamicResource Str.TitleBar.Settings}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="⚙ " />
-                                <TextBlock Text="{DynamicResource Str.TitleBar.Settings}" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Settings}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
 
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="9,4"
-                                Margin="0,0,10,0"
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
+                                Margin="0,0,8,0"
                                 Click="OnOpenUpdatesClick"
                                 ToolTip="{DynamicResource Str.TitleBar.Updates}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="↻ " />
-                                <TextBlock Text="{DynamicResource Str.TitleBar.Updates}" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Update}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
 
                         <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="0,0,4,0" />
@@ -133,180 +88,211 @@
                                 ToolTip="{DynamicResource Str.TitleBar.Close}" />
                     </StackPanel>
 
-                    <!-- Vùng trống kéo cửa sổ -->
-                    <Grid Background="Transparent" />
+                    <!-- Logo Vector + Tên ứng dụng ngắn gọn "WiringSim" + Tên dự án đang mở (tự cắt dấu ... khi màn hình hẹp) -->
+                    <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="12,0,8,0">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource AccentBlueBrush}" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
+                                <Path Data="M11,2 L4,12 H10 L9,20 L16,10 H10 Z"
+                                      Fill="White"
+                                      Stretch="Uniform"
+                                      Margin="4" />
+                            </Border>
+                            <TextBlock Text="{DynamicResource Str.App.Title}"
+                                       FontSize="13.5"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Border Background="{DynamicResource SubtleSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="6,1.5"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtAppVersionBadge"
+                                           Text="v1.3.4_Release"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentCyanBrush}" />
+                            </Border>
+                            <TextBlock Text="•"
+                                       Margin="9,0"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="TxtProjectName"
+                                   Text="{DynamicResource Str.Project.Untitled}"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
                 </DockPanel>
             </Border>
 
             <!-- =================================================================== -->
-            <!-- 1. TOP TOOLBAR 1 HÀNG DUY NHẤT (GRID TỰ CO GIÃN KHÔNG RỚT DÒNG)     -->
+            <!-- 1. TOP TOOLBAR ICON-ONLY + THANH TRƯỢT NGANG MẢNH DÙNG CHUNG        -->
             <!-- =================================================================== -->
             <Border Grid.Row="1"
                     Background="{DynamicResource ToolbarBgBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="8,5">
-                <Grid x:Name="TopToolbarGrid" Height="34">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- TRÁI: NHÓM 1 (TỆP) + NHÓM 2 (THAO TÁC) -->
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                    Padding="8,4,8,2">
+                <controls:HorizontalScrollToolbar>
+                    <StackPanel x:Name="TopToolbarPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,2">
+                        <!-- NHÓM 1: TỆP & MẠCH MẪU (ICON-ONLY + TOOLTIP 1s) -->
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnNewCircuitClick"
                                 Margin="0,0,4,0"
                                 ToolTip="{DynamicResource Str.Toolbar.NewTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="📄" />
-                                <TextBlock x:Name="TxtBtnNew" Text="{DynamicResource Str.Toolbar.New}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.NewFile}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnOpenJsonClick"
                                 Margin="0,0,4,0"
                                 ToolTip="{DynamicResource Str.Toolbar.OpenTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="📂" />
-                                <TextBlock x:Name="TxtBtnOpen" Text="{DynamicResource Str.Toolbar.Open}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.OpenFolder}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnSaveJsonClick"
                                 Margin="0,0,4,0"
                                 ToolTip="{DynamicResource Str.Toolbar.SaveTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="💾" />
-                                <TextBlock x:Name="TxtBtnSave" Text="{DynamicResource Str.Toolbar.Save}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Save}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
-                        <Button Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                        <Button Style="{StaticResource IconToolbarButtonStyle}"
                                 BorderBrush="{DynamicResource AccentBlueBrush}"
                                 Click="OnPresetMenuButtonClick"
                                 ToolTip="{DynamicResource Str.Toolbar.PresetsTip}">
                             <Button.ContextMenu>
                                 <ContextMenu x:Name="PresetContextMenu" />
                             </Button.ContextMenu>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="📐" />
-                                <TextBlock Text="{DynamicResource Str.Toolbar.Presets}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Presets}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentCyanBrush}" />
                         </Button>
 
-                        <Rectangle Width="1" Height="20" Fill="{DynamicResource DividerBrush}" Margin="7,0" />
+                        <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="8,0" />
 
+                        <!-- NHÓM 2: HOÀN TÁC / LÀM LẠI / XÓA (ICON-ONLY) -->
                         <Button x:Name="BtnUndo"
-                                Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                                Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnUndoClick"
                                 IsEnabled="False"
                                 Margin="0,0,4,0"
                                 ToolTip="{DynamicResource Str.Toolbar.UndoTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="↩" />
-                                <TextBlock x:Name="TxtBtnUndo" Text="{DynamicResource Str.Toolbar.Undo}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Undo}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
                         <Button x:Name="BtnRedo"
-                                Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                                Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnRedoClick"
                                 IsEnabled="False"
                                 Margin="0,0,4,0"
                                 ToolTip="{DynamicResource Str.Toolbar.RedoTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="↪" />
-                                <TextBlock x:Name="TxtBtnRedo" Text="{DynamicResource Str.Toolbar.Redo}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Redo}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
                         <Button x:Name="BtnDeleteSelected"
-                                Style="{StaticResource DangerToolbarButtonStyle}"
-                                Padding="8,4"
+                                Style="{StaticResource DangerIconToolbarButtonStyle}"
                                 Click="OnDeleteSelectedClick"
                                 IsEnabled="False"
                                 ToolTip="{DynamicResource Str.Toolbar.DeleteTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="🗑" />
-                                <TextBlock x:Name="TxtBtnDelete" Text="{DynamicResource Str.Toolbar.Delete}" Margin="4,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Delete}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
-                    </StackPanel>
 
-                    <!-- GIỮA: NHÓM 3 (KIỂU DÂY & 5 MÀU TIÊU CHUẨN) -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <Rectangle Width="1" Height="20" Fill="{DynamicResource DividerBrush}" Margin="6,0" />
+                        <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="8,0" />
 
+                        <!-- NHÓM 3: KIỂU DÂY (ICON) + CỠ DÂY & MÀU DÂY (GIỮ NHÃN NGẮN) -->
                         <Button x:Name="BtnWireStyle"
-                                Style="{StaticResource ToolbarButtonStyle}"
-                                Padding="8,4"
+                                Style="{StaticResource IconToolbarButtonStyle}"
                                 Click="OnToggleWireStyleClick"
-                                Margin="0,0,5,0"
-                                Content="{DynamicResource Str.Toolbar.WireOrthogonal}"
-                                ToolTip="{DynamicResource Str.Toolbar.WireStyleTip}" />
-
-                        <RadioButton x:Name="RbWireRed" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" IsChecked="True" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullRed}" Content="{DynamicResource Str.Wire.Red}">
-                            <RadioButton.Tag><SolidColorBrush Color="#EF4444" /></RadioButton.Tag>
-                        </RadioButton>
-                        <RadioButton x:Name="RbWireYellow" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullYellow}" Content="{DynamicResource Str.Wire.Yellow}">
-                            <RadioButton.Tag><SolidColorBrush Color="#EAB308" /></RadioButton.Tag>
-                        </RadioButton>
-                        <RadioButton x:Name="RbWireBlue" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullBlue}" Content="{DynamicResource Str.Wire.Blue}">
-                            <RadioButton.Tag><SolidColorBrush Color="#3B82F6" /></RadioButton.Tag>
-                        </RadioButton>
-                        <RadioButton x:Name="RbWireBlack" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullBlack}" Content="{DynamicResource Str.Wire.Black}">
-                            <RadioButton.Tag><SolidColorBrush Color="#475569" /></RadioButton.Tag>
-                        </RadioButton>
-                        <RadioButton x:Name="RbWireGreen" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullGreen}" Content="{DynamicResource Str.Wire.Green}">
-                            <RadioButton.Tag><SolidColorBrush Color="#22C55E" /></RadioButton.Tag>
-                        </RadioButton>
-                    </StackPanel>
-
-                    <!-- PHẢI: NHÓM 4 (CHẾ ĐỘ THIẾT KẾ / MÔ PHỎNG + MỞ CỬA SỔ PLC LADDER) -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Rectangle Width="1" Height="20" Fill="{DynamicResource DividerBrush}" Margin="6,0" />
+                                Margin="0,0,6,0"
+                                ToolTip="{DynamicResource Str.Toolbar.WireStyleTip}">
+                            <Path x:Name="IconWireStylePath" Data="{StaticResource Icon.WireOrtho}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentCyanBrush}" />
+                        </Button>
 
                         <Border Background="{DynamicResource SubtleSurfaceBrush}"
                                 BorderBrush="{DynamicResource ButtonBorderBrush}"
                                 BorderThickness="1"
-                                CornerRadius="7"
-                                Padding="2.5">
+                                CornerRadius="6"
+                                Padding="2"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="RbDesignMode"
-                                             GroupName="AppModeGroup"
+                                <RadioButton x:Name="RbWireControl"
+                                             GroupName="WireGaugeGroup"
                                              Style="{StaticResource ModeSwitchRadioStyle}"
                                              Tag="#0284C7"
                                              IsChecked="True"
+                                             Padding="7,3"
+                                             FontSize="10.5"
+                                             Checked="OnWireGaugeChecked"
+                                             Content="{DynamicResource Str.Wire.GaugeControl}"
+                                             ToolTip="{DynamicResource Str.Wire.GaugeControlTip}" />
+                                <RadioButton x:Name="RbWirePower"
+                                             GroupName="WireGaugeGroup"
+                                             Style="{StaticResource ModeSwitchRadioStyle}"
+                                             Tag="#D97706"
+                                             Padding="7,3"
+                                             FontSize="10.5"
+                                             Checked="OnWireGaugeChecked"
+                                             Content="{DynamicResource Str.Wire.GaugePower}"
+                                             ToolTip="{DynamicResource Str.Wire.GaugePowerTip}" />
+                            </StackPanel>
+                        </Border>
+
+                        <RadioButton x:Name="RbWireRed" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" IsChecked="True" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullRed}" Content="L1">
+                            <RadioButton.Tag><SolidColorBrush Color="#EF4444" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbWireYellow" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullYellow}" Content="L2">
+                            <RadioButton.Tag><SolidColorBrush Color="#EAB308" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbWireBlue" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullBlue}" Content="L3">
+                            <RadioButton.Tag><SolidColorBrush Color="#3B82F6" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbWireBlack" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullBlack}" Content="N">
+                            <RadioButton.Tag><SolidColorBrush Color="#475569" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbWireGreen" GroupName="WireColorGroup" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" ToolTip="{DynamicResource Str.Wire.FullGreen}" Content="PE">
+                            <RadioButton.Tag><SolidColorBrush Color="#22C55E" /></RadioButton.Tag>
+                        </RadioButton>
+
+                        <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="8,0" />
+
+                        <!-- NHÓM 4: CHẾ ĐỘ THIẾT KẾ / MÔ PHỎNG & MỞ PLC LADDER (ICON-ONLY) -->
+                        <Border Background="{DynamicResource SubtleSurfaceBrush}"
+                                BorderBrush="{DynamicResource ButtonBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="2"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="RbDesignMode"
+                                             GroupName="AppModeGroup"
+                                             Style="{StaticResource IconModeRadioStyle}"
+                                             Tag="#0284C7"
+                                             IsChecked="True"
                                              Checked="OnModeRadioChecked"
-                                             Content="{DynamicResource Str.Mode.Design}" />
+                                             ToolTip="{DynamicResource Str.Mode.Design}">
+                                    <Path Data="{StaticResource Icon.Design}" Style="{StaticResource ToolbarIconPathStyle}" />
+                                </RadioButton>
                                 <RadioButton x:Name="RbSimulationMode"
                                              GroupName="AppModeGroup"
-                                             Style="{StaticResource ModeSwitchRadioStyle}"
+                                             Style="{StaticResource IconModeRadioStyle}"
                                              Tag="#059669"
                                              Checked="OnModeRadioChecked"
-                                             Content="{DynamicResource Str.Mode.Simulate}" />
+                                             ToolTip="{DynamicResource Str.Mode.Simulate}">
+                                    <Path Data="{StaticResource Icon.Simulate}" Style="{StaticResource ToolbarIconPathStyle}" />
+                                </RadioButton>
                             </StackPanel>
                         </Border>
 
                         <Button x:Name="BtnTogglePlcLadder"
-                                Style="{StaticResource ToolbarButtonStyle}"
+                                Style="{StaticResource IconToolbarButtonStyle}"
                                 BorderBrush="#009999"
-                                Padding="8,4"
                                 Margin="6,0,0,0"
                                 Click="OnTogglePlcLadderClick"
                                 ToolTip="{DynamicResource Str.Toolbar.PlcLadderTip}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="💻" />
-                                <TextBlock x:Name="TxtBtnPlcLadder" Text="{DynamicResource Str.Plc.CompactBtn}" Margin="5,0,0,0" />
-                            </StackPanel>
+                            <Path Data="{StaticResource Icon.Plc}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#2DD4BF" />
                         </Button>
                     </StackPanel>
-                </Grid>
+                </controls:HorizontalScrollToolbar>
             </Border>
 
             <!-- =================================================================== -->

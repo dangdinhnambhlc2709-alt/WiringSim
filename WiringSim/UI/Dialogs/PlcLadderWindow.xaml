@@ -5,10 +5,10 @@
         Title="{DynamicResource Str.Plc.WindowTitle}"
         Icon="pack://application:,,,/Assets/app.ico"
         Width="1120"
-        Height="720"
+        Height="700"
         MinWidth="680"
         MinHeight="460"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="False"
         ShowInTaskbar="True"
@@ -44,18 +44,6 @@
                     BorderThickness="0,0,0,1"
                     CornerRadius="7,7,0,0">
                 <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <Border Background="#009999" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
-                            <TextBlock Text="PLC" FontSize="10" FontWeight="Bold" Foreground="White" />
-                        </Border>
-                        <TextBlock x:Name="TxtWindowHeader"
-                                   Text="{DynamicResource Str.Plc.WindowTitle}"
-                                   FontSize="12.5"
-                                   FontWeight="Bold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
-
                     <StackPanel DockPanel.Dock="Right"
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"
@@ -75,7 +63,18 @@
                                 ToolTip="{DynamicResource Str.Plc.HideEditorTip}" />
                     </StackPanel>
 
-                    <Grid Background="Transparent" />
+                    <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="12,0,8,0">
+                        <Border DockPanel.Dock="Left" Background="#009999" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="PLC" FontSize="10" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <TextBlock x:Name="TxtWindowHeader"
+                                   Text="{DynamicResource Str.Plc.WindowTitle}"
+                                   FontSize="12.5"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
                 </DockPanel>
             </Border>
 

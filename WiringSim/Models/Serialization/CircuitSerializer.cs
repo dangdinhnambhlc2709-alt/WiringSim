@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using WiringSim.Models.Enums;
 
@@ -42,6 +43,8 @@ public sealed class WireDto
     public string ToComponentId { get; set; } = string.Empty;
     public string ToTerminalId { get; set; } = string.Empty;
     public WireColorPreset ColorPreset { get; set; }
+    [JsonPropertyName("strokeWidth")]
+    public double? StrokeWidth { get; set; }
     public List<WaypointDto>? Waypoints { get; set; }
 }
 
@@ -102,6 +105,7 @@ public static class CircuitSerializer
                 ToComponentId = wire.TerminalB.Owner.Id,
                 ToTerminalId = wire.TerminalB.Id,
                 ColorPreset = wire.ColorPreset,
+                StrokeWidth = Math.Round(wire.StrokeWidth, 2),
                 Waypoints = wire.Waypoints.Count > 0
                     ? wire.Waypoints.Select(p => new WaypointDto { X = Math.Round(p.X, 1), Y = Math.Round(p.Y, 1) }).ToList()
                     : null
@@ -155,7 +159,10 @@ public static class CircuitSerializer
                 continue;
 
             var waypoints = wDto.Waypoints?.Select(wp => new Point(wp.X, wp.Y));
-            wires.Add(new WireModel(termA, termB, wDto.ColorPreset, waypoints));
+            double strokeWidth = wDto.StrokeWidth is > 0.5 and <= 8.0
+                ? wDto.StrokeWidth.Value
+                : WireModel.DefaultControlStrokeWidth;
+            wires.Add(new WireModel(termA, termB, wDto.ColorPreset, waypoints, strokeWidth));
         }
 
         return (components, wires, doc.Title);

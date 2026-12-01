@@ -995,4 +995,28 @@
     <sys:String x:Key="Str.Plc.StopOutZero">Reset to 0 (OFF)</sys:String>
     <sys:String x:Key="Str.Plc.StopOutFreeze">Freeze last value</sys:String>
 
+    <!-- Wire Gauge Upgrade (Control/Power) & 2 New PLC Presets -->
+    <sys:String x:Key="Str.Wire.GaugeControl">Ctrl 2px</sys:String>
+    <sys:String x:Key="Str.Wire.GaugePower">Pwr 4px</sys:String>
+    <sys:String x:Key="Str.Wire.GaugeControlTip">Control wire gauge (thin 2.0px) — for control circuits &amp; PLC signals</sys:String>
+    <sys:String x:Key="Str.Wire.GaugePowerTip">Power wire gauge (thick 4.0px) — for 3-phase power &amp; heavy loads</sys:String>
+    <sys:String x:Key="Str.Menu.WireChangeGauge">📏 Change Wire Gauge (Thickness)</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge15">1.5px — Extra Thin Signal</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge20">2.0px — Control Wire (Standard)</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge30">3.0px — Medium Load</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge40">4.0px — Power Wire (Thick)</sys:String>
+    <sys:String x:Key="Str.Status.WireDraftTip">Click empty space to lock corner (Tab: flip L-corner, Backspace: undo corner, ESC/Right-click: cancel) — Click destination terminal or wire body to connect.</sys:String>
+
+    <sys:String x:Key="Str.Preset6.Name">6. PLC: 3-Motor Sequential Start/Stop (RS + TON 5s + Overload)</sys:String>
+    <sys:String x:Key="Str.Preset6.Guide">Switch to [▶ Simulate] → Press START: M1 runs immediately, M2 after 5s, M3 after 5s. Press STOP: M3 stops immediately → M2 after 5s → M1 after 5s. Click [TEST] on OL1/OL2/OL3 thermal relay to trip the system and light the overload fault indicator!</sys:String>
+    <sys:String x:Key="Str.Preset7.Name">7. PLC: 1-Pole 40s Traffic Light (RS + 1 TON + Comparators)</sys:String>
+    <sys:String x:Key="Str.Preset7.Guide">Switch to [▶ Simulate] → Press START: 40s auto-repeating cycle using 1 self-resetting TON timer + comparators (&gt;=, &lt;, IN_RANGE): Green (0–15s) → Yellow (15–20s) → Red (20–40s). Press STOP to turn off all lights!</sys:String>
+
+    <sys:String x:Key="Str.Plc.ImportTiaTip">Import TIA Portal (.xml OB/FC/FB blocks &amp; PLC Tag Table .xlsx/.xml — multi-file supported)</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaTitle">Import TIA Portal Program &amp; Tag Table (.xml / .xlsx)</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaOk">📥 Imported TIA Portal: {0} block(s) ({1} networks), {2} tag(s).</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaFail">Failed to import TIA Portal file: {0}</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaWarnTitle">TIA Portal (.xml / .xlsx) Import Warnings</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaWarnIntro">Imported {0} block(s) ({1} networks) and {2} tag(s) with {3} warning(s):</sys:String>
+
 </ResourceDictionary>

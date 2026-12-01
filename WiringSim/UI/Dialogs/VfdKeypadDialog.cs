@@ -299,7 +299,13 @@ public sealed class VfdKeypadDialog : Window
         closeBtn.Click += (_, _) => Close();
         root.Children.Add(closeBtn);
 
-        Content = root;
+        Content = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = root
+        };
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _refreshTimer.Tick += (_, _) => RefreshDisplay();

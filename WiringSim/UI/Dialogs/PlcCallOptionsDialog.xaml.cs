@@ -22,6 +22,8 @@ public partial class PlcCallOptionsDialog : Window
     public PlcCallOptionsDialog(string instructionSymbol, string suggestedName, int autoDbNumber)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         _autoDbNumber = Math.Clamp(autoDbNumber, 1, 99);
         _suggestedName = string.IsNullOrWhiteSpace(suggestedName) ? $"IEC_Timer_0_DB" : suggestedName.Trim();

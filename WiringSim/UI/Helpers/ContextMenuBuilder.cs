@@ -207,7 +207,8 @@ public static class ContextMenuBuilder
         Action onRemoveNearestWaypoint,
         Action onResetAutoRoute,
         Action onDeleteWire,
-        Action? onStartBranchHere = null)
+        Action? onStartBranchHere = null,
+        Action<double>? onChangeStrokeWidth = null)
     {
         bool isDesign = currentMode == AppMode.Design;
         var menu = new ContextMenu();
@@ -240,6 +241,25 @@ public static class ContextMenuBuilder
             colorSub.Items.Add(CreateCheckOption(LocalizationManager.Get(key), wire.ColorPreset == preset, () => onChangeColor(preset)));
         }
         menu.Items.Add(colorSub);
+
+        if (onChangeStrokeWidth is not null)
+        {
+            var gaugeSub = CreateSubMenu(LocalizationManager.Get("Str.Menu.WireChangeGauge"));
+            gaugeSub.IsEnabled = isDesign;
+            (double Width, string Key)[] gauges =
+            [
+                (1.5, "Str.Menu.WireGauge15"),
+                (2.0, "Str.Menu.WireGauge20"),
+                (3.0, "Str.Menu.WireGauge30"),
+                (4.0, "Str.Menu.WireGauge40")
+            ];
+            foreach (var (w, key) in gauges)
+            {
+                double targetW = w;
+                gaugeSub.Items.Add(CreateCheckOption(LocalizationManager.Get(key), Math.Abs(wire.StrokeWidth - targetW) < 0.2, () => onChangeStrokeWidth(targetW)));
+            }
+            menu.Items.Add(gaugeSub);
+        }
 
         var addWp = CreateActionItem(LocalizationManager.Get("Str.Menu.WireAddWp"), onAddWaypointHere);
         addWp.IsEnabled = isDesign;

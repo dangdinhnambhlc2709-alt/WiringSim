@@ -26,6 +26,7 @@ public sealed class InputPromptDialog : Window
         SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
 
         SourceInitialized += (_, _) => ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
+        WiringSim.UI.Helpers.WindowChromeHelper.AttachDialogDpiClamp(this);
 
         var root = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
 

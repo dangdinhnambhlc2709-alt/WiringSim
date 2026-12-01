@@ -357,8 +357,8 @@ public partial class PlcLadderEditorControl
         var border = new Border
         {
             Padding = new Thickness(6, 5, 6, 5),
-            Margin = new Thickness(0, 0, 0, 3),
-            CornerRadius = new CornerRadius(4),
+            Margin = new Thickness(0, 0, 0, 0),
+            CornerRadius = new CornerRadius(4, 4, 0, 0),
             BorderThickness = new Thickness(1)
         };
         border.SetResourceReference(Border.BackgroundProperty, "SubtleSurfaceBrush");
@@ -386,14 +386,15 @@ public partial class PlcLadderEditorControl
         bool isSelected = tag == _selectedTag;
         bool isDb = PlcProgramModel.NormalizeAddress(tag.Address).StartsWith("%DB", StringComparison.OrdinalIgnoreCase);
 
+        // Kiểu bảng tính công nghiệp phẳng gọn (giống video demo 2!)
         var border = new Border
         {
-            Padding = new Thickness(6, 3.5, 6, 3.5),
-            Margin = new Thickness(0, 0, 0, 2.5),
-            CornerRadius = new CornerRadius(4),
-            BorderThickness = new Thickness(1)
+            Padding = new Thickness(6, 2.5, 6, 2.5),
+            Margin = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            BorderThickness = new Thickness(1, 0, 1, 1)
         };
-        border.SetResourceReference(Border.BackgroundProperty, isSelected ? "MenuHoverBrush" : "CardBgBrush");
+        border.SetResourceReference(Border.BackgroundProperty, isSelected ? "MenuHoverBrush" : (rowNum % 2 == 0 ? "SubtleSurfaceBrush" : "CardBgBrush"));
         border.SetResourceReference(Border.BorderBrushProperty, isSelected ? "AccentCyanBrush" : "BorderSubtleBrush");
 
         var g = CreateTagColumnsGrid();
@@ -521,7 +522,7 @@ public partial class PlcLadderEditorControl
 
     private Border BuildAddNewTagRow(int nextRowNum)
     {
-        var border = new Border { Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 2, 0, 4), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        var border = new Border { Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 0, 4), CornerRadius = new CornerRadius(0, 0, 4, 4), BorderThickness = new Thickness(1, 0, 1, 1) };
         border.SetResourceReference(Border.BackgroundProperty, "SubtleSurfaceBrush");
         border.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
@@ -553,6 +554,12 @@ public partial class PlcLadderEditorControl
                 AddTagFromAddNewRow(tbNewName.Text.Trim());
             }
         };
+
+        if (_pendingFocusAddNewRow)
+        {
+            _pendingFocusAddNewRow = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { tbNewName.Focus(); tbNewName.SelectAll(); });
+        }
 
         inputGrid.Children.Add(tbNewName);
         inputGrid.Children.Add(phTb);
@@ -622,7 +629,17 @@ public partial class PlcLadderEditorControl
         };
         _plc.DraftProgram.Tags.Add(entry);
         _selectedTag = entry;
-        _pendingFocusTag = string.IsNullOrWhiteSpace(typedName) ? entry : null;
+        if (string.IsNullOrWhiteSpace(typedName))
+        {
+            _pendingFocusTag = entry;
+            _pendingFocusAddNewRow = false;
+        }
+        else
+        {
+            // Nhấn Enter sau khi nhập tên mới -> tự động nhảy focus xuống dòng <Add new> kế tiếp (nhập nhanh liên tục!)
+            _pendingFocusTag = null;
+            _pendingFocusAddNewRow = true;
+        }
         NotifyProgramChanged();
         RenderTagTable();
     }

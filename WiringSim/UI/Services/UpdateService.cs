@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -47,14 +48,65 @@ public static class UpdateService
 {
     public const string DefaultApiUrl = "https://api.github.com/repos/dangdinhnambhlc2709-alt/WiringSim/releases/latest";
     public const string DefaultReleasesPageUrl = "https://github.com/dangdinhnambhlc2709-alt/WiringSim/releases";
+    public const string StoreProductId = "9N57PSG4H02L";
+    public const string StoreProductUrl = "ms-windows-store://pdp/?productid=9N57PSG4H02L";
+    public const string StoreWebUrl = "https://apps.microsoft.com/detail/9N57PSG4H02L";
+
+    private const int ERROR_INSUFFICIENT_BUFFER = 122;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
+    private static extern int GetCurrentPackageFullName(ref int packageFullNameLength, StringBuilder? packageFullName);
+
+    private static readonly Lazy<bool> CachedIsMsix = new(DetectMsixPackage);
 
     private static readonly HttpClient ApiClient = CreateHttpClient(TimeSpan.FromSeconds(8));
     private static readonly HttpClient DownloadClient = CreateHttpClient(TimeSpan.FromMinutes(10));
 
+    private static bool DetectMsixPackage()
+    {
+        try
+        {
+            int length = 0;
+            int result = GetCurrentPackageFullName(ref length, null);
+            return result == ERROR_INSUFFICIENT_BUFFER || (result == 0 && length > 0);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Nhận diện an toàn ứng dụng đang chạy trong gói MSIX / Microsoft Store thông qua Win32 API
+    /// GetCurrentPackageFullName từ kernel32.dll (không phụ thuộc Windows App SDK).
+    /// </summary>
+    public static bool IsRunningAsUwpOrMsix() => CachedIsMsix.Value;
+
+    /// <summary>
+    /// Mở trang sản phẩm WiringSim trên Microsoft Store (dành cho bản cài đặt Store / MSIX).
+    /// </summary>
+    public static void OpenMicrosoftStorePage()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(StoreProductUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(StoreWebUrl) { UseShellExecute = true });
+            }
+            catch
+            {
+            }
+        }
+    }
+
     private static HttpClient CreateHttpClient(TimeSpan timeout)
     {
         var c = new HttpClient { Timeout = timeout };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("WiringSim-Updater/1.3.3");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("WiringSim-Updater/1.3.4");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }
@@ -156,6 +208,14 @@ public static class UpdateService
     public static async Task<UpdateCheckResult> CheckForUpdateAsync(string? customApiUrl = null, CancellationToken ct = default)
     {
         string currentLabel = GetCurrentInformationalVersion();
+        if (IsRunningAsUwpOrMsix())
+        {
+            return new UpdateCheckResult(
+                UpdateCheckStatus.UpToDate,
+                currentLabel,
+                ReleasePageUrl: StoreProductUrl);
+        }
+
         Version currentVer = NormalizeVersion(currentLabel);
         string apiUrl = string.IsNullOrWhiteSpace(customApiUrl) ? DefaultApiUrl : customApiUrl.Trim();
 
@@ -265,6 +325,9 @@ public static class UpdateService
         IProgress<UpdateDownloadProgress>? progress = null,
         CancellationToken ct = default)
     {
+        if (IsRunningAsUwpOrMsix())
+            throw new InvalidOperationException("Self-update download is disabled in Microsoft Store (MSIX) builds.");
+
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
 
         using var resp = await DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -349,6 +412,9 @@ public static class UpdateService
 
     public static void LaunchSetupInstaller(string setupExePath)
     {
+        if (IsRunningAsUwpOrMsix())
+            throw new InvalidOperationException("External installer execution is disabled in Microsoft Store (MSIX) builds.");
+
         Process.Start(new ProcessStartInfo(setupExePath)
         {
             Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
@@ -358,6 +424,9 @@ public static class UpdateService
 
     public static void LaunchPortableUpdaterBatch(string batPath)
     {
+        if (IsRunningAsUwpOrMsix())
+            throw new InvalidOperationException("External updater execution is disabled in Microsoft Store (MSIX) builds.");
+
         Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{batPath}\"")
         {
             CreateNoWindow = true,

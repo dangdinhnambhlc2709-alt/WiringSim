@@ -12,6 +12,24 @@ public readonly record struct CubicBezierSpan(
     Point P3,
     Point MidPoint);
 
+public readonly record struct WireCrossingJump(
+    int SegmentIndex,
+    double T,
+    Point Intersection,
+    double Radius);
+
+public readonly record struct WireJunctionMarker(
+    Point Position,
+    WireColorPreset ColorPreset,
+    double StrokeWidth,
+    bool IsEnergized);
+
+public sealed class WireTopologyAnalysis
+{
+    public Dictionary<WireModel, List<WireCrossingJump>> JumpsByWire { get; } = new();
+    public List<WireJunctionMarker> ImplicitJunctionDots { get; } = new();
+}
+
 /// <summary>
 /// Bộ định tuyến &amp; dựng hình dây dẫn (WireRouter &amp; Spline Renderer):
 /// - Chế độ Vuông góc (Orthogonal): Tự động né vật cản, phân làn song song, bo góc mượt 6px; tôn trọng Waypoints thủ công.
@@ -21,7 +39,7 @@ public readonly record struct CubicBezierSpan(
 public static class WireRouter
 {
     private const double BaseStubLength = 18.0;
-    private const double LaneSpacing = 7.0;
+    private const double LaneSpacing = 12.0;
     private const double ObstaclePadding = 10.0;
     private const double CornerRadius = 6.0;
 
@@ -158,7 +176,8 @@ public static class WireRouter
     public static StreamGeometry BuildWireGeometry(
         WireModel wire,
         WireRoutingStyle style,
-        int bundleOffsetIndex = 0)
+        int bundleOffsetIndex = 0,
+        IReadOnlyList<WireCrossingJump>? crossingJumps = null)
     {
         if (style == WireRoutingStyle.Curved)
         {
@@ -167,7 +186,7 @@ public static class WireRouter
             return BuildGeometryFromBezierSpans(spans);
         }
 
-        return BuildOrthogonalGeometry(wire.RoutedPoints);
+        return BuildOrthogonalGeometry(wire.RoutedPoints, crossingJumps);
     }
 
     public static StreamGeometry BuildPreviewGeometry(
@@ -185,6 +204,242 @@ public static class WireRouter
         return BuildOrthogonalGeometry(previewPoints);
     }
 
+    /// <summary>
+    /// Phân tích toàn bộ giao cắt dây trên mạch điện (chế độ Vuông góc):
+    /// - No Contact (2 dây thuộc 2 nút điện độc lập cắt nhau): tạo cầu nhảy bán nguyệt (Wire Bridge Arc) trên dây ngang (hoặc dây sau).
+    /// - Contact (các dây cùng nút điện rẽ nhánh T ngoài chân linh kiện): phát hiện điểm nối bổ sung để vẽ chấm tròn đặc.
+    /// </summary>
+    public static WireTopologyAnalysis AnalyzeWireTopology(
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<ElectricalComponent> components,
+        WireRoutingStyle style)
+    {
+        var result = new WireTopologyAnalysis();
+        if (style != WireRoutingStyle.Orthogonal || wires.Count < 2)
+            return result;
+
+        // 1. Gom nhóm nút điện (Union-Find theo Terminal) để phân biệt tuyệt đối Contact vs No Contact
+        var parent = new Dictionary<Terminal, Terminal>();
+        Terminal FindRoot(Terminal t)
+        {
+            if (!parent.TryGetValue(t, out var p) || p == t)
+            {
+                parent[t] = t;
+                return t;
+            }
+            var root = FindRoot(p);
+            parent[t] = root;
+            return root;
+        }
+        void Union(Terminal a, Terminal b)
+        {
+            var ra = FindRoot(a);
+            var rb = FindRoot(b);
+            if (ra != rb) parent[ra] = rb;
+        }
+
+        foreach (var w in wires)
+            Union(w.TerminalA, w.TerminalB);
+
+        // Danh sách tọa độ chân linh kiện & nút Junction hiện hữu để tránh vẽ trùng cầu nhảy đè lên chân thiết bị
+        var terminalCoords = new List<Point>();
+        var junctionCoords = new List<Point>();
+        foreach (var comp in components)
+        {
+            if (comp is WiringSim.Models.Components.Control.WireJunctionComponent junc)
+            {
+                junctionCoords.Add(new Point(junc.NodeTerminal.CanvasX, junc.NodeTerminal.CanvasY));
+            }
+            else
+            {
+                foreach (var t in comp.Terminals)
+                    terminalCoords.Add(new Point(t.CanvasX, t.CanvasY));
+            }
+        }
+
+        bool IsNearAny(Point pt, List<Point> list, double radiusSq)
+        {
+            for (int k = 0; k < list.Count; k++)
+            {
+                double dx = pt.X - list[k].X;
+                double dy = pt.Y - list[k].Y;
+                if (dx * dx + dy * dy <= radiusSq) return true;
+            }
+            return false;
+        }
+
+        void AddJump(WireModel targetWire, int segIdx, double t, Point hit, double radius)
+        {
+            if (!result.JumpsByWire.TryGetValue(targetWire, out var list))
+            {
+                list = new List<WireCrossingJump>();
+                result.JumpsByWire[targetWire] = list;
+            }
+            // Tránh nhân đôi cầu nhảy nếu 2 đoạn dây trùng nhau tại cùng 1 giao điểm
+            for (int k = 0; k < list.Count; k++)
+            {
+                if (list[k].SegmentIndex == segIdx && (list[k].Intersection - hit).Length < 4.0)
+                    return;
+            }
+            list.Add(new WireCrossingJump(segIdx, t, hit, radius));
+        }
+
+        void AddImplicitJunction(Point pt, WireModel refWire)
+        {
+            if (IsNearAny(pt, junctionCoords, 64.0) || IsNearAny(pt, terminalCoords, 64.0))
+                return;
+            for (int k = 0; k < result.ImplicitJunctionDots.Count; k++)
+            {
+                if ((result.ImplicitJunctionDots[k].Position - pt).Length < 6.0)
+                    return;
+            }
+            result.ImplicitJunctionDots.Add(new WireJunctionMarker(pt, refWire.ColorPreset, refWire.StrokeWidth, refWire.IsEnergized));
+        }
+
+        // 2. Duyệt tất cả cặp dây dẫn (i < j)
+        for (int i = 0; i < wires.Count; i++)
+        {
+            var wA = wires[i];
+            var ptsA = wA.RoutedPoints;
+            if (ptsA.Count < 2) continue;
+            var netA = FindRoot(wA.TerminalA);
+
+            for (int j = i + 1; j < wires.Count; j++)
+            {
+                var wB = wires[j];
+                var ptsB = wB.RoutedPoints;
+                if (ptsB.Count < 2) continue;
+                var netB = FindRoot(wB.TerminalA);
+                bool sameNet = netA == netB;
+
+                for (int sa = 0; sa < ptsA.Count - 1; sa++)
+                {
+                    Point a1 = ptsA[sa];
+                    Point a2 = ptsA[sa + 1];
+                    Vector va = a2 - a1;
+                    double lenA = va.Length;
+                    if (lenA < 8.0) continue;
+
+                    for (int sb = 0; sb < ptsB.Count - 1; sb++)
+                    {
+                        Point b1 = ptsB[sb];
+                        Point b2 = ptsB[sb + 1];
+                        Vector vb = b2 - b1;
+                        double lenB = vb.Length;
+                        if (lenB < 8.0) continue;
+
+                        if (!TryIntersectSegments(a1, a2, b1, b2, out double tA, out double tB, out Point hit))
+                            continue;
+
+                        double distFromAEnds = Math.Min(tA, 1.0 - tA) * lenA;
+                        double distFromBEnds = Math.Min(tB, 1.0 - tB) * lenB;
+
+                        if (sameNet)
+                        {
+                            // Hai dây cùng nút điện gặp nhau dạng ngã ba T (một đầu/góc chạm vào thân dây kia, không đè lên chân linh kiện) -> Chấm tròn nối điện (Contact)
+                            bool aAtEnd = distFromAEnds < 3.5;
+                            bool bAtEnd = distFromBEnds < 3.5;
+                            if (aAtEnd != bAtEnd && Math.Max(distFromAEnds, distFromBEnds) >= 6.0)
+                            {
+                                AddImplicitJunction(hit, wA.StrokeWidth >= wB.StrokeWidth ? wA : wB);
+                            }
+                            continue;
+                        }
+
+                        // Hai dây độc lập cắt nhau (No Contact): yêu cầu giao điểm nằm gọn trong lòng cả 2 đoạn và cách xa nút/chân thiết bị
+                        if (distFromAEnds < 6.0 || distFromBEnds < 6.0)
+                            continue;
+                        if (IsNearAny(hit, junctionCoords, 81.0) || IsNearAny(hit, terminalCoords, 81.0))
+                            continue;
+
+                        bool aHoriz = Math.Abs(va.Y) <= 0.8 && Math.Abs(va.X) > 2.0;
+                        bool bHoriz = Math.Abs(vb.Y) <= 0.8 && Math.Abs(vb.X) > 2.0;
+                        bool aVert = Math.Abs(va.X) <= 0.8 && Math.Abs(va.Y) > 2.0;
+                        bool bVert = Math.Abs(vb.X) <= 0.8 && Math.Abs(vb.Y) > 2.0;
+
+                        // Chuẩn sơ đồ điện IEC/IEEE: dây nằm ngang vẽ cầu nhảy bán nguyệt vắt qua dây đứng!
+                        if (aHoriz && bVert)
+                        {
+                            double r = Math.Clamp(5.5 + wB.StrokeWidth * 0.45, 5.5, 7.8);
+                            AddJump(wA, sa, tA, hit, r);
+                        }
+                        else if (bHoriz && aVert)
+                        {
+                            double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
+                            AddJump(wB, sb, tB, hit, r);
+                        }
+                        else
+                        {
+                            // Dây chéo cắt dây thẳng hoặc 2 dây chéo: dây vẽ sau nhảy qua dây vẽ trước
+                            double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
+                            AddJump(wB, sb, tB, hit, r);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Phát hiện nhánh T khi 2 dây cùng nút điện chia sẻ 1 đoạn trùng nhau rồi tách ra ở 1 góc (không phải chân thiết bị)
+        var nonTerminalVertexCounts = new Dictionary<(int X, int Y), (Point Pos, int Count, WireModel RefWire)>();
+        foreach (var w in wires)
+        {
+            var pts = w.RoutedPoints;
+            for (int i = 1; i < pts.Count - 1; i++)
+            {
+                Point p = pts[i];
+                if (IsNearAny(p, junctionCoords, 64.0) || IsNearAny(p, terminalCoords, 64.0))
+                    continue;
+                var key = ((int)Math.Round(p.X / 2.0), (int)Math.Round(p.Y / 2.0));
+                if (nonTerminalVertexCounts.TryGetValue(key, out var prev))
+                    nonTerminalVertexCounts[key] = (prev.Pos, prev.Count + 1, w.StrokeWidth > prev.RefWire.StrokeWidth ? w : prev.RefWire);
+                else
+                    nonTerminalVertexCounts[key] = (p, 1, w);
+            }
+        }
+        foreach (var entry in nonTerminalVertexCounts.Values)
+        {
+            if (entry.Count >= 2)
+                AddImplicitJunction(entry.Pos, entry.RefWire);
+        }
+
+        return result;
+    }
+
+    private static bool TryIntersectSegments(
+        Point p1, Point p2, Point p3, Point p4,
+        out double t, out double u, out Point intersection)
+    {
+        t = 0; u = 0; intersection = default;
+
+        double minAx = Math.Min(p1.X, p2.X) - 0.5;
+        double maxAx = Math.Max(p1.X, p2.X) + 0.5;
+        double minAy = Math.Min(p1.Y, p2.Y) - 0.5;
+        double maxAy = Math.Max(p1.Y, p2.Y) + 0.5;
+        double minBx = Math.Min(p3.X, p4.X) - 0.5;
+        double maxBx = Math.Max(p3.X, p4.X) + 0.5;
+        double minBy = Math.Min(p3.Y, p4.Y) - 0.5;
+        double maxBy = Math.Max(p3.Y, p4.Y) + 0.5;
+        if (maxAx < minBx || maxBx < minAx || maxAy < minBy || maxBy < minAy)
+            return false;
+
+        double rX = p2.X - p1.X;
+        double rY = p2.Y - p1.Y;
+        double sX = p4.X - p3.X;
+        double sY = p4.Y - p3.Y;
+        double denom = rX * sY - rY * sX;
+        if (Math.Abs(denom) < 1e-4) return false; // Song song hoặc trùng nhau
+
+        double qpX = p3.X - p1.X;
+        double qpY = p3.Y - p1.Y;
+        t = (qpX * sY - qpY * sX) / denom;
+        u = (qpX * rY - qpY * rX) / denom;
+        if (t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0)
+            return false;
+
+        intersection = new Point(p1.X + t * rX, p1.Y + t * rY);
+        return true;
+    }
+
     private static StreamGeometry BuildGeometryFromBezierSpans(IReadOnlyList<CubicBezierSpan> spans)
     {
         var geometry = new StreamGeometry();
@@ -200,44 +455,119 @@ public static class WireRouter
         return geometry;
     }
 
-    private static StreamGeometry BuildOrthogonalGeometry(IReadOnlyList<Point> points)
+    private static StreamGeometry BuildOrthogonalGeometry(
+        IReadOnlyList<Point> points,
+        IReadOnlyList<WireCrossingJump>? crossingJumps = null)
     {
         var geometry = new StreamGeometry();
         if (points.Count < 2) return geometry;
 
-        using var ctx = geometry.Open();
-        ctx.BeginFigure(points[0], isFilled: false, isClosed: false);
+        // Tiền tính các góc bo mượt (cornerEnter / cornerExit) cho mỗi đỉnh nội bộ
+        int n = points.Count;
+        var enterPts = new Point[n];
+        var exitPts = new Point[n];
+        var isRounded = new bool[n];
+        enterPts[0] = points[0];
+        exitPts[0] = points[0];
+        enterPts[n - 1] = points[n - 1];
+        exitPts[n - 1] = points[n - 1];
 
-        for (int i = 1; i < points.Count - 1; i++)
+        for (int i = 1; i < n - 1; i++)
         {
-            Point prev = points[i - 1];
-            Point curr = points[i];
-            Point next = points[i + 1];
-
-            Vector v1 = curr - prev;
-            Vector v2 = next - curr;
+            Vector v1 = points[i] - points[i - 1];
+            Vector v2 = points[i + 1] - points[i];
             double len1 = v1.Length;
             double len2 = v2.Length;
-
             if (len1 > 3.0 && len2 > 3.0)
             {
                 double r = Math.Min(CornerRadius, Math.Min(len1, len2) * 0.38);
                 v1.Normalize();
                 v2.Normalize();
-
-                Point cornerEnter = curr - v1 * r;
-                Point cornerExit = curr + v2 * r;
-
-                ctx.LineTo(cornerEnter, isStroked: true, isSmoothJoin: true);
-                ctx.QuadraticBezierTo(curr, cornerExit, isStroked: true, isSmoothJoin: true);
+                enterPts[i] = points[i] - v1 * r;
+                exitPts[i] = points[i] + v2 * r;
+                isRounded[i] = true;
             }
             else
             {
-                ctx.LineTo(curr, isStroked: true, isSmoothJoin: true);
+                enterPts[i] = points[i];
+                exitPts[i] = points[i];
             }
         }
 
-        ctx.LineTo(points[^1], isStroked: true, isSmoothJoin: true);
+        using var ctx = geometry.Open();
+        ctx.BeginFigure(points[0], isFilled: false, isClosed: false);
+
+        for (int s = 0; s < n - 1; s++)
+        {
+            Point segStart = exitPts[s];
+            Point segEnd = enterPts[s + 1];
+
+            // Chèn cầu nhảy bán nguyệt (Wire Bridge Arc) nếu đoạn s có giao cắt No Contact
+            if (crossingJumps is { Count: > 0 })
+            {
+                List<WireCrossingJump>? segJumps = null;
+                for (int k = 0; k < crossingJumps.Count; k++)
+                {
+                    if (crossingJumps[k].SegmentIndex == s)
+                    {
+                        segJumps ??= new List<WireCrossingJump>(2);
+                        segJumps.Add(crossingJumps[k]);
+                    }
+                }
+
+                if (segJumps is { Count: > 0 })
+                {
+                    segJumps.Sort((a, b) => a.T.CompareTo(b.T));
+                    Vector segVec = segEnd - segStart;
+                    double usableLen = segVec.Length;
+                    if (usableLen > 8.0)
+                    {
+                        Vector dir = segVec / usableLen;
+                        // Chọn hướng vòng cung vồng lên phía trên (trong hệ tọa độ WPF Y đi xuống, hướng lên là normalY < 0)
+                        double nx = -dir.Y;
+                        double ny = dir.X;
+                        if (ny > 0.001 || (Math.Abs(ny) <= 0.001 && nx > 0))
+                        {
+                            nx = -nx;
+                            ny = -ny;
+                        }
+                        double cross = dir.X * ny - dir.Y * nx;
+                        SweepDirection sweep = cross < 0 ? SweepDirection.Clockwise : SweepDirection.Counterclockwise;
+
+                        double cursorAlong = 0.0;
+                        for (int j = 0; j < segJumps.Count; j++)
+                        {
+                            var jp = segJumps[j];
+                            double centerAlong = (jp.Intersection - segStart) * dir;
+                            double maxLeft = centerAlong - cursorAlong - 0.5;
+                            double maxRight = usableLen - centerAlong - 0.5;
+                            if (j + 1 < segJumps.Count)
+                            {
+                                double nextCenter = (segJumps[j + 1].Intersection - segStart) * dir;
+                                maxRight = Math.Min(maxRight, (nextCenter - centerAlong) * 0.48);
+                            }
+
+                            double r = Math.Min(jp.Radius, Math.Min(maxLeft, maxRight));
+                            if (r < 3.0) continue;
+
+                            Point arcStart = segStart + dir * (centerAlong - r);
+                            Point arcEnd = segStart + dir * (centerAlong + r);
+                            ctx.LineTo(arcStart, isStroked: true, isSmoothJoin: true);
+                            ctx.ArcTo(arcEnd, new Size(r, r), 0.0, isLargeArc: false, sweep, isStroked: true, isSmoothJoin: true);
+                            cursorAlong = centerAlong + r;
+                        }
+                    }
+                }
+            }
+
+            ctx.LineTo(segEnd, isStroked: true, isSmoothJoin: true);
+
+            if (s + 1 < n - 1 && isRounded[s + 1])
+            {
+                ctx.QuadraticBezierTo(points[s + 1], exitPts[s + 1], isStroked: true, isSmoothJoin: true);
+            }
+        }
+
         geometry.Freeze();
         return geometry;
     }
@@ -540,13 +870,13 @@ public static class WireRouter
     private static double FindFreeHorizontalLane(double preferredY, double minX, double maxX, List<HorizontalSegment> usedH, List<Rect> obstacles, double preferredSign)
     {
         if (maxX - minX < 1.0) return preferredY;
-        for (int step = 0; step <= 14; step++)
+        for (int step = 0; step <= 18; step++)
         {
             int[] signs = step == 0 ? [0] : [(int)preferredSign, -(int)preferredSign];
             foreach (int s in signs)
             {
                 double y = preferredY + s * step * LaneSpacing;
-                if (!ConflictsHorizontal(y, minX, maxX, usedH) && (step == 0 || !IntersectsHorizontalObstacle(y, minX, maxX, obstacles)))
+                if (!ConflictsHorizontal(y, minX, maxX, usedH) && !IntersectsHorizontalObstacle(y, minX, maxX, obstacles))
                     return y;
             }
         }
@@ -556,13 +886,13 @@ public static class WireRouter
     private static double FindFreeVerticalLane(double preferredX, double minY, double maxY, List<VerticalSegment> usedV, List<Rect> obstacles)
     {
         if (maxY - minY < 1.0) return preferredX;
-        for (int step = 0; step <= 14; step++)
+        for (int step = 0; step <= 18; step++)
         {
             int[] signs = step == 0 ? [0] : [1, -1];
             foreach (int s in signs)
             {
                 double x = preferredX + s * step * LaneSpacing;
-                if (!ConflictsVertical(x, minY, maxY, usedV) && (step == 0 || !IntersectsVerticalObstacle(x, minY, maxY, obstacles, null, null)))
+                if (!ConflictsVertical(x, minY, maxY, usedV) && !IntersectsVerticalObstacle(x, minY, maxY, obstacles, null, null))
                     return x;
             }
         }

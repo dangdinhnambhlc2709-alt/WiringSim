@@ -241,7 +241,7 @@ public sealed class CircuitSimulationEngine
 
         // 2. Cập nhật dòng tải đầu ra Biến tần (VFD), Rơ-le nhiệt & bảo vệ quá tải Cầu chì (RT18)
         UpdateVfdOutputCurrents();
-        UpdateThermalOverloadRelayCurrents();
+        UpdateThermalOverloadRelayCurrents(adj, allSources);
         foreach (var rn in _components.OfType<ThermalOverloadRelayComponent>())
         {
             rn.EvaluateSimulationStep(deltaSeconds, _wires);
@@ -671,26 +671,70 @@ public sealed class CircuitSimulationEngine
         }
     }
 
-    private void UpdateThermalOverloadRelayCurrents()
+    private void UpdateThermalOverloadRelayCurrents(
+        Dictionary<Terminal, List<GraphEdge>> adj,
+        List<(Terminal Terminal, PotentialToken Token)> allSources)
     {
+        var sourceTerminals = new HashSet<Terminal>();
+        foreach (var src in allSources)
+            sourceTerminals.Add(src.Terminal);
+
         var motors = _components.OfType<Motor3PhaseBaseComponent>().ToList();
         foreach (var relay in _components.OfType<ThermalOverloadRelayComponent>())
         {
-            double maxCurrent = 0.0;
-            int[] relayNets = [relay.T1Out.NetId, relay.T2Out.NetId, relay.T3Out.NetId, relay.L1In.NetId, relay.L2In.NetId, relay.L3In.NetId];
+            // Tách nhánh hạ nguồn (phía tải, không chạm cực nguồn) bằng BFS chặn đi xuyên qua thanh lưỡng kim của chính rơ-le này,
+            // giúp nhiều nhánh động cơ song song (M1/OL1, M2/OL2, M3/OL3) đo đúng dòng riêng từng động cơ!
+            HashSet<Terminal> CollectDownstreamSide(Terminal[] startTerms, Terminal[] blockedOpposite)
+            {
+                var visited = new HashSet<Terminal>();
+                var blocked = new HashSet<Terminal>(blockedOpposite);
+                var q = new Queue<Terminal>();
+                foreach (var st in startTerms)
+                {
+                    if (visited.Add(st)) q.Enqueue(st);
+                }
 
+                while (q.Count > 0)
+                {
+                    var cur = q.Dequeue();
+                    if (!adj.TryGetValue(cur, out var edges)) continue;
+                    foreach (var edge in edges)
+                    {
+                        if (blocked.Contains(edge.To)) continue;
+                        if (visited.Add(edge.To)) q.Enqueue(edge.To);
+                    }
+                }
+                return visited;
+            }
+
+            Terminal[] tSide = [relay.T1Out, relay.T2Out, relay.T3Out];
+            Terminal[] lSide = [relay.L1In, relay.L2In, relay.L3In];
+            var sideTNodes = CollectDownstreamSide(tSide, lSide);
+            bool tReachesSource = sideTNodes.Any(t => sourceTerminals.Contains(t));
+
+            HashSet<Terminal> loadSideNodes;
+            if (!tReachesSource)
+            {
+                loadSideNodes = sideTNodes;
+            }
+            else
+            {
+                var sideLNodes = CollectDownstreamSide(lSide, tSide);
+                loadSideNodes = sideLNodes.Any(t => sourceTerminals.Contains(t)) ? sideTNodes : sideLNodes;
+            }
+
+            double branchCurrent = 0.0;
             foreach (var m in motors)
             {
                 if (m.OperatingCurrentAmps <= 0.01) continue;
-
-                bool connected = m.Terminals.Any(t => t != m.Pe && t.NetId >= 0 && relayNets.Contains(t.NetId));
-                if (connected)
+                bool connectedOnLoadSide = m.Terminals.Any(t => t != m.Pe && loadSideNodes.Contains(t));
+                if (connectedOnLoadSide)
                 {
-                    maxCurrent += m.OperatingCurrentAmps;
+                    branchCurrent += m.OperatingCurrentAmps;
                 }
             }
 
-            relay.MeasuredCurrentAmps = Math.Round(maxCurrent, 1);
+            relay.MeasuredCurrentAmps = Math.Round(branchCurrent, 1);
         }
     }
 

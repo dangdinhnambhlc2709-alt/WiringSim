@@ -995,4 +995,28 @@
     <sys:String x:Key="Str.Plc.StopOutZero">Đặt về 0 (OFF)</sys:String>
     <sys:String x:Key="Str.Plc.StopOutFreeze">Giữ nguyên giá trị cuối (Freeze)</sys:String>
 
+    <!-- Nâng cấp Công cụ Đi dây (Cỡ dây Động lực/Điều khiển) & 2 Bài mẫu PLC mới -->
+    <sys:String x:Key="Str.Wire.GaugeControl">ĐK 2px</sys:String>
+    <sys:String x:Key="Str.Wire.GaugePower">ĐL 4px</sys:String>
+    <sys:String x:Key="Str.Wire.GaugeControlTip">Dây điều khiển (nét mảnh 2.0px) — dùng cho mạch điều khiển &amp; PLC</sys:String>
+    <sys:String x:Key="Str.Wire.GaugePowerTip">Dây động lực (nét dày 4.0px) — dùng cho mạch động lực 3 pha / tải công suất</sys:String>
+    <sys:String x:Key="Str.Menu.WireChangeGauge">📏 Đổi cỡ dây (Độ dày nét)</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge15">1.5px — Dây tín hiệu siêu mảnh</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge20">2.0px — Dây điều khiển (chuẩn)</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge30">3.0px — Dây tải trung bình</sys:String>
+    <sys:String x:Key="Str.Menu.WireGauge40">4.0px — Dây động lực (nét dày)</sys:String>
+    <sys:String x:Key="Str.Status.WireDraftTip">Click điểm trống để chốt góc (Tab: đảo góc L, Backspace: lùi góc, ESC/Chuột phải: hủy) — Click chân đích hoặc thân dây để nối.</sys:String>
+
+    <sys:String x:Key="Str.Preset6.Name">6. PLC: Bật/Tắt tuần tự 3 động cơ (RS + TON 5s + Bảo vệ quá tải)</sys:String>
+    <sys:String x:Key="Str.Preset6.Guide">Chuyển sang [▶ Chạy Mô Phỏng] → Nhấn START: M1 chạy ngay, sau 5s M2 chạy, sau 5s M3 chạy. Nhấn STOP: M3 dừng ngay → sau 5s M2 dừng → sau 5s M1 dừng. Bấm [TEST] trên rơ-le nhiệt OL1/OL2/OL3 để kiểm tra ngắt khẩn cấp &amp; sáng đèn báo quá tải!</sys:String>
+    <sys:String x:Key="Str.Preset7.Name">7. PLC: Đèn giao thông 1 trụ chu kỳ 40s (RS + 1 TON + So sánh)</sys:String>
+    <sys:String x:Key="Str.Preset7.Guide">Chuyển sang [▶ Chạy Mô Phỏng] → Nhấn START: Chu kỳ 40s lặp tự động bằng 1 Timer TON duy nhất + hàm so sánh (&gt;=, &lt;, IN_RANGE): Đèn Xanh (0–15s) → Đèn Vàng (15–20s) → Đèn Đỏ (20–40s). Nhấn STOP để dừng &amp; tắt toàn bộ đèn!</sys:String>
+
+    <sys:String x:Key="Str.Plc.ImportTiaTip">Nhập TIA Portal (.xml khối OB/FC/FB &amp; Bảng Tag .xlsx/.xml — chọn 1 hoặc nhiều tệp)</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaTitle">Nhập chương trình &amp; Bảng Tag từ TIA Portal (.xml / .xlsx)</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaOk">📥 Đã nhập TIA Portal: {0} khối ({1} Network), {2} Tag.</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaFail">Lỗi nhập tệp TIA Portal: {0}</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaWarnTitle">Cảnh báo khi nhập tệp TIA Portal (.xml / .xlsx)</sys:String>
+    <sys:String x:Key="Str.Plc.ImportTiaWarnIntro">Đã nhập thành công {0} khối ({1} Network) và {2} Tag. Tuy nhiên có {3} mục cần lưu ý:</sys:String>
+
 </ResourceDictionary>

@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Enums;
+using WiringSim.Models.Plc;
 using WiringSim.Models.Presets;
 using WiringSim.Models.Serialization;
 using WiringSim.Simulation;
@@ -55,7 +56,21 @@ public partial class MainWindow : Window
         ThemeManager.Initialize(_settings.Theme);
         LocalizationManager.SetLanguage(_settings.Language);
 
-        WindowChromeHelper.Attach(this, OuterWindowBorder, TitleBarBorder, StatusBarBorder, BtnMaximizeWindow);
+        WindowChromeHelper.Attach(
+            this,
+            OuterWindowBorder,
+            TitleBarBorder,
+            StatusBarBorder,
+            BtnMaximizeWindow,
+            preferredWidth: 1440,
+            preferredHeight: 860,
+            nominalMinWidth: 760,
+            nominalMinHeight: 520,
+            onDisplayOrDpiChanged: () =>
+            {
+                UpdateResponsiveToolbarLayout();
+                WiringCanvas.InvalidateVisual();
+            });
         Loaded += OnMainWindowLoaded;
         SizeChanged += (_, _) => UpdateResponsiveToolbarLayout();
 
@@ -165,35 +180,34 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Tự động co giãn nhãn phụ trên thanh công cụ 1 hàng để không bao giờ rớt dòng ở mọi kích thước (1160px..4K).
+    /// Tự động điều chỉnh bề rộng cột Thư viện theo kích thước cửa sổ hiện tại (thanh công cụ Icon-only cuộn ngang mượt nên không cần ẩn nút).
     /// </summary>
     private void UpdateResponsiveToolbarLayout()
     {
         if (!_isUiInitialized) return;
         double w = ActualWidth > 100 ? ActualWidth : Width;
-        bool compactColors = w < 1460;
-        bool compactEditLabels = w < 1340;
-        bool compactFileLabels = w < 1230;
 
-        Visibility editVis = compactEditLabels ? Visibility.Collapsed : Visibility.Visible;
-        TxtBtnUndo.Visibility = editVis;
-        TxtBtnRedo.Visibility = editVis;
-        TxtBtnDelete.Visibility = editVis;
-
-        Visibility fileVis = compactFileLabels ? Visibility.Collapsed : Visibility.Visible;
-        TxtBtnNew.Visibility = fileVis;
-        TxtBtnOpen.Visibility = fileVis;
-        TxtBtnSave.Visibility = fileVis;
-
-        RbWireRed.Content = compactColors ? string.Empty : LocalizationManager.Get("Str.Wire.Red");
-        RbWireYellow.Content = compactColors ? string.Empty : LocalizationManager.Get("Str.Wire.Yellow");
-        RbWireBlue.Content = compactColors ? string.Empty : LocalizationManager.Get("Str.Wire.Blue");
-        RbWireBlack.Content = compactColors ? string.Empty : LocalizationManager.Get("Str.Wire.Black");
-        RbWireGreen.Content = compactColors ? string.Empty : LocalizationManager.Get("Str.Wire.Green");
+        if (!_isPaletteCollapsed)
+        {
+            double targetPaletteW = w < 1020 ? 228 : (w < 1240 ? 256 : 290);
+            if (Math.Abs(PaletteColumn.Width.Value - targetPaletteW) > 1.0)
+                PaletteColumn.Width = new GridLength(targetPaletteW);
+        }
     }
 
     private void OnMainWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Delete &&
+            Keyboard.Modifiers == ModifierKeys.None &&
+            WiringCanvas.CurrentMode == AppMode.Design &&
+            WiringCanvas.HasSelection &&
+            Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+        {
+            WiringCanvas.DeleteSelected();
+            e.Handled = true;
+            return;
+        }
+
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             switch (e.Key)
@@ -338,6 +352,10 @@ public partial class MainWindow : Window
         if (_startupUpdateCheckScheduled) return;
         _startupUpdateCheckScheduled = true;
 
+        // Bản cài đặt Microsoft Store (MSIX) được Store tự động cập nhật ngầm — không kiểm tra GitHub Releases.
+        if (UpdateService.IsRunningAsUwpOrMsix())
+            return;
+
         try
         {
             // Chờ đúng 3 giây sau khi giao diện chính hiển thị ổn định rồi kiểm tra cập nhật im lặng
@@ -354,6 +372,15 @@ public partial class MainWindow : Window
 
     public async Task CheckForUpdatesAsync(bool isSilent)
     {
+        if (UpdateService.IsRunningAsUwpOrMsix())
+        {
+            if (!isSilent)
+            {
+                UpdateService.OpenMicrosoftStorePage();
+            }
+            return;
+        }
+
         if (!isSilent)
         {
             new UpdateDialog(this, _settings, preloadedResult: null, prepareForUpdateExit: PrepareForUpdateExit).ShowDialog();
@@ -416,7 +443,9 @@ public partial class MainWindow : Window
         }
         else
         {
-            PaletteColumn.Width = new GridLength(290);
+            double w = ActualWidth > 100 ? ActualWidth : Width;
+            double targetPaletteW = w < 1020 ? 228 : (w < 1240 ? 256 : 290);
+            PaletteColumn.Width = new GridLength(targetPaletteW);
             PaletteExpandedPanel.Visibility = Visibility.Visible;
             PaletteCollapsedRail.Visibility = Visibility.Collapsed;
         }
@@ -854,6 +883,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnWireGaugeChecked(object sender, RoutedEventArgs e)
+    {
+        if (!_isUiInitialized) return;
+        WiringCanvas.ActiveWireStrokeWidth = RbWirePower.IsChecked == true
+            ? WireModel.DefaultPowerStrokeWidth
+            : WireModel.DefaultControlStrokeWidth;
+    }
+
     private void OnWireColorChecked(object sender, RoutedEventArgs e)
     {
         if (!_isUiInitialized) return;
@@ -877,9 +914,13 @@ public partial class MainWindow : Window
 
     private void UpdateWireStyleButtonText()
     {
-        BtnWireStyle.Content = WiringCanvas.RoutingStyle == WireRoutingStyle.Orthogonal
-            ? LocalizationManager.Get("Str.Toolbar.WireOrthogonal")
-            : LocalizationManager.Get("Str.Toolbar.WireCurved");
+        bool isOrtho = WiringCanvas.RoutingStyle == WireRoutingStyle.Orthogonal;
+        if (IconWireStylePath is not null && TryFindResource(isOrtho ? "Icon.WireOrtho" : "Icon.WireCurved") is Geometry geo)
+        {
+            IconWireStylePath.Data = geo;
+        }
+        string modeName = LocalizationManager.Get(isOrtho ? "Str.Toolbar.WireOrthogonal" : "Str.Toolbar.WireCurved");
+        BtnWireStyle.ToolTip = $"{modeName} — {LocalizationManager.Get("Str.Toolbar.WireStyleTip")}";
     }
 
     private void ShowShortCircuitBanner(ShortCircuitFaultInfo fault)

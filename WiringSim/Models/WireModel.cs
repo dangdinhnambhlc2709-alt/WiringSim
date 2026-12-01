@@ -9,10 +9,21 @@ namespace WiringSim.Models;
 /// </summary>
 public sealed class WireModel
 {
+    public const double DefaultControlStrokeWidth = 2.0;
+    public const double DefaultPowerStrokeWidth = 4.0;
+
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..10];
     public Terminal TerminalA { get; }
     public Terminal TerminalB { get; }
     public WireColorPreset ColorPreset { get; set; }
+
+    private double _strokeWidth = DefaultControlStrokeWidth;
+    /// <summary>Độ dày nét dây (px): Dây điều khiển (1.5–2px) / Dây động lực (3–4px).</summary>
+    public double StrokeWidth
+    {
+        get => _strokeWidth;
+        set => _strokeWidth = Math.Clamp(value, 1.2, 6.0);
+    }
 
     /// <summary>
     /// Danh sách các điểm uốn / bẻ góc trung gian do người dùng tự đặt hoặc chỉnh sửa (tọa độ Canvas).
@@ -33,11 +44,17 @@ public sealed class WireModel
     public PhaseType CarriedPhase { get; set; } = PhaseType.None;
     public double CarriedVoltage { get; set; }
 
-    public WireModel(Terminal terminalA, Terminal terminalB, WireColorPreset colorPreset, IEnumerable<Point>? waypoints = null)
+    public WireModel(
+        Terminal terminalA,
+        Terminal terminalB,
+        WireColorPreset colorPreset,
+        IEnumerable<Point>? waypoints = null,
+        double strokeWidth = DefaultControlStrokeWidth)
     {
         TerminalA = terminalA;
         TerminalB = terminalB;
         ColorPreset = colorPreset;
+        StrokeWidth = strokeWidth;
         if (waypoints is not null)
         {
             Waypoints.AddRange(waypoints);

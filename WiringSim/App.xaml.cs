@@ -60,12 +60,20 @@ public partial class App : Application
                 }
             }
 
-            // 2. Kiểm tra Metadata phiên bản v1.3.3_Release, UpdateService.NormalizeVersion, SkipVersion & Asset Selection
+            // 2. Kiểm tra Metadata phiên bản v1.3.4_Release, nhận diện MSIX, LocalAppData & UpdateService
             string infoVer = UpdateService.GetCurrentInformationalVersion();
-            Assert(string.Equals(infoVer, "v1.3.3_Release", StringComparison.Ordinal),
-                $"Suite 2: InformationalVersion phải là 'v1.3.3_Release' (thực tế: '{infoVer}').");
-            Assert(UpdateService.NormalizeVersion("v1.3.3_Release") == new Version(1, 3, 3),
-                "Suite 2: NormalizeVersion('v1.3.3_Release') phải trả về 1.3.3.");
+            Assert(string.Equals(infoVer, "v1.3.4_Release", StringComparison.Ordinal),
+                $"Suite 2: InformationalVersion phải là 'v1.3.4_Release' (thực tế: '{infoVer}').");
+            Assert(UpdateService.NormalizeVersion("v1.3.4_Release") == new Version(1, 3, 4),
+                "Suite 2: NormalizeVersion('v1.3.4_Release') phải trả về 1.3.4.");
+            Assert(!UpdateService.IsRunningAsUwpOrMsix(),
+                "Suite 2: Khi chạy bản unpackaged --verify, IsRunningAsUwpOrMsix() phải trả về false.");
+            Assert(string.Equals(UpdateService.StoreProductUrl, "ms-windows-store://pdp/?productid=9N57PSG4H02L", StringComparison.Ordinal),
+                "Suite 2: StoreProductUrl phải trỏ đúng tới 9N57PSG4H02L.");
+            string expectedLocalAppDataRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiringSim");
+            Assert(AppSettingsStore.SettingsPath.StartsWith(expectedLocalAppDataRoot, StringComparison.OrdinalIgnoreCase),
+                $"Suite 2: AppSettingsStore.SettingsPath phải nằm trong %LocalAppData%\\WiringSim (thực tế: '{AppSettingsStore.SettingsPath}').");
             Assert(UpdateService.IsVersionSkipped("v1.4.0_Release", "v1.4.0"),
                 "Suite 2: IsVersionSkipped phải nhận diện trùng phiên bản đã bỏ qua.");
             var mockRelease = new UpdateCheckResult(
@@ -645,7 +653,7 @@ public partial class App : Application
                 RenderCallOptionsShowcase(Path.Combine(outDir, "preview_v131_call_options_dark_vi.png"), useLight: false, lang: "vi");
             }
 
-            Console.WriteLine("SELF_VERIFY_PASSED: All v1.3.3_Release suites passed!");
+            Console.WriteLine("SELF_VERIFY_PASSED: All v1.3.4_Release suites passed!");
             return 0;
         }
         catch (Exception ex)

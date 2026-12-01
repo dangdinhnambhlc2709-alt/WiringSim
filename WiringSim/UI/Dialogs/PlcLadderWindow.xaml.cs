@@ -22,7 +22,16 @@ public partial class PlcLadderWindow : Window
         LadderEditor.ShowEmbeddedHeader = false;
         LadderEditor.HideRequested += Hide;
 
-        WindowChromeHelper.Attach(this, OuterWindowBorder, TitleBarBorder, statusBarBorder: null, BtnMaximizeRestore);
+        WindowChromeHelper.Attach(
+            this,
+            OuterWindowBorder,
+            TitleBarBorder,
+            statusBarBorder: null,
+            BtnMaximizeRestore,
+            preferredWidth: 1160,
+            preferredHeight: 740,
+            nominalMinWidth: 680,
+            nominalMinHeight: 460);
 
         ThemeManager.ThemeChanged += OnThemeChanged;
         LocalizationManager.LanguageChanged += UpdateWindowHeaderText;
@@ -35,11 +44,13 @@ public partial class PlcLadderWindow : Window
         LadderEditor.SetSimulationMode(isSimulating);
         UpdateWindowHeaderText();
 
-        if (!IsVisible)
+        bool wasHidden = !IsVisible;
+        if (wasHidden)
             Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
 
+        WindowChromeHelper.FitWindowToCurrentWorkArea(this, 1160, 740, 680, 460, fillRatio: 0.88, recenter: wasHidden);
         Activate();
     }
 

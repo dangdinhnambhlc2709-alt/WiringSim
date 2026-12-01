@@ -43,6 +43,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     public AppMode CurrentMode { get; private set; } = AppMode.Design;
     public WireColorPreset ActiveWireColor { get; set; } = WireColorPreset.Red_L1_DCPlus;
+    public double ActiveWireStrokeWidth { get; set; } = WireModel.DefaultControlStrokeWidth;
     public WireRoutingStyle RoutingStyle { get; private set; } = WireRoutingStyle.Orthogonal;
     public bool SnapToGridEnabled { get; set; } = true;
 
@@ -58,6 +59,7 @@ public sealed class WiringCanvasControl : FrameworkElement
     private Terminal? _hoveredTerminal;
     private Terminal? _wireStartTerminal;
     private readonly List<Point> _draftWaypoints = new();
+    private bool? _draftHorizontalFirst;
 
     private WireModel? _selectedWire;
     private WireModel? _hoveredWire;
@@ -131,6 +133,12 @@ public sealed class WiringCanvasControl : FrameworkElement
         {
             CompositionTarget.Rendering -= OnCompositionRendering;
         };
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        InvalidateVisual();
     }
 
     private void OnCompositionRendering(object? sender, EventArgs e)
@@ -557,15 +565,42 @@ public sealed class WiringCanvasControl : FrameworkElement
             }
 
             bool shift = IsShiftDown();
-            Point wp = RoutingStyle == WireRoutingStyle.Curved
-                ? SnapIfEnabled(canvasPt, shift)
-                : ComputeConstrainedDraftPoint(canvasPt, shift);
-
-            if (_draftWaypoints.Count == 0 || (wp - _draftWaypoints[^1]).Length > 2.0)
+            if (RoutingStyle == WireRoutingStyle.Curved || shift)
             {
-                _draftWaypoints.Add(wp);
-                StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.WaypointAdded", _draftWaypoints.Count, wp.X, wp.Y));
-                InvalidateVisual();
+                Point wp = SnapIfEnabled(canvasPt, shift);
+                if (_draftWaypoints.Count == 0 || (wp - _draftWaypoints[^1]).Length > 2.0)
+                {
+                    _draftWaypoints.Add(wp);
+                    StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.WaypointAdded", _draftWaypoints.Count, wp.X, wp.Y));
+                    InvalidateVisual();
+                }
+            }
+            else
+            {
+                // Tự động bẻ góc vuông 90° theo đúng quỹ đạo xem trước khi click chốt góc
+                Point anchor = GetCurrentDraftAnchor();
+                Point target = SnapIfEnabled(canvasPt, false);
+                var legPts = ComputeAutoOrthogonalLegPoints(anchor, target, _draftWaypoints.Count == 0 ? _wireStartTerminal.EffectiveSide : null);
+                bool added = false;
+                foreach (var pt in legPts)
+                {
+                    if ((pt - GetCurrentDraftAnchor()).Length > 2.0)
+                    {
+                        _draftWaypoints.Add(pt);
+                        added = true;
+                    }
+                }
+                if (added)
+                {
+                    // Đổi hướng ưu tiên sang trục vuông góc cho chặng tiếp theo để bẻ góc mượt liên tục
+                    if (legPts.Count >= 2)
+                        _draftHorizontalFirst = !(_draftHorizontalFirst ?? true);
+                    else
+                        _draftHorizontalFirst = null;
+                    Point last = _draftWaypoints[^1];
+                    StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.WaypointAdded", _draftWaypoints.Count, last.X, last.Y));
+                    InvalidateVisual();
+                }
             }
             return;
         }
@@ -592,7 +627,8 @@ public sealed class WiringCanvasControl : FrameworkElement
                 SetSelection(null, null);
                 _wireStartTerminal = term;
                 _draftWaypoints.Clear();
-                StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.WireStarted", term.Owner.DisplayName, term.Name));
+                _draftHorizontalFirst = null;
+                StatusMessageChanged?.Invoke($"{LocalizationManager.Format("Str.Status.WireStarted", term.Owner.DisplayName, term.Name)}  •  {LocalizationManager.Get("Str.Status.WireDraftTip")}");
                 InvalidateVisual();
                 return;
             }
@@ -783,6 +819,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (existing is not null)
         {
             existing.ColorPreset = ActiveWireColor;
+            existing.StrokeWidth = ActiveWireStrokeWidth;
             CancelDraftWire();
             CircuitModified?.Invoke();
             InvalidateVisual();
@@ -790,23 +827,27 @@ public sealed class WiringCanvasControl : FrameworkElement
         }
 
         List<Point>? customWaypoints = null;
-        if (_draftWaypoints.Count > 0)
+        Point pEnd = new(clickedTerminal.CanvasX, clickedTerminal.CanvasY);
+        if (RoutingStyle == WireRoutingStyle.Orthogonal && !IsShiftDown())
         {
             customWaypoints = new List<Point>(_draftWaypoints);
-            Point pEnd = new(clickedTerminal.CanvasX, clickedTerminal.CanvasY);
-            Point lastWp = customWaypoints[^1];
-
-            if (RoutingStyle == WireRoutingStyle.Orthogonal &&
-                !IsShiftDown() &&
-                Math.Abs(lastWp.X - pEnd.X) > 1.0 && Math.Abs(lastWp.Y - pEnd.Y) > 1.0)
+            Point anchor = GetCurrentDraftAnchor();
+            var finalLeg = ComputeAutoOrthogonalLegPoints(anchor, pEnd, _draftWaypoints.Count == 0 ? _wireStartTerminal.EffectiveSide : null);
+            // Chỉ lấy các góc gấp khúc trung gian (bỏ điểm cuối pEnd vì đó là TerminalB)
+            for (int i = 0; i < finalLeg.Count - 1; i++)
             {
-                customWaypoints.Add(clickedTerminal.EffectiveSide is TerminalSide.Top or TerminalSide.Bottom
-                    ? new Point(pEnd.X, lastWp.Y)
-                    : new Point(lastWp.X, pEnd.Y));
+                if ((finalLeg[i] - anchor).Length > 1.5 && (finalLeg[i] - pEnd).Length > 1.5)
+                    customWaypoints.Add(finalLeg[i]);
             }
+            if (customWaypoints.Count == 0)
+                customWaypoints = null;
+        }
+        else if (_draftWaypoints.Count > 0)
+        {
+            customWaypoints = new List<Point>(_draftWaypoints);
         }
 
-        var newWire = new WireModel(_wireStartTerminal, clickedTerminal, ActiveWireColor, customWaypoints);
+        var newWire = new WireModel(_wireStartTerminal, clickedTerminal, ActiveWireColor, customWaypoints, ActiveWireStrokeWidth);
         _wires.Add(newWire);
         SetSelection(null, newWire);
 
@@ -865,7 +906,13 @@ public sealed class WiringCanvasControl : FrameworkElement
                     InvalidateVisual();
                 },
                 onDeleteWire: () => DeleteWire(wire),
-                onStartBranchHere: () => StartBranchFromWire(wire, rightClickPt));
+                onStartBranchHere: () => StartBranchFromWire(wire, rightClickPt),
+                onChangeStrokeWidth: newWidth =>
+                {
+                    wire.StrokeWidth = newWidth;
+                    CircuitModified?.Invoke();
+                    InvalidateVisual();
+                });
 
             wireMenu.PlacementTarget = this;
             wireMenu.IsOpen = true;
@@ -1268,6 +1315,11 @@ public sealed class WiringCanvasControl : FrameworkElement
             }
         }
 
+        if (_wireStartTerminal is not null && CurrentMode == AppMode.Design && RoutingStyle == WireRoutingStyle.Orthogonal && !IsShiftDown())
+        {
+            UpdateDraftOrthogonalDirection(canvasPt);
+        }
+
         UpdateCursorShape(canvasPt);
 
         if (_wireStartTerminal is not null || prevTerm != _hoveredTerminal || prevWire != _hoveredWire || prevComp != _hoveredComponent || prevSnap != _hoveredBranchSnapPoint)
@@ -1350,9 +1402,18 @@ public sealed class WiringCanvasControl : FrameworkElement
             return;
         }
 
+        if (e.Key == Key.Tab && _wireStartTerminal is not null && RoutingStyle == WireRoutingStyle.Orthogonal)
+        {
+            _draftHorizontalFirst = !(_draftHorizontalFirst ?? true);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Back && _wireStartTerminal is not null && _draftWaypoints.Count > 0)
         {
             _draftWaypoints.RemoveAt(_draftWaypoints.Count - 1);
+            _draftHorizontalFirst = null;
             InvalidateVisual();
             e.Handled = true;
             return;
@@ -1381,6 +1442,7 @@ public sealed class WiringCanvasControl : FrameworkElement
     {
         _wireStartTerminal = null;
         _draftWaypoints.Clear();
+        _draftHorizontalFirst = null;
         _hoveredBranchWire = null;
         _hoveredBranchSnapPoint = null;
         if (_pendingCreatedJunction is not null)
@@ -1522,10 +1584,27 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         DrawDotGrid(dc, w, h, theme);
 
+        var wireTopology = WireRouter.AnalyzeWireTopology(_wires, _components, RoutingStyle);
+
         for (int i = 0; i < _wires.Count; i++)
         {
             var wire = _wires[i];
-            DrawWire(dc, wire, i, isHovered: wire == _hoveredWire, isSelected: wire == _selectedWire, theme);
+            wireTopology.JumpsByWire.TryGetValue(wire, out var jumps);
+            DrawWire(dc, wire, i, isHovered: wire == _hoveredWire, isSelected: wire == _selectedWire, theme, jumps);
+        }
+
+        // Tự động vẽ chấm tròn đặc (Contact / Junction Dot) tại mọi điểm rẽ nhánh chữ T giữa các dây cùng nút điện
+        foreach (var jDot in wireTopology.ImplicitJunctionDots)
+        {
+            var (_, brightHex, glowHex) = GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
+            bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+            if (isHot)
+                dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
+
+            double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+            string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+            Pen ring = ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1);
+            dc.DrawEllipse(ComponentRenderer.CreateSolid(fillHex), ring, jDot.Position, r, r);
         }
 
         if (CurrentMode == AppMode.Design && _selectedWire is not null)
@@ -1619,25 +1698,33 @@ public sealed class WiringCanvasControl : FrameworkElement
         }
     }
 
-    private void DrawWire(DrawingContext dc, WireModel wire, int index, bool isHovered, bool isSelected, CanvasThemeColors theme)
+    private void DrawWire(
+        DrawingContext dc,
+        WireModel wire,
+        int index,
+        bool isHovered,
+        bool isSelected,
+        CanvasThemeColors theme,
+        IReadOnlyList<WireCrossingJump>? crossingJumps = null)
     {
-        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, index);
+        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, index, crossingJumps);
         if (geom.IsEmpty()) return;
 
         (string baseHex, string brightHex, string glowHex) = GetWirePaletteColors(wire.ColorPreset, theme.IsDark);
+        double sw = wire.StrokeWidth;
 
         if (CurrentMode == AppMode.Simulation && wire.IsShortCircuitPath)
         {
             double pulse = 0.55 + 0.45 * Math.Sin(_faultPulsePhase * 2.0);
-            var faultGlowPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(160 * pulse + 60), 239, 68, 68)), 10.0)
+            var faultGlowPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(160 * pulse + 60), 239, 68, 68)), Math.Max(9.0, sw + 6.5))
             {
                 StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
             };
             faultGlowPen.Freeze();
             dc.DrawGeometry(null, faultGlowPen, geom);
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#EF4444", 4.2), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#EF4444", Math.Max(4.0, sw + 1.2)), geom);
 
-            var faultDashPen = new Pen(ComponentRenderer.CreateSolid("#FEF2F2"), 2.0)
+            var faultDashPen = new Pen(ComponentRenderer.CreateSolid("#FEF2F2"), Math.Clamp(sw * 0.55, 1.5, 2.4))
             {
                 DashStyle = new DashStyle([3.0, 3.0], _dashPhase)
             };
@@ -1648,10 +1735,10 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (CurrentMode == AppMode.Simulation && wire.HasCurrentFlow)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, 9.5), geom);
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, 3.8), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, sw + 6.0), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.8), geom);
 
-            var flowPen = new Pen(ComponentRenderer.CreateSolid("#FFFFFF"), 1.7)
+            var flowPen = new Pen(ComponentRenderer.CreateSolid("#FFFFFF"), Math.Clamp(sw * 0.48, 1.2, 2.2))
             {
                 DashStyle = new DashStyle([4.0, 5.0], _dashPhase),
                 DashCap = PenLineCap.Round
@@ -1663,23 +1750,23 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (CurrentMode == AppMode.Simulation && wire.IsEnergized)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, 5.5), geom);
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, 3.1), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, sw + 3.0), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.4), geom);
             return;
         }
 
         if (CurrentMode == AppMode.Design && isSelected)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#7738BDF8", 9.0), geom);
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, 3.6), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#7738BDF8", sw + 5.8), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.8), geom);
             return;
         }
 
         if (CurrentMode == AppMode.Design && isHovered)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#447DD3FC", 7.5), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#447DD3FC", sw + 4.4), geom);
         }
-        dc.DrawGeometry(null, ComponentRenderer.CreatePen(baseHex, isHovered ? 3.4 : 2.8), geom);
+        dc.DrawGeometry(null, ComponentRenderer.CreatePen(baseHex, isHovered ? sw + 0.6 : sw), geom);
     }
 
     private void DrawWireControlHandles(DrawingContext dc, WireModel wire, double dpiScale)
@@ -1741,40 +1828,42 @@ public sealed class WiringCanvasControl : FrameworkElement
         previewPts.AddRange(_draftWaypoints);
 
         TerminalSide endSide = _hoveredTerminal?.EffectiveSide ?? TerminalSide.Top;
+        Point anchor = previewPts[^1];
+        Point targetPt;
+        bool isExactTarget = false;
 
         if (_hoveredTerminal is not null && _hoveredTerminal != _wireStartTerminal)
         {
-            Point pEnd = new(_hoveredTerminal.CanvasX, _hoveredTerminal.CanvasY);
-            Point last = previewPts[^1];
-            if (RoutingStyle == WireRoutingStyle.Orthogonal)
-            {
-                if (!IsShiftDown() && _draftWaypoints.Count > 0 && Math.Abs(last.X - pEnd.X) > 1 && Math.Abs(last.Y - pEnd.Y) > 1)
-                {
-                    previewPts.Add(_hoveredTerminal.EffectiveSide is TerminalSide.Top or TerminalSide.Bottom
-                        ? new Point(pEnd.X, last.Y)
-                        : new Point(last.X, pEnd.Y));
-                }
-                else if (_draftWaypoints.Count == 0 && !IsShiftDown())
-                {
-                    double midY = (last.Y + pEnd.Y) / 2.0;
-                    previewPts.Add(new Point(last.X, midY));
-                    previewPts.Add(new Point(pEnd.X, midY));
-                }
-            }
-            previewPts.Add(pEnd);
+            targetPt = new Point(_hoveredTerminal.CanvasX, _hoveredTerminal.CanvasY);
+            isExactTarget = true;
+        }
+        else if (_hoveredBranchSnapPoint.HasValue)
+        {
+            targetPt = _hoveredBranchSnapPoint.Value;
+            isExactTarget = true;
         }
         else
         {
-            Point next = RoutingStyle == WireRoutingStyle.Curved
-                ? SnapIfEnabled(_currentCanvasMousePos, IsShiftDown())
-                : ComputeConstrainedDraftPoint(_currentCanvasMousePos, IsShiftDown());
-            previewPts.Add(next);
+            targetPt = SnapIfEnabled(_currentCanvasMousePos, IsShiftDown());
+        }
+
+        Point? autoCorner = null;
+        if (RoutingStyle == WireRoutingStyle.Orthogonal && !IsShiftDown())
+        {
+            var leg = ComputeAutoOrthogonalLegPoints(anchor, targetPt, _draftWaypoints.Count == 0 ? _wireStartTerminal.EffectiveSide : null);
+            if (leg.Count == 2)
+                autoCorner = leg[0];
+            previewPts.AddRange(leg);
+        }
+        else
+        {
+            previewPts.Add(isExactTarget ? targetPt : SnapIfEnabled(_currentCanvasMousePos, IsShiftDown()));
         }
 
         var geom = WireRouter.BuildPreviewGeometry(previewPts, _wireStartTerminal.EffectiveSide, endSide, RoutingStyle);
         var (_, brightHex, _) = GetWirePaletteColors(ActiveWireColor, ThemeManager.IsEffectiveDark);
 
-        var dashPen = new Pen(ComponentRenderer.CreateSolid(brightHex), 2.6)
+        var dashPen = new Pen(ComponentRenderer.CreateSolid(brightHex), ActiveWireStrokeWidth)
         {
             DashStyle = new DashStyle([4, 3], 0),
             DashCap = PenLineCap.Round
@@ -1785,6 +1874,10 @@ public sealed class WiringCanvasControl : FrameworkElement
         foreach (var wp in _draftWaypoints)
         {
             dc.DrawEllipse(ComponentRenderer.CreateSolid("#22D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.3), wp, 4.5, 4.5);
+        }
+        if (autoCorner.HasValue)
+        {
+            dc.DrawEllipse(ComponentRenderer.CreateSolid("#8822D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.0), autoCorner.Value, 3.6, 3.6);
         }
     }
 
@@ -1895,8 +1988,8 @@ public sealed class WiringCanvasControl : FrameworkElement
         var wpBefore = wire.Waypoints.Take(clampedSplit).ToList();
         var wpAfter = wire.Waypoints.Skip(clampedSplit).ToList();
 
-        var w1 = new WireModel(wire.TerminalA, junc.NodeTerminal, wire.ColorPreset, wpBefore.Count > 0 ? wpBefore : null);
-        var w2 = new WireModel(junc.NodeTerminal, wire.TerminalB, wire.ColorPreset, wpAfter.Count > 0 ? wpAfter : null);
+        var w1 = new WireModel(wire.TerminalA, junc.NodeTerminal, wire.ColorPreset, wpBefore.Count > 0 ? wpBefore : null, wire.StrokeWidth);
+        var w2 = new WireModel(junc.NodeTerminal, wire.TerminalB, wire.ColorPreset, wpAfter.Count > 0 ? wpAfter : null, wire.StrokeWidth);
 
         int origIndex = _wires.IndexOf(wire);
         if (origIndex >= 0)
@@ -1924,9 +2017,11 @@ public sealed class WiringCanvasControl : FrameworkElement
         var junc = SplitWireAtPoint(wire, proj, splitIdx);
         _pendingCreatedJunction = junc;
         ActiveWireColor = wire.ColorPreset;
+        ActiveWireStrokeWidth = wire.StrokeWidth;
         SetSelection(null, null);
         _wireStartTerminal = junc.NodeTerminal;
         _draftWaypoints.Clear();
+        _draftHorizontalFirst = null;
         StatusMessageChanged?.Invoke(LocalizationManager.Get("Str.Status.BranchStarted"));
         InvalidateVisual();
     }
@@ -1987,7 +2082,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                     _wires.Remove(w2);
                     if (endA != endB && !_wires.Any(w => w.Connects(endA, endB)))
                     {
-                        _wires.Add(new WireModel(endA, endB, w1.ColorPreset, combinedWp.Count > 0 ? combinedWp : null));
+                        _wires.Add(new WireModel(endA, endB, w1.ColorPreset, combinedWp.Count > 0 ? combinedWp : null, w1.StrokeWidth));
                     }
 
                     DetachComponentHooks(junc);
@@ -2002,18 +2097,48 @@ public sealed class WiringCanvasControl : FrameworkElement
     // TOÁN HỌC BẮT DÍNH & VA CHẠM
     // =========================================================================
 
-    private Point ComputeConstrainedDraftPoint(Point rawCanvasPt, bool isShiftDown)
-    {
-        Point anchor = _draftWaypoints.Count > 0
+    private Point GetCurrentDraftAnchor() =>
+        _draftWaypoints.Count > 0
             ? _draftWaypoints[^1]
             : new Point(_wireStartTerminal!.CanvasX, _wireStartTerminal.CanvasY);
 
-        if (isShiftDown) return rawCanvasPt;
+    private void UpdateDraftOrthogonalDirection(Point rawCanvasPt)
+    {
+        Point anchor = GetCurrentDraftAnchor();
+        double dx = Math.Abs(rawCanvasPt.X - anchor.X);
+        double dy = Math.Abs(rawCanvasPt.Y - anchor.Y);
 
-        Point pt = SnapToGridEnabled ? new Point(Snap(rawCanvasPt.X), Snap(rawCanvasPt.Y)) : rawCanvasPt;
-        return Math.Abs(pt.X - anchor.X) >= Math.Abs(pt.Y - anchor.Y)
-            ? new Point(pt.X, anchor.Y)
-            : new Point(anchor.X, pt.Y);
+        if (dx < 8.0 && dy < 8.0)
+        {
+            // Khi kéo chuột quay lại gần điểm neo -> mở khóa để người dùng đổi hướng ngang/dọc tự nhiên
+            _draftHorizontalFirst = null;
+            return;
+        }
+
+        if (!_draftHorizontalFirst.HasValue)
+        {
+            _draftHorizontalFirst = dx >= dy;
+        }
+    }
+
+    private List<Point> ComputeAutoOrthogonalLegPoints(Point anchor, Point target, TerminalSide? startSide)
+    {
+        double dx = Math.Abs(target.X - anchor.X);
+        double dy = Math.Abs(target.Y - anchor.Y);
+        if (dx <= 1.0 || dy <= 1.0)
+            return [target];
+
+        bool horizFirst = _draftHorizontalFirst ?? (startSide switch
+        {
+            TerminalSide.Left or TerminalSide.Right => true,
+            TerminalSide.Top or TerminalSide.Bottom => false,
+            _ => dx >= dy
+        });
+
+        Point corner = horizFirst
+            ? new Point(target.X, anchor.Y)
+            : new Point(anchor.X, target.Y);
+        return [corner, target];
     }
 
     private Point SnapIfEnabled(Point pt, bool isShiftDown) =>

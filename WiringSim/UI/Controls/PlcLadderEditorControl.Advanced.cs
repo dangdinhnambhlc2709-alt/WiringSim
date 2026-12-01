@@ -489,6 +489,66 @@ public partial class PlcLadderEditorControl
         StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Plc.ImportTextOk", imported.Networks.Count, imported.AdditionalBlocks.Count));
     }
 
+    // =========================================================================
+    // NHẬP CHƯƠNG TRÌNH & BẢNG TAG TỪ TIA PORTAL (SIMATICML .XML & .XLSX)
+    // =========================================================================
+
+    private void OnImportTiaPortalClick(object sender, RoutedEventArgs e)
+    {
+        if (_plc is null) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = LocalizationManager.Get("Str.Plc.ImportTiaTitle"),
+            Filter = "TIA Portal SimaticML & Tags (*.xml;*.xlsx)|*.xml;*.xlsx|SimaticML XML (*.xml)|*.xml|Excel PLC Tags (*.xlsx)|*.xlsx|All Files (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true || dlg.FileNames.Length == 0) return;
+
+        var res = SimaticMlImporter.ImportFiles(dlg.FileNames, _plc.DraftProgram);
+        if (!res.Success)
+        {
+            StatusMessageChanged?.Invoke("⚠ " + LocalizationManager.Format("Str.Plc.ImportTiaFail", res.ErrorMessage));
+            MessageBox.Show(
+                Window.GetWindow(this),
+                LocalizationManager.Format("Str.Plc.ImportTiaFail", res.ErrorMessage),
+                LocalizationManager.Get("Str.Plc.ImportTiaTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        PushUndoSnapshot();
+        _plc.DraftProgram = res.Program;
+        _activeBlock = null;
+        _selectedNetworkIndex = 0;
+        _selectedBranch = res.Program.Networks.FirstOrDefault()?.MainBranch;
+        _selectedNode = null;
+        RebuildBlockSelectorCombo();
+        NotifyProgramChanged();
+        RefreshAllViews();
+        CompileCurrentProgram();
+
+        string okMsg = LocalizationManager.Format("Str.Plc.ImportTiaOk", res.ImportedBlockCount, res.ImportedNetworkCount, res.ImportedTagCount);
+        if (res.Warnings.Count > 0)
+        {
+            StatusMessageChanged?.Invoke($"{okMsg}  (⚠ {res.Warnings.Count} cảnh báo)");
+            string intro = LocalizationManager.Format("Str.Plc.ImportTiaWarnIntro", res.ImportedBlockCount, res.ImportedNetworkCount, res.ImportedTagCount, res.Warnings.Count);
+            string body = intro + "\n\n• " + string.Join("\n• ", res.Warnings.Take(20));
+            if (res.Warnings.Count > 20)
+                body += $"\n... (+{res.Warnings.Count - 20})";
+            MessageBox.Show(
+                Window.GetWindow(this),
+                body,
+                LocalizationManager.Get("Str.Plc.ImportTiaWarnTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        else
+        {
+            StatusMessageChanged?.Invoke(okMsg);
+        }
+    }
+
     private void OnStopOutputModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingMemConfigUi || _plc is null) return;

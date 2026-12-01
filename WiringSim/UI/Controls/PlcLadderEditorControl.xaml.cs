@@ -23,6 +23,7 @@ public partial class PlcLadderEditorControl : UserControl
 {
     private const int MaxUndoSteps = 60;
     private const string FavoriteDragFormat = "WiringSim.PlcInstructionKind";
+    private const string LadderNodeDragFormat = "WiringSim.PlcLadderNodeMove";
 
     private PlcControllerComponent? _plc;
     private bool _isInstructionsVisible = true;
@@ -50,6 +51,11 @@ public partial class PlcLadderEditorControl : UserControl
     private LadderNode? _inlineEditNode;
     private string? _inlineEditField; // "Address", "Param1", "Param2", "ExtraInput:0", "ExtraOutput:0", "ExtraParam", "OutputAddress"
     private readonly Dictionary<string, FrameworkElement> _renderedNodeVisuals = new();
+    private readonly Dictionary<string, Border> _nodeSelectionBorders = new();
+    private readonly Dictionary<int, Border> _networkCardBorders = new();
+    private readonly Dictionary<LadderBranch, Border> _emptySlotBorders = new();
+    private string? _lastClickKey;
+    private long _lastClickTickMs;
 
     // Danh sách callback cập nhật Online Monitoring tại chỗ (không phá Visual Tree khi đang chạy 10Hz)
     private readonly List<Action<bool>> _liveOnlineUpdaters = new();
@@ -62,9 +68,12 @@ public partial class PlcLadderEditorControl : UserControl
         return dc;
     }
 
-    // Trạng thái Drag-to-Favorites từ cây thư viện lệnh
+    // Trạng thái Drag-to-Favorites & Drag-to-Ladder từ cây thư viện / thanh Favorites / kéo di chuyển phần tử trên Ladder
     private Point _instrDragStart;
     private LadderElementKind? _instrDragKind;
+    private Point _nodeDragStart;
+    private LadderNode? _draggingLadderNode;
+    private LadderBranch? _draggingSourceBranch;
 
     // Trạng thái Address Picker Popup (bảng PLC Tags)
     private PlcTagEntry? _addrPickerTag;
@@ -78,14 +87,17 @@ public partial class PlcLadderEditorControl : UserControl
     private bool _autoExpandedIsSlice;
     private bool _updatingAutoSearch;
     private readonly List<Action> _autoRowActions = new();
+    private readonly List<Button> _autoRowButtons = new();
+    private int _autoSelectedIndex;
 
     // Trạng thái Empty Box [F8] Command Autocomplete Popup
     private LadderNode? _emptyBoxTargetNode;
     private List<PlcInstructionMeta> _emptyBoxMatches = new();
     private int _emptyBoxSelectedIndex;
 
-    // Hỗ trợ tự focus ô Name của dòng mới tạo khi nhấn Enter trong bảng PLC Tags
+    // Hỗ trợ tự focus ô Name của dòng mới tạo hoặc dòng <Add new> khi nhấn Enter trong bảng PLC Tags
     private PlcTagEntry? _pendingFocusTag;
+    private bool _pendingFocusAddNewRow;
 
     // Trạng thái Watch Table live updates (cập nhật tại chỗ, không phá focus TextBox)
     private readonly Dictionary<string, TextBlock> _watchLiveTextBlocks = new();
@@ -119,6 +131,15 @@ public partial class PlcLadderEditorControl : UserControl
             RefreshAllViews();
         };
         ThemeManager.ThemeChanged += RefreshAllViews;
+        SizeChanged += (_, _) =>
+        {
+            if (_isInstructionsVisible && InstructionsColumn is not null)
+            {
+                double targetW = ActualWidth > 100 && ActualWidth < 900 ? 216 : 264;
+                if (Math.Abs(InstructionsColumn.Width.Value - targetW) > 1.0)
+                    InstructionsColumn.Width = new GridLength(targetW);
+            }
+        };
     }
 
     public void BindPlc(PlcControllerComponent? plc, bool openTagTable = false)
@@ -544,6 +565,24 @@ public partial class PlcLadderEditorControl : UserControl
             };
             btn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
             btn.Click += (_, _) => InsertInstruction(capturedKind);
+            btn.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                _instrDragStart = e.GetPosition(null);
+                _instrDragKind = capturedKind;
+            };
+            btn.PreviewMouseMove += (_, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Pressed && _instrDragKind == capturedKind)
+                {
+                    Vector diff = _instrDragStart - e.GetPosition(null);
+                    if (Math.Abs(diff.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                        Math.Abs(diff.Y) > SystemParameters.MinimumVerticalDragDistance)
+                    {
+                        _instrDragKind = null;
+                        DragDrop.DoDragDrop(btn, new DataObject(FavoriteDragFormat, capturedKind), DragDropEffects.Copy);
+                    }
+                }
+            };
 
             var cm = new ContextMenu();
             var unpinItem = new MenuItem { Header = LocalizationManager.Format("Str.Plc.FavUnpin", meta.Symbol) };
@@ -618,12 +657,13 @@ public partial class PlcLadderEditorControl : UserControl
     private void UpdateDisplayModeButtonText()
     {
         if (BtnDisplayMode is null) return;
-        BtnDisplayMode.Content = _displayMode switch
+        string activeMode = _displayMode switch
         {
             PlcAddressDisplayMode.SymbolicOnly => LocalizationManager.Get("Str.Plc.DispModeSym"),
             PlcAddressDisplayMode.AbsoluteOnly => LocalizationManager.Get("Str.Plc.DispModeAbs"),
             _ => LocalizationManager.Get("Str.Plc.DispModeBoth")
         };
+        BtnDisplayMode.ToolTip = $"{activeMode} — {LocalizationManager.Get("Str.Plc.DisplayModeTip")}";
     }
 
     // =========================================================================
@@ -907,7 +947,7 @@ public partial class PlcLadderEditorControl : UserControl
 
         if (AnyPopupOpen()) return;
 
-        bool focusInTextBox = Keyboard.FocusedElement is TextBox;
+        bool focusInTextBox = Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or ComboBox;
 
         // Undo / Redo (hoạt động cả trên Ladder & PLC Tags khi không gõ trong TextBox)
         if (!focusInTextBox && Keyboard.Modifiers == ModifierKeys.Control)
@@ -1163,7 +1203,11 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void SelectAndScrollNode()
     {
-        RenderNetworks();
+        if (_selectedNode is not null && _nodeSelectionBorders.ContainsKey(_selectedNode.Id))
+            UpdateSelectionVisualsInPlace();
+        else
+            RenderNetworks();
+
         UpdatePropertyBarForSelectedNode();
         if (_selectedNode is not null && _renderedNodeVisuals.TryGetValue(_selectedNode.Id, out var vis))
         {
@@ -1585,10 +1629,74 @@ public partial class PlcLadderEditorControl : UserControl
         }
     }
 
+    private bool IsDoubleClickEvent(MouseButtonEventArgs e, string clickKey)
+    {
+        long now = Environment.TickCount64;
+        bool isDouble = e.ClickCount >= 2 ||
+                        (string.Equals(_lastClickKey, clickKey, StringComparison.Ordinal) && (now - _lastClickTickMs) <= 450);
+        if (isDouble)
+        {
+            _lastClickKey = null;
+            _lastClickTickMs = 0;
+        }
+        else
+        {
+            _lastClickKey = clickKey;
+            _lastClickTickMs = now;
+        }
+        return isDouble;
+    }
+
+    /// <summary>
+    /// Cập nhật khung viền chọn (Selection Highlight) tại chỗ mà KHÔNG hủy/vẽ lại Visual Tree,
+    /// giúp Double-Click hoạt động chuẩn xác 100% ở cả chế độ Thiết kế lẫn Online Monitoring.
+    /// </summary>
+    private void UpdateSelectionVisualsInPlace()
+    {
+        foreach (var (idx, card) in _networkCardBorders)
+        {
+            bool sel = idx == _selectedNetworkIndex;
+            card.BorderThickness = new Thickness(sel ? 1.5 : 1.0);
+            card.SetResourceReference(Border.BorderBrushProperty, sel ? "AccentCyanBrush" : "BorderSubtleBrush");
+        }
+
+        string? selNodeId = _selectedNode?.Id;
+        foreach (var (nodeId, border) in _nodeSelectionBorders)
+        {
+            bool sel = selNodeId is not null && nodeId == selNodeId;
+            border.BorderThickness = new Thickness(sel ? 1.6 : 0);
+            border.Background = sel ? CreateBrush("#2238BDF8") : Brushes.Transparent;
+        }
+
+        foreach (var (branch, slot) in _emptySlotBorders)
+        {
+            slot.BorderBrush = CreateBrush(branch == _selectedBranch ? "#38BDF8" : "#475569");
+        }
+    }
+
+    private double ComputePreferredCardMinWidth()
+    {
+        double zoom = LadderZoomTransform?.ScaleX > 0.2 ? LadderZoomTransform.ScaleX : 1.0;
+        double vw = LadderScrollViewer?.ViewportWidth > 200
+            ? LadderScrollViewer.ViewportWidth
+            : (LadderScrollViewer?.ActualWidth > 200 ? LadderScrollViewer.ActualWidth - 18 : 680);
+        return Math.Max(500, (vw - 28) / zoom);
+    }
+
+    private void OnLadderScrollViewerSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double minW = ComputePreferredCardMinWidth();
+        foreach (var card in _networkCardBorders.Values)
+            card.MinWidth = minW;
+    }
+
     private void RenderNetworks()
     {
         NetworksContainer.Children.Clear();
         _renderedNodeVisuals.Clear();
+        _nodeSelectionBorders.Clear();
+        _networkCardBorders.Clear();
+        _emptySlotBorders.Clear();
         _liveOnlineUpdaters.Clear();
         if (_plc is null) return;
 
@@ -1606,7 +1714,8 @@ public partial class PlcLadderEditorControl : UserControl
                 BorderThickness = new Thickness(isSelectedNet ? 1.5 : 1.0),
                 CornerRadius = new CornerRadius(6),
                 Margin = new Thickness(0, 0, 0, 10),
-                MinWidth = 540
+                HorizontalAlignment = HorizontalAlignment.Left,
+                MinWidth = ComputePreferredCardMinWidth()
             };
             card.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
             card.SetResourceReference(Border.BorderBrushProperty, isSelectedNet ? "AccentCyanBrush" : "BorderSubtleBrush");
@@ -1674,20 +1783,22 @@ public partial class PlcLadderEditorControl : UserControl
             hdrBorder.Child = hdrDock;
             hdrBorder.MouseLeftButtonDown += (_, _) =>
             {
+                if (_inlineEditNode is not null) CancelInlineEdit(rerender: true);
                 _selectedNetworkIndex = netIdx;
                 _selectedBranch = net.MainBranch;
                 _selectedNode = null;
-                RenderNetworks();
+                UpdateSelectionVisualsInPlace();
                 UpdatePropertyBarForSelectedNode();
                 Focus();
             };
             cardStack.Children.Add(hdrBorder);
+            _networkCardBorders[netIdx] = card;
 
             if (!net.IsCollapsed)
             {
-                var bodyGrid = new Grid { Margin = new Thickness(10, 10, 12, 12) };
+                var bodyGrid = new Grid { Margin = new Thickness(10, 10, 12, 12), Background = Brushes.Transparent, AllowDrop = true };
                 bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-                bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 var powerRail = new Border
                 {
@@ -1700,9 +1811,23 @@ public partial class PlcLadderEditorControl : UserControl
                 Grid.SetColumn(powerRail, 0);
                 bodyGrid.Children.Add(powerRail);
 
-                var branchView = BuildBranchVisual(net.MainBranch, netIdx, isOnline);
+                var branchView = BuildBranchVisual(net.MainBranch, netIdx, isOnline, isMainRung: true);
                 Grid.SetColumn(branchView, 1);
                 bodyGrid.Children.Add(branchView);
+
+                bodyGrid.DragOver += (_, e) =>
+                {
+                    if (e.Data.GetDataPresent(FavoriteDragFormat) || e.Data.GetDataPresent(LadderNodeDragFormat))
+                    {
+                        e.Effects = e.Data.GetDataPresent(LadderNodeDragFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+                        e.Handled = true;
+                    }
+                };
+                bodyGrid.Drop += (_, e) =>
+                {
+                    if (HandleLadderDrop(e, netIdx, net.MainBranch, insertIndex: net.MainBranch.Nodes.Count))
+                        e.Handled = true;
+                };
 
                 cardStack.Children.Add(bodyGrid);
             }
@@ -1754,45 +1879,211 @@ public partial class PlcLadderEditorControl : UserControl
         return cm;
     }
 
-    private UIElement BuildBranchVisual(LadderBranch branch, int netIdx, bool isOnline)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+    private static bool IsRightAlignedOutput(LadderElementKind kind) => kind is
+        LadderElementKind.CoilOut or LadderElementKind.CoilNegate or
+        LadderElementKind.CoilSet or LadderElementKind.CoilReset or
+        LadderElementKind.CoilEdgePositive or LadderElementKind.CoilEdgeNegative or
+        LadderElementKind.CoilTP or LadderElementKind.CoilTON or
+        LadderElementKind.CoilTOF or LadderElementKind.CoilTONR or
+        LadderElementKind.CoilRT or LadderElementKind.CoilPT or
+        LadderElementKind.SetBitField or LadderElementKind.ResetBitField or
+        LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Return;
 
+    private static bool BranchContainsNode(LadderBranch branch, LadderNode target)
+    {
+        foreach (var n in branch.Nodes)
+        {
+            if (ReferenceEquals(n, target)) return true;
+            if (n.Kind == LadderElementKind.ParallelBlock && n.Branches is not null)
+            {
+                foreach (var sub in n.Branches)
+                    if (BranchContainsNode(sub, target)) return true;
+            }
+        }
+        return false;
+    }
+
+    private bool HandleLadderDrop(DragEventArgs e, int targetNetIdx, LadderBranch targetBranch, int insertIndex)
+    {
+        if (_plc is null) return false;
+
+        if (e.Data.GetDataPresent(FavoriteDragFormat) && e.Data.GetData(FavoriteDragFormat) is LadderElementKind droppedKind)
+        {
+            CancelInlineEdit(rerender: false);
+            PushUndoSnapshot();
+            var prog = _plc.DraftProgram;
+            var node = PlcInstructionCatalog.CreateDefaultNode(droppedKind, prog, allocateDbTag: false);
+            if (node.RequiresCallOptions)
+                PromptCallOptionsForNode(node, isNewInsert: true);
+
+            int idx = Math.Clamp(insertIndex, 0, targetBranch.Nodes.Count);
+            targetBranch.Nodes.Insert(idx, node);
+            _selectedNetworkIndex = targetNetIdx;
+            _selectedBranch = targetBranch;
+            _selectedNode = node;
+            NotifyProgramChanged();
+            RenderNetworks();
+            UpdatePropertyBarForSelectedNode();
+            return true;
+        }
+
+        if (e.Data.GetDataPresent(LadderNodeDragFormat) && _draggingLadderNode is not null && _draggingSourceBranch is not null)
+        {
+            var movingNode = _draggingLadderNode;
+            var srcBranch = _draggingSourceBranch;
+            _draggingLadderNode = null;
+            _draggingSourceBranch = null;
+
+            // Tránh thả khối ParallelBlock vào bên trong chính nó
+            if (movingNode.Kind == LadderElementKind.ParallelBlock && movingNode.Branches is not null &&
+                movingNode.Branches.Any(sub => ReferenceEquals(sub, targetBranch) || BranchContainsNode(sub, movingNode)))
+                return false;
+
+            int oldIdx = srcBranch.Nodes.IndexOf(movingNode);
+            if (oldIdx < 0) return false;
+            if (ReferenceEquals(srcBranch, targetBranch) && (insertIndex == oldIdx || insertIndex == oldIdx + 1))
+                return false;
+
+            CancelInlineEdit(rerender: false);
+            PushUndoSnapshot();
+            srcBranch.Nodes.RemoveAt(oldIdx);
+            int finalIdx = ReferenceEquals(srcBranch, targetBranch) && insertIndex > oldIdx ? insertIndex - 1 : insertIndex;
+            finalIdx = Math.Clamp(finalIdx, 0, targetBranch.Nodes.Count);
+            targetBranch.Nodes.Insert(finalIdx, movingNode);
+
+            foreach (var net in GetActiveNetworks())
+                CleanupCollapsedParallelBlocks(net.MainBranch);
+
+            _selectedNetworkIndex = targetNetIdx;
+            _selectedBranch = targetBranch;
+            _selectedNode = movingNode;
+            NotifyProgramChanged();
+            RenderNetworks();
+            UpdatePropertyBarForSelectedNode();
+            return true;
+        }
+
+        return false;
+    }
+
+    private UIElement BuildBranchVisual(LadderBranch branch, int netIdx, bool isOnline, bool isMainRung = false)
+    {
         if (branch.Nodes.Count == 0)
         {
+            var emptyRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (isMainRung)
+            {
+                var stubWire = CreatePowerWire(isOnline, true, isVertical: false, fixedLength: 26, thickness: 2.4);
+                _liveOnlineUpdaters.Add(online => StylePowerWire(stubWire, online, online));
+                emptyRow.Children.Add(stubWire);
+            }
+
             var emptySlot = new Border
             {
-                MinWidth = 90,
-                Height = 42,
-                Margin = new Thickness(4, 6, 4, 6),
+                MinWidth = isMainRung ? 136 : 92,
+                Height = 36,
+                Margin = new Thickness(0, 8, 4, 8),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(1),
                 BorderBrush = CreateBrush(branch == _selectedBranch ? "#38BDF8" : "#475569"),
-                Background = CreateBrush("#1438BDF8"),
+                Background = CreateBrush("#1238BDF8"),
                 Cursor = Cursors.Hand,
+                AllowDrop = true,
                 Child = new TextBlock
                 {
-                    Text = "— (Empty) —",
+                    Text = isMainRung ? "▶  Click / Drop" : "— (Empty) —",
                     FontSize = 10,
                     Foreground = CreateBrush("#94A3B8"),
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 8, 0)
                 }
             };
             emptySlot.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
+                if (_inlineEditNode is not null) CancelInlineEdit(rerender: true);
                 _selectedNetworkIndex = netIdx;
                 _selectedBranch = branch;
                 _selectedNode = null;
-                RenderNetworks();
+                UpdateSelectionVisualsInPlace();
                 UpdatePropertyBarForSelectedNode();
                 Focus();
             };
-            row.Children.Add(emptySlot);
-            return row;
+            emptySlot.DragOver += (_, e) =>
+            {
+                if (e.Data.GetDataPresent(FavoriteDragFormat) || e.Data.GetDataPresent(LadderNodeDragFormat))
+                {
+                    e.Effects = e.Data.GetDataPresent(LadderNodeDragFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+                    emptySlot.BorderBrush = CreateBrush("#22D3EE");
+                    emptySlot.Background = CreateBrush("#3038BDF8");
+                    e.Handled = true;
+                }
+            };
+            emptySlot.DragLeave += (_, _) =>
+            {
+                emptySlot.BorderBrush = CreateBrush(branch == _selectedBranch ? "#38BDF8" : "#475569");
+                emptySlot.Background = CreateBrush("#1238BDF8");
+            };
+            emptySlot.Drop += (_, e) =>
+            {
+                emptySlot.Background = CreateBrush("#1238BDF8");
+                if (HandleLadderDrop(e, netIdx, branch, insertIndex: 0))
+                    e.Handled = true;
+            };
+            _emptySlotBorders[branch] = emptySlot;
+            emptyRow.Children.Add(emptySlot);
+            return emptyRow;
         }
 
+        // Chuẩn CAD/PLC: trên nhánh chính (MainRung), căn phải các cuộn hút / lệnh đầu ra cuối nhánh kèm dây kéo dài mượt mà
+        int rightOutputStart = branch.Nodes.Count;
+        if (isMainRung)
+        {
+            while (rightOutputStart > 0 && IsRightAlignedOutput(branch.Nodes[rightOutputStart - 1].Kind))
+                rightOutputStart--;
+        }
+
+        if (isMainRung && rightOutputStart < branch.Nodes.Count)
+        {
+            var rungGrid = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
+            rungGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rungGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 36 });
+            rungGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            for (int i = 0; i < rightOutputStart; i++)
+            {
+                var node = branch.Nodes[i];
+                leftRow.Children.Add(node.Kind == LadderElementKind.ParallelBlock && node.Branches is not null
+                    ? BuildParallelBlockVisual(node, branch, netIdx, isOnline)
+                    : BuildElementVisual(node, branch, netIdx, isOnline));
+            }
+            Grid.SetColumn(leftRow, 0);
+            rungGrid.Children.Add(leftRow);
+
+            LadderNode? lastLeft = rightOutputStart > 0 ? branch.Nodes[rightOutputStart - 1] : null;
+            bool wireActive = isOnline && (lastLeft is null || _plc!.Runtime.LiveNodePowerOut.GetValueOrDefault(lastLeft.Id));
+            var stretchWire = CreatePowerWire(isOnline, wireActive, isVertical: false, minLength: 36, thickness: 2.4);
+            _liveOnlineUpdaters.Add(online =>
+            {
+                bool act = online && _plc is not null && (lastLeft is null || _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(lastLeft.Id));
+                StylePowerWire(stretchWire, online, act);
+            });
+            Grid.SetColumn(stretchWire, 1);
+            rungGrid.Children.Add(stretchWire);
+
+            var rightRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            for (int i = rightOutputStart; i < branch.Nodes.Count; i++)
+            {
+                rightRow.Children.Add(BuildElementVisual(branch.Nodes[i], branch, netIdx, isOnline));
+            }
+            Grid.SetColumn(rightRow, 2);
+            rungGrid.Children.Add(rightRow);
+            return rungGrid;
+        }
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         foreach (var node in branch.Nodes)
         {
             if (node.Kind == LadderElementKind.ParallelBlock && node.Branches is not null)
@@ -1884,10 +2175,11 @@ public partial class PlcLadderEditorControl : UserControl
         outer.MouseLeftButtonDown += (_, e) =>
         {
             if (e.Handled) return;
+            if (_inlineEditNode is not null) CancelInlineEdit(rerender: true);
             _selectedNetworkIndex = netIdx;
             _selectedBranch = parentBranch;
             _selectedNode = blockNode;
-            RenderNetworks();
+            UpdateSelectionVisualsInPlace();
             UpdatePropertyBarForSelectedNode();
             Focus();
         };
@@ -1911,7 +2203,7 @@ public partial class PlcLadderEditorControl : UserControl
 
         var container = new Border
         {
-            Padding = new Thickness(2),
+            Padding = new Thickness(0, 2, 0, 2),
             CornerRadius = new CornerRadius(5),
             BorderThickness = new Thickness(isSelected ? 1.6 : 0),
             BorderBrush = CreateBrush("#38BDF8"),
@@ -1921,6 +2213,47 @@ public partial class PlcLadderEditorControl : UserControl
         };
 
         container.ContextMenu = BuildNodeContextMenu(node, ownerBranch, netIdx);
+        container.AllowDrop = true;
+        container.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            _nodeDragStart = e.GetPosition(null);
+            _draggingLadderNode = node;
+            _draggingSourceBranch = ownerBranch;
+        };
+        container.PreviewMouseMove += (_, e) =>
+        {
+            if (e.LeftButton == MouseButtonState.Pressed && ReferenceEquals(_draggingLadderNode, node) && _inlineEditNode is null)
+            {
+                Vector diff = _nodeDragStart - e.GetPosition(null);
+                if (Math.Abs(diff.X) > SystemParameters.MinimumHorizontalDragDistance + 3 ||
+                    Math.Abs(diff.Y) > SystemParameters.MinimumVerticalDragDistance + 3)
+                {
+                    DragDrop.DoDragDrop(container, new DataObject(LadderNodeDragFormat, node.Id), DragDropEffects.Move);
+                    _draggingLadderNode = null;
+                    _draggingSourceBranch = null;
+                }
+            }
+        };
+        container.DragOver += (_, e) =>
+        {
+            if (e.Data.GetDataPresent(FavoriteDragFormat) || e.Data.GetDataPresent(LadderNodeDragFormat))
+            {
+                e.Effects = e.Data.GetDataPresent(LadderNodeDragFormat) ? DragDropEffects.Move : DragDropEffects.Copy;
+                container.BorderThickness = new Thickness(0, 0, 3.0, 0);
+                container.BorderBrush = CreateBrush("#22D3EE");
+                e.Handled = true;
+            }
+        };
+        container.DragLeave += (_, _) => UpdateSelectionVisualsInPlace();
+        container.Drop += (_, e) =>
+        {
+            UpdateSelectionVisualsInPlace();
+            int dropIdx = ownerBranch.Nodes.IndexOf(node);
+            if (dropIdx < 0) dropIdx = ownerBranch.Nodes.Count;
+            else dropIdx += 1;
+            if (HandleLadderDrop(e, netIdx, ownerBranch, dropIdx))
+                e.Handled = true;
+        };
         container.MouseRightButtonDown += (_, _) =>
         {
             _selectedNetworkIndex = netIdx;
@@ -1932,13 +2265,17 @@ public partial class PlcLadderEditorControl : UserControl
         container.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            if (_inlineEditNode is not null && _inlineEditNode != node)
+                CancelInlineEdit(rerender: true);
+
             _selectedNetworkIndex = netIdx;
             _selectedBranch = ownerBranch;
             _selectedNode = node;
+            UpdateSelectionVisualsInPlace();
+            UpdatePropertyBarForSelectedNode();
 
-            if (e.ClickCount == 2)
+            if (IsDoubleClickEvent(e, $"NODE:{node.Id}"))
             {
-                UpdatePropertyBarForSelectedNode();
                 if (node.Kind == LadderElementKind.EmptyBox)
                 {
                     OpenEmptyBoxPopup(container, node);
@@ -1949,7 +2286,7 @@ public partial class PlcLadderEditorControl : UserControl
                     OpenCalculateEquationDialog(node);
                     return;
                 }
-                if (node.RequiresCallOptions && (node.Address == "<???>" || meta is { UsesDbBlock: true }))
+                if (node.RequiresCallOptions && node.Address == "<???>")
                 {
                     if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
                     {
@@ -1960,15 +2297,33 @@ public partial class PlcLadderEditorControl : UserControl
                     return;
                 }
 
-                string targetField = meta?.AddrLabel is not null ? "Address" : (meta?.Param1Label is not null ? "Param1" : "Address");
+                string targetField;
+                if (meta?.AddrLabel is not null && !meta.UsesDbBlock)
+                    targetField = "Address";
+                else if (meta?.Param1Label is not null)
+                    targetField = "Param1";
+                else if (meta?.OutLabel is not null)
+                    targetField = "OutputAddress";
+                else if (node.RequiresCallOptions)
+                {
+                    if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
+                    {
+                        NotifyProgramChanged();
+                        RenderNetworks();
+                        UpdatePropertyBarForSelectedNode();
+                    }
+                    return;
+                }
+                else
+                    targetField = "Address";
+
                 OpenTagAutocompletePopup(container, node, targetField);
                 return;
             }
 
-            RenderNetworks();
-            UpdatePropertyBarForSelectedNode();
             Focus();
         };
+        _nodeSelectionBorders[node.Id] = container;
 
         // --- A. Ký hiệu tiếp điểm / cuộn hút / nhãn nhảy inline ---
         if (meta is { IsInlineGlyph: true })
@@ -1989,7 +2344,7 @@ public partial class PlcLadderEditorControl : UserControl
                 (line1, line2) = _plc.DraftProgram.FormatForDisplayMode(node.Address, node.SymbolName, _displayMode);
             }
 
-            var vStack = new StackPanel { MinWidth = 106, HorizontalAlignment = HorizontalAlignment.Center };
+            var vStack = new StackPanel { MinWidth = 104, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 29) };
 
             if (_inlineEditNode == node && _inlineEditField == "Address")
             {
@@ -2032,19 +2387,48 @@ public partial class PlcLadderEditorControl : UserControl
                 });
                 headerClickable.Child = hdrStack;
 
-                if (isUndefinedTag && node.RequiresCallOptions)
+                headerClickable.MouseEnter += (_, _) =>
                 {
+                    if (!isUndefinedTag)
+                    {
+                        headerClickable.Background = CreateBrush("#1A38BDF8");
+                        headerClickable.BorderThickness = new Thickness(1);
+                        headerClickable.BorderBrush = CreateBrush("#38BDF8");
+                    }
+                };
+                headerClickable.MouseLeave += (_, _) =>
+                {
+                    if (!isUndefinedTag)
+                    {
+                        headerClickable.Background = Brushes.Transparent;
+                        headerClickable.BorderThickness = new Thickness(0);
+                        headerClickable.BorderBrush = Brushes.Transparent;
+                    }
+                };
+
+                if (isUndefinedTag)
+                {
+                    // Nhấp đơn vào nhãn <???> lập tức mở bảng chọn Tag / Call options (giống video demo 3!)
                     headerClickable.MouseLeftButtonDown += (_, e) =>
                     {
                         e.Handled = true;
                         _selectedNetworkIndex = netIdx;
                         _selectedBranch = ownerBranch;
                         _selectedNode = node;
-                        if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
+                        UpdateSelectionVisualsInPlace();
+                        UpdatePropertyBarForSelectedNode();
+                        if (node.RequiresCallOptions)
                         {
-                            NotifyProgramChanged();
-                            RenderNetworks();
-                            UpdatePropertyBarForSelectedNode();
+                            if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
+                            {
+                                NotifyProgramChanged();
+                                RenderNetworks();
+                                UpdatePropertyBarForSelectedNode();
+                            }
+                        }
+                        else
+                        {
+                            OpenTagAutocompletePopup(headerClickable, node, "Address");
                         }
                     };
                 }
@@ -2061,24 +2445,9 @@ public partial class PlcLadderEditorControl : UserControl
             glyphGrid.Children.Add(leftLine);
 
             bool activeGlow = isOnline && powerOut;
-            var glyphText = new TextBlock
-            {
-                Text = meta.BoxHeader,
-                FontFamily = new FontFamily("Consolas"),
-                FontSize = 12.6,
-                FontWeight = FontWeights.Bold,
-                Foreground = CreateBrush(activeGlow ? "#22C55E" : (ThemeManager.IsEffectiveDark ? "#F8FAFC" : "#0F172A")),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var glyphBorder = new Border
-            {
-                Padding = new Thickness(4, 1, 4, 1),
-                CornerRadius = new CornerRadius(3),
-                Background = activeGlow ? CreateBrush("#3322C55E") : Brushes.Transparent,
-                Child = glyphText
-            };
-            Grid.SetColumn(glyphBorder, 1);
-            glyphGrid.Children.Add(glyphBorder);
+            var (glyphVisual, updateVectorGlow) = CreateInlineVectorSymbol(node.Kind, meta.BoxHeader, activeGlow);
+            Grid.SetColumn(glyphVisual, 1);
+            glyphGrid.Children.Add(glyphVisual);
 
             var rightLine = CreatePowerWire(isOnline, powerOut, isVertical: false, thickness: 2.4);
             Grid.SetColumn(rightLine, 2);
@@ -2091,8 +2460,7 @@ public partial class PlcLadderEditorControl : UserControl
                 bool glow = online && pOut;
                 StylePowerWire(leftLine, online, pIn);
                 StylePowerWire(rightLine, online, pOut);
-                glyphBorder.Background = glow ? CreateBrush("#3322C55E") : Brushes.Transparent;
-                glyphText.Foreground = CreateBrush(glow ? "#22C55E" : (ThemeManager.IsEffectiveDark ? "#F8FAFC" : "#0F172A"));
+                updateVectorGlow(glow);
             });
 
             vStack.Children.Add(glyphGrid);
@@ -2168,7 +2536,7 @@ public partial class PlcLadderEditorControl : UserControl
                 }
                 dbHeaderPill.Child = dbHdrStack;
 
-                if (isUnassigned && node.RequiresCallOptions)
+                if (node.RequiresCallOptions)
                 {
                     dbHeaderPill.MouseLeftButtonDown += (_, e) =>
                     {
@@ -2176,11 +2544,17 @@ public partial class PlcLadderEditorControl : UserControl
                         _selectedNetworkIndex = netIdx;
                         _selectedBranch = ownerBranch;
                         _selectedNode = node;
-                        if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
+                        UpdateSelectionVisualsInPlace();
+                        UpdatePropertyBarForSelectedNode();
+
+                        if (isUnassigned || IsDoubleClickEvent(e, $"DB:{node.Id}"))
                         {
-                            NotifyProgramChanged();
-                            RenderNetworks();
-                            UpdatePropertyBarForSelectedNode();
+                            if (PromptCallOptionsForNode(node, isNewInsert: false, pushUndoOnSuccess: true))
+                            {
+                                NotifyProgramChanged();
+                                RenderNetworks();
+                                UpdatePropertyBarForSelectedNode();
+                            }
                         }
                     };
                 }
@@ -2438,6 +2812,162 @@ public partial class PlcLadderEditorControl : UserControl
         return container;
     }
 
+    /// <summary>
+    /// Vẽ ký hiệu tiếp điểm (| |, |/|, |P|, |N|) và cuộn hút (( ), (S), (R), (/), (P), (N), (TON)...) bằng Vector WPF sắc nét chuẩn CAD/PLC.
+    /// </summary>
+    private static (UIElement Visual, Action<bool> UpdateGlow) CreateInlineVectorSymbol(
+        LadderElementKind kind,
+        string fallbackHeader,
+        bool initialGlow)
+    {
+        bool isDark = ThemeManager.IsEffectiveDark;
+        Brush GetStroke(bool glow) => CreateBrush(glow ? "#22C55E" : (isDark ? "#F1F5F9" : "#0F172A"));
+
+        var shapes = new List<System.Windows.Shapes.Shape>();
+        TextBlock? centerLabel = null;
+        Border wrapper = new()
+        {
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(0),
+            Background = initialGlow ? CreateBrush("#2622C55E") : Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        void UpdateAll(bool glow)
+        {
+            var br = GetStroke(glow);
+            foreach (var s in shapes) s.Stroke = br;
+            if (centerLabel is not null) centerLabel.Foreground = br;
+            wrapper.Background = glow ? CreateBrush("#2622C55E") : Brushes.Transparent;
+        }
+
+        // 1. Tiếp điểm (ContactNO, ContactNC, EdgePositive, EdgeNegative)
+        if (kind is LadderElementKind.ContactNO or LadderElementKind.ContactNC or LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative)
+        {
+            var c = new Canvas { Width = 34, Height = 24 };
+            var br = GetStroke(initialGlow);
+
+            var lBar = new System.Windows.Shapes.Line { X1 = 10, Y1 = 3, X2 = 10, Y2 = 21, Stroke = br, StrokeThickness = 2.1, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            var rBar = new System.Windows.Shapes.Line { X1 = 24, Y1 = 3, X2 = 24, Y2 = 21, Stroke = br, StrokeThickness = 2.1, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            var lStub = new System.Windows.Shapes.Line { X1 = 0, Y1 = 12, X2 = 10, Y2 = 12, Stroke = br, StrokeThickness = 2.0 };
+            var rStub = new System.Windows.Shapes.Line { X1 = 24, Y1 = 12, X2 = 34, Y2 = 12, Stroke = br, StrokeThickness = 2.0 };
+            shapes.AddRange([lBar, rBar, lStub, rStub]);
+            c.Children.Add(lStub); c.Children.Add(rStub); c.Children.Add(lBar); c.Children.Add(rBar);
+
+            if (kind == LadderElementKind.ContactNC)
+            {
+                var slash = new System.Windows.Shapes.Line { X1 = 12, Y1 = 19, X2 = 22, Y2 = 5, Stroke = br, StrokeThickness = 1.9, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                shapes.Add(slash);
+                c.Children.Add(slash);
+            }
+            else if (kind is LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative)
+            {
+                centerLabel = new TextBlock
+                {
+                    Text = kind == LadderElementKind.EdgePositive ? "P" : "N",
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 10.2,
+                    FontWeight = FontWeights.ExtraBold,
+                    Foreground = br,
+                    Width = 14,
+                    TextAlignment = TextAlignment.Center
+                };
+                Canvas.SetLeft(centerLabel, 10);
+                Canvas.SetTop(centerLabel, 5.5);
+                c.Children.Add(centerLabel);
+            }
+
+            wrapper.Child = c;
+            return (wrapper, UpdateAll);
+        }
+
+        // 2. Cuộn hút (CoilOut, CoilNegate, CoilSet, CoilReset, CoilEdgePositive, CoilEdgeNegative, Timer Coils)
+        if (kind is LadderElementKind.CoilOut or LadderElementKind.CoilNegate or
+            LadderElementKind.CoilSet or LadderElementKind.CoilReset or
+            LadderElementKind.CoilEdgePositive or LadderElementKind.CoilEdgeNegative or
+            LadderElementKind.CoilTP or LadderElementKind.CoilTON or
+            LadderElementKind.CoilTOF or LadderElementKind.CoilTONR or
+            LadderElementKind.CoilRT or LadderElementKind.CoilPT)
+        {
+            string innerTxt = kind switch
+            {
+                LadderElementKind.CoilNegate => "/",
+                LadderElementKind.CoilSet => "S",
+                LadderElementKind.CoilReset => "R",
+                LadderElementKind.CoilEdgePositive => "P",
+                LadderElementKind.CoilEdgeNegative => "N",
+                LadderElementKind.CoilTP => "TP",
+                LadderElementKind.CoilTON => "TON",
+                LadderElementKind.CoilTOF => "TOF",
+                LadderElementKind.CoilTONR => "TONR",
+                LadderElementKind.CoilRT => "RT",
+                LadderElementKind.CoilPT => "PT",
+                _ => string.Empty
+            };
+            double w = innerTxt.Length >= 3 ? 48 : (innerTxt.Length == 2 ? 40 : 36);
+            var c = new Canvas { Width = w, Height = 24 };
+            var br = GetStroke(initialGlow);
+
+            double leftArcX = 11;
+            double rightArcX = w - 11;
+
+            var lArc = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse($"M {leftArcX},3 A 11,11 0 0 0 {leftArcX},21"),
+                Stroke = br,
+                StrokeThickness = 2.1,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            var rArc = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse($"M {rightArcX},3 A 11,11 0 0 1 {rightArcX},21"),
+                Stroke = br,
+                StrokeThickness = 2.1,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            var lStub = new System.Windows.Shapes.Line { X1 = 0, Y1 = 12, X2 = 6.5, Y2 = 12, Stroke = br, StrokeThickness = 2.0 };
+            var rStub = new System.Windows.Shapes.Line { X1 = w - 6.5, Y1 = 12, X2 = w, Y2 = 12, Stroke = br, StrokeThickness = 2.0 };
+            shapes.AddRange([lArc, rArc, lStub, rStub]);
+            c.Children.Add(lStub); c.Children.Add(rStub); c.Children.Add(lArc); c.Children.Add(rArc);
+
+            if (!string.IsNullOrEmpty(innerTxt))
+            {
+                centerLabel = new TextBlock
+                {
+                    Text = innerTxt,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = innerTxt.Length >= 3 ? 8.6 : 10.2,
+                    FontWeight = FontWeights.ExtraBold,
+                    Foreground = br,
+                    Width = w - 14,
+                    TextAlignment = TextAlignment.Center
+                };
+                Canvas.SetLeft(centerLabel, 7);
+                Canvas.SetTop(centerLabel, innerTxt.Length >= 3 ? 6.5 : 5.5);
+                c.Children.Add(centerLabel);
+            }
+
+            wrapper.Child = c;
+            return (wrapper, UpdateAll);
+        }
+
+        // 3. Các lệnh inline khác (NOT, JMP, JMPN, RET)
+        centerLabel = new TextBlock
+        {
+            Text = fallbackHeader,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.4,
+            FontWeight = FontWeights.Bold,
+            Foreground = GetStroke(initialGlow),
+            Padding = new Thickness(5, 1, 5, 1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        wrapper.Child = centerLabel;
+        return (wrapper, UpdateAll);
+    }
+
     private static string ExtractCtudCv(string liveText)
     {
         if (string.IsNullOrEmpty(liveText)) return "0";
@@ -2475,23 +3005,49 @@ public partial class PlcLadderEditorControl : UserControl
         TextBlock? leftTb = null;
         TextBlock? rightTb = null;
 
-        void AttachPinDoubleClick(UIElement target, string fieldName)
+        void AttachPinDoubleClick(UIElement target, string fieldName, bool isEmptyValue)
         {
+            if (target is Border bHover)
+            {
+                bHover.MouseEnter += (_, _) =>
+                {
+                    bHover.Background = CreateBrush("#1C38BDF8");
+                    bHover.BorderBrush = CreateBrush("#38BDF8");
+                };
+                bHover.MouseLeave += (_, _) =>
+                {
+                    bHover.Background = Brushes.Transparent;
+                    bHover.BorderBrush = Brushes.Transparent;
+                };
+            }
+
             target.MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ClickCount != 2) return;
                 e.Handled = true;
+                if (_inlineEditNode is not null && _inlineEditNode != node)
+                    CancelInlineEdit(rerender: true);
+
                 _selectedNetworkIndex = netIdx;
                 _selectedBranch = ownerBranch;
                 _selectedNode = node;
+                UpdateSelectionVisualsInPlace();
                 UpdatePropertyBarForSelectedNode();
+
+                bool openNow = isEmptyValue || IsDoubleClickEvent(e, $"PIN:{node.Id}:{fieldName}");
+                if (!openNow)
+                {
+                    Focus();
+                    return;
+                }
+
                 if (node.Kind == LadderElementKind.Calculate && fieldName == "ExtraParam")
                     OpenCalculateEquationDialog(node);
                 else
-                    StartInlineEdit(node, fieldName);
+                    OpenTagAutocompletePopup(target, node, fieldName);
             };
         }
 
+        var lWrap = new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Padding = new Thickness(2, 0.5, 3, 0.5), Background = Brushes.Transparent, Cursor = leftField is not null ? Cursors.Hand : Cursors.Arrow };
         var lStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (!string.IsNullOrEmpty(leftKey))
             lStack.Children.Add(new TextBlock { Text = $"{leftKey}: ", FontSize = 9.0, Foreground = CreateBrush("#94A3B8"), VerticalAlignment = VerticalAlignment.Center });
@@ -2502,16 +3058,19 @@ public partial class PlcLadderEditorControl : UserControl
         }
         else if (!string.IsNullOrEmpty(leftVal) || leftField is not null)
         {
-            leftTb = new TextBlock { Text = string.IsNullOrEmpty(leftVal) ? "-" : leftVal, FontFamily = new FontFamily("Consolas"), FontSize = 9.6, FontWeight = FontWeights.Bold, Foreground = CreateBrush(leftHex), VerticalAlignment = VerticalAlignment.Center };
+            bool lEmpty = string.IsNullOrWhiteSpace(leftVal) || leftVal == "-" || leftVal == "<???>";
+            leftTb = new TextBlock { Text = string.IsNullOrEmpty(leftVal) ? "-" : leftVal, FontFamily = new FontFamily("Consolas"), FontSize = 9.6, FontWeight = FontWeights.Bold, Foreground = CreateBrush(lEmpty && leftField is not null ? "#F59E0B" : leftHex), VerticalAlignment = VerticalAlignment.Center };
             lStack.Children.Add(leftTb);
-            if (leftField is not null) AttachPinDoubleClick(lStack, leftField);
+            if (leftField is not null) AttachPinDoubleClick(lWrap, leftField, lEmpty);
         }
-        Grid.SetColumn(lStack, 0);
-        g.Children.Add(lStack);
+        lWrap.Child = lStack;
+        Grid.SetColumn(lWrap, 0);
+        g.Children.Add(lWrap);
 
         if (!string.IsNullOrEmpty(rightKey) || !string.IsNullOrEmpty(rightVal) || rightField is not null || (rightField is not null && _inlineEditNode == node && _inlineEditField == rightField))
         {
-            var rStack = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var rWrap = new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Padding = new Thickness(3, 0.5, 2, 0.5), Margin = new Thickness(8, 0, 0, 0), Background = Brushes.Transparent, Cursor = rightField is not null ? Cursors.Hand : Cursors.Arrow };
+            var rStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (!string.IsNullOrEmpty(rightKey))
                 rStack.Children.Add(new TextBlock { Text = $"{rightKey}: ", FontSize = 9.0, Foreground = CreateBrush("#94A3B8"), VerticalAlignment = VerticalAlignment.Center });
 
@@ -2519,13 +3078,15 @@ public partial class PlcLadderEditorControl : UserControl
                 rStack.Children.Add(CreateInlineEditTextBox(node, rightField, 64));
             else
             {
-                rightTb = new TextBlock { Text = string.IsNullOrEmpty(rightVal) && rightField is not null ? "-" : rightVal, FontFamily = new FontFamily("Consolas"), FontSize = 9.6, FontWeight = FontWeights.Bold, Foreground = CreateBrush(rightHex), VerticalAlignment = VerticalAlignment.Center };
+                bool rEmpty = string.IsNullOrWhiteSpace(rightVal) || rightVal == "-" || rightVal == "<???>";
+                rightTb = new TextBlock { Text = string.IsNullOrEmpty(rightVal) && rightField is not null ? "-" : rightVal, FontFamily = new FontFamily("Consolas"), FontSize = 9.6, FontWeight = FontWeights.Bold, Foreground = CreateBrush(rEmpty && rightField is not null ? "#F59E0B" : rightHex), VerticalAlignment = VerticalAlignment.Center };
                 rStack.Children.Add(rightTb);
-                if (rightField is not null) AttachPinDoubleClick(rStack, rightField);
+                if (rightField is not null) AttachPinDoubleClick(rWrap, rightField, rEmpty);
             }
 
-            Grid.SetColumn(rStack, 2);
-            g.Children.Add(rStack);
+            rWrap.Child = rStack;
+            Grid.SetColumn(rWrap, 2);
+            g.Children.Add(rWrap);
         }
 
         host.Children.Add(g);
@@ -2664,6 +3225,15 @@ public partial class PlcLadderEditorControl : UserControl
         var delItem = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxDelete"), InputGestureText = "Delete", Foreground = CreateBrush("#EF4444") };
         delItem.Click += (_, _) => { _selectedNetworkIndex = netIdx; _selectedBranch = ownerBranch; _selectedNode = node; DeleteSelection(); };
         cm.Items.Add(delItem);
+
+        cm.Items.Add(new Separator());
+        var openBrItem = new MenuItem { Header = LocalizationManager.Get("Str.Plc.OpenBranch"), InputGestureText = "Shift+F8" };
+        openBrItem.Click += (_, _) => { _selectedNetworkIndex = netIdx; _selectedBranch = ownerBranch; _selectedNode = node; OnOpenParallelBranchClick(this, new RoutedEventArgs()); };
+        cm.Items.Add(openBrItem);
+
+        var insNetItem = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxInsertNetBelow"), InputGestureText = "Shift+F2" };
+        insNetItem.Click += (_, _) => { _selectedNetworkIndex = netIdx; InsertNetworkBelowCurrent(); };
+        cm.Items.Add(insNetItem);
 
         return cm;
     }
@@ -2867,10 +3437,31 @@ public partial class PlcLadderEditorControl : UserControl
         _autoExpandedTag = null;
         _autoExpandedIsSlice = false;
 
+        TagAutocompletePopup.IsOpen = false;
         TagAutocompletePopup.PlacementTarget = anchor;
         _updatingAutoSearch = true;
         TbAutoSearch.Text = string.Empty;
         _updatingAutoSearch = false;
+
+        if (node is not null)
+        {
+            var m = PlcInstructionCatalog.Get(node.Kind);
+            string pinName = targetField switch
+            {
+                "Param1" => m?.Param1Label ?? "IN1",
+                "Param2" => m?.Param2Label ?? "IN2",
+                "ExtraParam" => m?.ExtraLabel ?? "PARAM",
+                "Out" or "OutputAddress" => m?.OutLabel ?? "OUT",
+                _ when targetField.StartsWith("ExtraInput:", StringComparison.Ordinal) => $"IN{int.Parse(targetField[11..]) + 3}",
+                _ when targetField.StartsWith("ExtraOutput:", StringComparison.Ordinal) => $"OUT{int.Parse(targetField[12..]) + 2}",
+                _ => m?.AddrLabel ?? "ADDR"
+            };
+            TxtAutoSearchHint.Text = $"[{m?.Symbol ?? node.Kind.ToString()} • {pinName}] {LocalizationManager.Get("Str.Plc.AutoSearchHint")}";
+        }
+        else
+        {
+            TxtAutoSearchHint.Text = LocalizationManager.Get("Str.Plc.AutoSearchHint");
+        }
         TxtAutoSearchHint.Visibility = Visibility.Visible;
 
         RebuildAutocompleteResults();
@@ -2930,13 +3521,41 @@ public partial class PlcLadderEditorControl : UserControl
             TagAutocompletePopup.IsOpen = false;
             e.Handled = true;
         }
+        else if (e.Key == Key.Down && _autoRowActions.Count > 0)
+        {
+            _autoSelectedIndex = (_autoSelectedIndex + 1) % _autoRowActions.Count;
+            HighlightAutoRow();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && _autoRowActions.Count > 0)
+        {
+            _autoSelectedIndex = (_autoSelectedIndex - 1 + _autoRowActions.Count) % _autoRowActions.Count;
+            HighlightAutoRow();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter)
         {
             if (_autoRowActions.Count > 0)
-                _autoRowActions[0].Invoke();
+                _autoRowActions[Math.Clamp(_autoSelectedIndex, 0, _autoRowActions.Count - 1)].Invoke();
             else if (!string.IsNullOrWhiteSpace(TbAutoSearch.Text))
                 ApplyAutocompleteSelection(TbAutoSearch.Text.Trim(), string.Empty);
             e.Handled = true;
+        }
+    }
+
+    private void HighlightAutoRow()
+    {
+        for (int i = 0; i < _autoRowButtons.Count; i++)
+        {
+            if (i == _autoSelectedIndex)
+            {
+                _autoRowButtons[i].SetResourceReference(BackgroundProperty, "MenuHoverBrush");
+                _autoRowButtons[i].BringIntoView();
+            }
+            else
+            {
+                _autoRowButtons[i].Background = Brushes.Transparent;
+            }
         }
     }
 
@@ -2956,6 +3575,8 @@ public partial class PlcLadderEditorControl : UserControl
     {
         AutoResultsStack.Children.Clear();
         _autoRowActions.Clear();
+        _autoRowButtons.Clear();
+        _autoSelectedIndex = 0;
         if (_plc is null) return;
 
         var prog = _plc.DraftProgram;
@@ -3039,6 +3660,29 @@ public partial class PlcLadderEditorControl : UserControl
             item.Entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Entry.Address.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.Entry.DataType.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        // Nếu người dùng gõ trực tiếp hằng số (0, 100, T#3s, 'ABC') hoặc địa chỉ tuyệt đối (%MW20) chưa khớp chính xác dòng đầu -> thêm dòng áp dụng trực tiếp!
+        if (!string.IsNullOrWhiteSpace(query) &&
+            (PlcAddressHelper.IsAbsoluteAddress(query) || OperandResolver.TryParseLiteral(query, out _)))
+        {
+            string normTyped = PlcAddressHelper.IsAbsoluteAddress(query) ? PlcProgramModel.NormalizeAddress(query) : query;
+            bool exactTagMatch = filtered.Any(f =>
+                PlcProgramModel.NormalizeAddress(f.Entry.Address).Equals(normTyped, StringComparison.OrdinalIgnoreCase));
+            if (!exactTagMatch)
+            {
+                string capturedVal = normTyped;
+                Action directAction = () => ApplyAutocompleteSelection(capturedVal, string.Empty);
+                _autoRowActions.Add(directAction);
+                AutoResultsStack.Children.Add(CreateAutocompleteRow(
+                    iconText: "✓",
+                    iconBgHex: "#10B981",
+                    displayName: capturedVal,
+                    dataType: PlcAddressHelper.IsAbsoluteAddress(query) ? "Address" : "Literal",
+                    absAddr: capturedVal,
+                    onClick: directAction,
+                    onExpandDb: null));
+            }
+        }
 
         foreach (var (entry, badge, bgHex, canExpand, isSlice) in filtered)
         {
@@ -3184,9 +3828,11 @@ public partial class PlcLadderEditorControl : UserControl
             Padding = new Thickness(6, 4, 6, 4),
             Cursor = Cursors.Hand
         };
+        int rowIdx = _autoRowButtons.Count;
+        _autoRowButtons.Add(btn);
+        if (rowIdx == 0) btn.SetResourceReference(BackgroundProperty, "MenuHoverBrush");
         btn.SetResourceReference(BorderBrushProperty, "BorderSubtleBrush");
-        btn.MouseEnter += (_, _) => btn.SetResourceReference(BackgroundProperty, "MenuHoverBrush");
-        btn.MouseLeave += (_, _) => btn.Background = Brushes.Transparent;
+        btn.MouseEnter += (_, _) => { _autoSelectedIndex = rowIdx; HighlightAutoRow(); };
         btn.Click += (_, _) => onClick();
         return btn;
     }
@@ -3220,22 +3866,15 @@ public partial class PlcLadderEditorControl : UserControl
 
         if (_autoTargetNode is null) return;
         PushUndoSnapshot();
-        switch (_autoTargetField)
+        string mappedField = _autoTargetField == "Out" ? "OutputAddress" : _autoTargetField;
+        if (mappedField == "Address")
         {
-            case "Param1":
-                _autoTargetNode.Param1 = value;
-                break;
-            case "Param2":
-                _autoTargetNode.Param2 = value;
-                break;
-            case "Out":
-            case "OutputAddress":
-                _autoTargetNode.OutputAddress = value;
-                break;
-            default:
-                _autoTargetNode.Address = value;
-                _autoTargetNode.SymbolName = symbol;
-                break;
+            _autoTargetNode.Address = value;
+            _autoTargetNode.SymbolName = symbol;
+        }
+        else
+        {
+            SetNodeFieldValue(_autoTargetNode, mappedField, value);
         }
 
         TagAutocompletePopup.IsOpen = false;

@@ -611,8 +611,9 @@ public static class ComponentRenderer
         else if (isSelected || isActive)
             dc.DrawEllipse(CreateRadialGlow("#8838BDF8", "#0038BDF8"), null, p, 12, 12);
 
-        double radius = isActive || isSelected ? 6.4 : 5.2;
-        string fillHex = isHot ? brightHex : baseHex;
+        double radius = isActive || isSelected ? 6.4 : 5.4;
+        // Chấm tròn đặc chuẩn ký hiệu Contact / Junction (màu đậm/đen tương phản rõ, sáng lên khi có điện)
+        string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
         Pen? ringPen = isSelected || isActive
             ? CreatePen("#38BDF8", 1.8)
             : CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.2);

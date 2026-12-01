@@ -286,19 +286,38 @@ public static class LocalizationManager
 }
 
 /// <summary>
-/// Đọc / lưu cấu hình người dùng (Theme, Language, UpdateFeedUrl) gọn nhẹ.
+/// Đọc / lưu cấu hình người dùng (Theme, Language, UpdateFeedUrl) gọn nhẹ vào %LocalAppData%\WiringSim.
+/// Tuyệt đối không ghi vào thư mục cài đặt ứng dụng để tuân thủ chuẩn Microsoft Store (MSIX).
 /// </summary>
 public static class AppSettingsStore
 {
-    private static string SettingsPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wiringsim.settings.json");
+    public static string AppDataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiringSim");
+
+    public static string SettingsPath => Path.Combine(AppDataDirectory, "wiringsim.settings.json");
+
+    public static string LogsDirectory => Path.Combine(AppDataDirectory, "Logs");
 
     public static UserSettingsModel Load()
     {
         try
         {
-            if (File.Exists(SettingsPath))
+            string? sourcePath = File.Exists(SettingsPath) ? SettingsPath : null;
+            bool migratedFromLegacy = false;
+
+            if (sourcePath is null && !UpdateService.IsRunningAsUwpOrMsix())
             {
-                string json = File.ReadAllText(SettingsPath);
+                string legacyPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wiringsim.settings.json");
+                if (File.Exists(legacyPath))
+                {
+                    sourcePath = legacyPath;
+                    migratedFromLegacy = true;
+                }
+            }
+
+            if (sourcePath is not null)
+            {
+                string json = File.ReadAllText(sourcePath);
                 var loaded = JsonSerializer.Deserialize<UserSettingsModel>(json) ?? new UserSettingsModel();
                 // Tự động cập nhật URL mẫu cũ sang Repository chính thức dangdinhnambhlc2709-alt/WiringSim
                 if (string.IsNullOrWhiteSpace(loaded.UpdateFeedUrl) ||
@@ -306,6 +325,12 @@ public static class AppSettingsStore
                 {
                     loaded.UpdateFeedUrl = UpdateService.DefaultApiUrl;
                 }
+
+                if (migratedFromLegacy)
+                {
+                    Save(loaded);
+                }
+
                 return loaded;
             }
         }
@@ -319,6 +344,7 @@ public static class AppSettingsStore
     {
         try
         {
+            Directory.CreateDirectory(AppDataDirectory);
             string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(SettingsPath, json);
         }
