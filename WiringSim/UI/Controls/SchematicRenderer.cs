@@ -241,7 +241,7 @@ public static class SchematicRenderer
             return;
         }
 
-        Rect visualBounds = sym.GetVisualBounds();
+        Rect visualBounds = sym.GetVisualBounds().ToWpf();
 
         // Nền & viền nổi bật khi đang chọn / soi chéo / báo lỗi Netlist
         if (isNetlistHighlighted)

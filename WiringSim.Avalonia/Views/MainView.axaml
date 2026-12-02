@@ -1,0 +1,685 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:WiringSim.Avalonia.Controls"
+             xmlns:views="clr-namespace:WiringSim.Avalonia.Views"
+             x:Class="WiringSim.Avalonia.Views.MainView"
+             Background="#0B0F17">
+
+    <UserControl.Styles>
+        <!-- Nút nổi (Floating HUD) chuẩn cảm ứng >= 42dp -->
+        <Style Selector="Button.HudBtn">
+            <Setter Property="Height" Value="42" />
+            <Setter Property="MinWidth" Value="44" />
+            <Setter Property="Padding" Value="13,0" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#E0111827" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1.2" />
+        </Style>
+        <Style Selector="Button.HudBtn:pointerover">
+            <Setter Property="Background" Value="#F01E293B" />
+        </Style>
+        <Style Selector="Button.HudBtn:disabled">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+        <Style Selector="Button.HudAccent">
+            <Setter Property="Background" Value="#EC0284C7" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#38BDF8" />
+        </Style>
+        <Style Selector="Button.HudSimRun">
+            <Setter Property="Background" Value="#EC15803D" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#4ADE80" />
+        </Style>
+        <Style Selector="Button.HudAmber">
+            <Setter Property="Background" Value="#ECB45309" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#FBBF24" />
+        </Style>
+        <Style Selector="Button.HudDanger">
+            <Setter Property="Background" Value="#EC991B1B" />
+            <Setter Property="Foreground" Value="#FEE2E2" />
+            <Setter Property="BorderBrush" Value="#F87171" />
+        </Style>
+
+        <!-- Nút Menu chính: 44dp, căn giữa tuyệt đối theo trục dọc -->
+        <Style Selector="Button.MenuItemBtn">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="FontSize" Value="12.8" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="#151D2B" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="BorderBrush" Value="#273449" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.MenuItemBtn:pointerover">
+            <Setter Property="Background" Value="#1E2B40" />
+            <Setter Property="BorderBrush" Value="#38BDF8" />
+        </Style>
+
+        <!-- Nút đóng ngăn kéo tròn/bo góc căn giữa chuẩn -->
+        <Style Selector="Button.CloseIconBtn">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.CloseIconBtn:pointerover">
+            <Setter Property="Background" Value="#334155" />
+        </Style>
+
+        <Style Selector="Button.ColorDot">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="CornerRadius" Value="15" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="2.2" />
+            <Setter Property="BorderBrush" Value="#334155" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+
+        <!-- =============================================================== -->
+        <!-- 1. CANVAS TOÀN MÀN HÌNH (FULL-SCREEN)                           -->
+        <!-- =============================================================== -->
+        <controls:AvaloniaWiringCanvas x:Name="WiringCanvas" />
+
+        <!-- Gợi ý nhẹ khi mở bản vẽ trống -->
+        <Border x:Name="EmptyCanvasHint"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Padding="20,14"
+                CornerRadius="12"
+                Background="#C8111827"
+                BorderBrush="#334155"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <TextBlock x:Name="TxtEmptyTitle" Text="Mạch mới (Trống)" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Center" />
+                <TextBlock x:Name="TxtEmptySubtitle" Text="Chạm Thư viện để thêm thiết bị hoặc Menu để mở bản vẽ / mạch mẫu" FontSize="12" Foreground="#CBD5E1" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" />
+            </StackPanel>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 2. LỚP FLOATING HUD CÓ SAFE AREA PADDING (TRÁNH CAMERA NOTCH)   -->
+        <!-- =============================================================== -->
+        <Grid x:Name="HudLayerGrid" Margin="12,10,12,12">
+
+            <!-- Cụm nút nổi góc trên-trái: Menu, Thư viện, Thiết kế/Mô phỏng (+ Tạm dừng) -->
+            <StackPanel Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top">
+                <Button x:Name="BtnMainMenu" Classes="HudBtn" Width="44" Padding="0" Click="OnToggleMainMenuClick">
+                    <controls:AppIcon Data="{StaticResource Icon.Menu}" Width="20" Height="20" />
+                </Button>
+
+                <Button x:Name="BtnToggleLibrary" Classes="HudBtn" Click="OnToggleDrawerClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Library}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtToggleLibrary" Text="Thư viện" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="BtnModeToggle" Classes="HudBtn HudSimRun" Click="OnModeToggleClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:AppIcon x:Name="IconModeToggle" Data="{StaticResource Icon.Play}" Width="16" Height="16" />
+                        <TextBlock x:Name="TxtModeToggle" Text="Mô phỏng" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="BtnSimPauseResume" Classes="HudBtn HudAmber" Click="OnSimPlayPauseClick" IsVisible="False">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon x:Name="IconSimPauseResume" Data="{StaticResource Icon.Pause}" Width="16" Height="16" />
+                        <TextBlock x:Name="TxtSimPauseResume" Text="Tạm dừng" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- Biểu ngữ cảnh báo ngắn mạch / cháy thiết bị -->
+            <Border x:Name="FaultBanner"
+                    IsVisible="False"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Right"
+                    Padding="12,9"
+                    MaxWidth="420"
+                    CornerRadius="11"
+                    Background="#EE7F1D1D"
+                    BorderBrush="#F87171"
+                    BorderThickness="1.5">
+                <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
+                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Alert}" Width="18" Height="18" Foreground="#FEF2F2" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtFaultTitle" FontSize="12.5" FontWeight="Bold" Foreground="#FEF2F2" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TxtFaultDetail" FontSize="11" Foreground="#FECACA" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Classes="CloseIconBtn" Background="#991B1B" BorderBrush="#FCA5A5" Click="OnDismissFaultClick" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" Foreground="#FEF2F2" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Cụm 4 nút thao tác nhanh góc dưới-trái -->
+            <StackPanel Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom">
+                <Button x:Name="BtnUndo" Classes="HudBtn" Width="44" Padding="0" Click="OnUndoClick">
+                    <controls:AppIcon Data="{StaticResource Icon.Undo}" Width="18" Height="18" />
+                </Button>
+                <Button x:Name="BtnRedo" Classes="HudBtn" Width="44" Padding="0" Click="OnRedoClick">
+                    <controls:AppIcon Data="{StaticResource Icon.Redo}" Width="18" Height="18" />
+                </Button>
+                <Button x:Name="BtnRotate" Classes="HudBtn" Click="OnRotateClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Rotate}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtBtnRotate" Text="Xoay" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnDelete" Classes="HudBtn" Click="OnDeleteClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtBtnDelete" Text="Xóa" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- Thanh trạng thái góc dưới-phải (tự rút gọn trên điện thoại nhỏ) -->
+            <Border x:Name="StatusPillBorder"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Right"
+                    Padding="12,7"
+                    CornerRadius="10"
+                    Background="#D80F172A"
+                    BorderBrush="#334155"
+                    BorderThickness="1"
+                    IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtProjectName" FontSize="11.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TxtModeBadge" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtStatusMessage" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TxtCircuitStats" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"
+                               FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                    <TextBlock x:Name="TxtZoomInfo" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"
+                               FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" Text="100%" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- 3. NGĂN KÉO MENU CHÍNH (SLIDE-OUT DRAWER RESPONSIVE + VECTOR)   -->
+        <!-- =============================================================== -->
+        <Border x:Name="MainMenuBackdrop"
+                IsVisible="False"
+                Background="#88000000"
+                PointerPressed="OnMainMenuBackdropPressed">
+            <Border x:Name="MainMenuDrawer"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Stretch"
+                    Width="310"
+                    Background="#FA0F172A"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="0,0,1.5,0"
+                    Padding="14,14,10,14"
+                    PointerPressed="OnDrawerContentPointerPressed">
+                <Grid RowDefinitions="Auto,*">
+                    <!-- Header Menu + Nút đóng căn giữa chuẩn -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,12">
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="WiringSim" FontSize="16" FontWeight="Bold" Foreground="#38BDF8" />
+                            <TextBlock x:Name="TxtMenuSubtitle" Text="v1.4.0  |  Mobile Touch Edition" FontSize="10.8" Foreground="#94A3B8" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseMainMenuClick">
+                            <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Nội dung cuộn có đệm phải 12px tránh thanh cuộn đè viền nút -->
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                        <StackPanel Spacing="7">
+
+                            <!-- NHÓM 1: BẢN VẼ & TỆP (.JSON) -->
+                            <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,4,0,2" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.SectionFile}" Width="14" Height="14" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtGrpDrawing" Text="BẢN VẼ &amp; TỆP (.JSON)" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Button x:Name="BtnMenuNew" Classes="MenuItemBtn" Click="OnMenuNewClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.FileNew}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuNew" Grid.Column="1" Text="Tạo bản vẽ mới" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuOpen" Classes="MenuItemBtn" Click="OnMenuOpenClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.FileOpen}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuOpen" Grid.Column="1" Text="Mở bản vẽ (.json)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuSave" Classes="MenuItemBtn" Click="OnMenuSaveClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.FileSave}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuSave" Grid.Column="1" Text="Lưu bản vẽ (.json)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuSaveAs" Classes="MenuItemBtn" Click="OnMenuSaveAsClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.FileSaveAs}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuSaveAs" Grid.Column="1" Text="Lưu thành bản mới (Save As)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuPresets" Classes="MenuItemBtn" Click="OnOpenPresetsClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="#FACC15" />
+                                    <TextBlock x:Name="TxtMenuPresets" Grid.Column="1" Text="Mạch mẫu tiêu chuẩn (7)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <!-- NHÓM 2: DÂY DẪN & GÓC NHÌN -->
+                            <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.SectionWire}" Width="14" Height="14" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtGrpWireView" Text="DÂY DẪN &amp; GÓC NHÌN" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Border x:Name="WireSettingsCard" CornerRadius="10" Background="#151D2B" BorderBrush="#273449" BorderThickness="1" Padding="12,10">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                        <controls:AppIcon Data="{StaticResource Icon.WireColor}" Width="15" Height="15" Foreground="#94A3B8" />
+                                        <TextBlock x:Name="TxtWireColorLabel" Text="Màu dây (L1 / L2 / L3 / N / PE)" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button x:Name="BtnWireRed" Classes="ColorDot" Background="#EF4444" BorderBrush="#FFFFFF" Click="OnWireColorClick" Tag="Red" />
+                                        <Button x:Name="BtnWireYellow" Classes="ColorDot" Background="#EAB308" Click="OnWireColorClick" Tag="Yellow" />
+                                        <Button x:Name="BtnWireBlue" Classes="ColorDot" Background="#3B82F6" Click="OnWireColorClick" Tag="Blue" />
+                                        <Button x:Name="BtnWireBlack" Classes="ColorDot" Background="#475569" Click="OnWireColorClick" Tag="Black" />
+                                        <Button x:Name="BtnWireGreen" Classes="ColorDot" Background="#22C55E" Click="OnWireColorClick" Tag="Green" />
+                                    </StackPanel>
+
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                        <Button x:Name="BtnGaugeControl" Grid.Column="0" Classes="HudBtn HudAccent" Height="36" Padding="8,0" FontSize="11.5" Click="OnWireGaugeControlClick">
+                                            <TextBlock x:Name="TxtGaugeControl" Text="Điều khiển (2px)" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="BtnGaugePower" Grid.Column="1" Classes="HudBtn" Height="36" Padding="8,0" FontSize="11.5" Click="OnWireGaugePowerClick">
+                                            <TextBlock x:Name="TxtGaugePower" Text="Động lực (4px)" VerticalAlignment="Center" />
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Button x:Name="BtnMenuWireStyle" Classes="MenuItemBtn" Click="OnWireStyleClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon x:Name="IconMenuWireStyle" Grid.Column="0" Data="{StaticResource Icon.WireOrtho}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuWireStyle" Grid.Column="1" Text="Kiểu dây: Vuông góc" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuFit" Classes="MenuItemBtn" Click="OnFitClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.FitScreen}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuFit" Grid.Column="1" Text="Fit toàn mạch" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuResetSim" Classes="MenuItemBtn" Click="OnSimResetClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Reset}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuResetSim" Grid.Column="1" Text="Reset trạng thái mô phỏng" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <!-- NHÓM 3: CÔNG CỤ CHUYÊN SÂU -->
+                            <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="14" Height="14" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtGrpTools" Text="CÔNG CỤ CHUYÊN SÂU" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Button x:Name="BtnMenuSchematic" Classes="MenuItemBtn" Click="OnOpenSchematicClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Schematic}" Width="18" Height="18" Foreground="#38BDF8" />
+                                    <TextBlock x:Name="TxtMenuSchematic" Grid.Column="1" Text="Mạch nguyên lý (IEC 60617)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuPlcLadder" Classes="MenuItemBtn" Click="OnOpenPlcLadderFromMenuClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.PlcLadder}" Width="18" Height="18" Foreground="#4ADE80" />
+                                    <TextBlock x:Name="TxtMenuPlcLadder" Grid.Column="1" Text="Lập trình PLC Ladder" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <!-- NHÓM 4: HỆ THỐNG -->
+                            <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.SectionSystem}" Width="14" Height="14" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtGrpSystem" Text="HỆ THỐNG" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Button x:Name="BtnMenuTheme" Classes="MenuItemBtn" Click="OnToggleThemeClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon x:Name="IconMenuTheme" Grid.Column="0" Data="{StaticResource Icon.ThemeDark}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuTheme" Grid.Column="1" Text="Giao diện: Tối (Dark)" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuLang" Classes="MenuItemBtn" Click="OnToggleLanguageClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Language}" Width="18" Height="18" />
+                                    <TextBlock x:Name="TxtMenuLang" Grid.Column="1" Text="Ngôn ngữ: Tiếng Việt" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="BtnMenuCheckUpdate" Classes="MenuItemBtn" Click="OnCheckUpdateClick">
+                                <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Update}" Width="18" Height="18" Foreground="#38BDF8" />
+                                    <TextBlock x:Name="TxtMenuCheckUpdate" Grid.Column="1" Text="Kiểm tra cập nhật" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Border Height="8" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 4. NGĂN KÉO THƯ VIỆN THIẾT BỊ (LƯỚI 2 CỘT PHONE / 3 CỘT TABLET) -->
+        <!-- =============================================================== -->
+        <Border x:Name="PaletteBackdrop"
+                IsVisible="False"
+                Background="#66000000"
+                PointerPressed="OnPaletteBackdropPressed">
+            <Border x:Name="PaletteDrawer"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Stretch"
+                    Width="360"
+                    Background="#FA0F172A"
+                    BorderBrush="#334155"
+                    BorderThickness="0,0,1.5,0"
+                    Padding="14,14,10,14"
+                    PointerPressed="OnDrawerContentPointerPressed">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,10">
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Library}" Width="15" Height="15" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtDrawerTitle" Text="THƯ VIỆN THIẾT BỊ" FontSize="13.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="TxtDrawerSubtitle" Text="Chạm thiết bị để đặt vào mạch" FontSize="10.8" Foreground="#94A3B8" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseDrawerClick">
+                            <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                        <StackPanel x:Name="PaletteItemsHost" Spacing="6" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 5. MODAL CHỌN 7 MẠCH MẪU (RESPONSIVE MAXWIDTH)                  -->
+        <!-- =============================================================== -->
+        <Border x:Name="PresetsOverlay"
+                IsVisible="False"
+                Background="#AA000000"
+                Padding="20">
+            <Border x:Name="PresetsCard"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="580"
+                    MinWidth="340"
+                    MaxHeight="380"
+                    CornerRadius="14"
+                    Background="#111827"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="1.5"
+                    Padding="16,14,12,14">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,4,12">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="#FACC15" />
+                            <TextBlock x:Name="TxtPresetsHeader" Text="MẠCH MẪU TIÊU CHUẨN (7)" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnClosePresetsClick">
+                            <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+                        <StackPanel x:Name="PresetsListHost" Spacing="7" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 6. HỘP THOẠI XÁC NHẬN THAY ĐỔI CHƯA LƯU (IsDirty)               -->
+        <!-- =============================================================== -->
+        <Border x:Name="UnsavedDialogOverlay"
+                IsVisible="False"
+                Background="#BB000000"
+                Padding="20">
+            <Border x:Name="UnsavedCard"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="460"
+                    CornerRadius="14"
+                    Background="#111827"
+                    BorderBrush="#FBBF24"
+                    BorderThickness="1.5"
+                    Padding="18">
+                <StackPanel Spacing="14">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Alert}" Width="20" Height="20" Foreground="#FBBF24" />
+                        <TextBlock x:Name="TxtUnsavedTitle" Text="Thay đổi chưa được lưu" FontSize="15" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="TxtUnsavedBody" Text="Bản vẽ hiện tại đang có thay đổi chưa lưu. Bạn muốn lưu trước hay bỏ qua thay đổi?" FontSize="12.8" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button x:Name="BtnUnsavedCancel" Classes="HudBtn" Height="40" Click="OnUnsavedCancelClick">
+                            <TextBlock x:Name="TxtUnsavedCancel" Text="Hủy" VerticalAlignment="Center" />
+                        </Button>
+                        <Button x:Name="BtnUnsavedSaveFirst" Classes="HudBtn HudAccent" Height="40" Click="OnUnsavedSaveFirstClick">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.FileSave}" Width="16" Height="16" />
+                                <TextBlock x:Name="TxtUnsavedSaveFirst" Text="Lưu trước" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="BtnUnsavedDiscard" Classes="HudBtn HudDanger" Height="40" Click="OnUnsavedDiscardClick">
+                            <TextBlock x:Name="TxtUnsavedDiscard" Text="Bỏ qua &amp; Tiếp tục" VerticalAlignment="Center" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 6B. HỘP THOẠI KIỂM TRA CẬP NHẬT GITHUB RELEASES                 -->
+        <!-- =============================================================== -->
+        <Border x:Name="UpdateDialogOverlay"
+                IsVisible="False"
+                Background="#BB000000"
+                Padding="20">
+            <Border x:Name="UpdateCard"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="500"
+                    MinWidth="330"
+                    MaxHeight="360"
+                    CornerRadius="14"
+                    Background="#111827"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="1.5"
+                    Padding="18,16,14,16">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,4,0">
+                        <StackPanel Grid.Column="0" Spacing="5" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <controls:AppIcon x:Name="IconUpdateDialog" Data="{StaticResource Icon.Update}" Width="20" Height="20" Foreground="#38BDF8" />
+                                <TextBlock x:Name="TxtUpdateTitle" Text="Kiểm tra cập nhật" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border x:Name="UpdateVersionPill"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    Background="#1E293B"
+                                    BorderBrush="#334155"
+                                    BorderThickness="1">
+                                <TextBlock x:Name="TxtUpdateVersionBadge" Text="v1.4.0" FontSize="11.2" FontWeight="Bold" Foreground="#E2E8F0" />
+                            </Border>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Top" Click="OnUpdateLaterClick">
+                            <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                        </Button>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="TxtUpdateMessage"
+                                       Text="Đang kiểm tra phiên bản mới từ GitHub Releases..."
+                                       FontSize="12.5"
+                                       Foreground="#E2E8F0"
+                                       TextWrapping="Wrap" />
+                            <Border x:Name="UpdateNotesBox"
+                                    IsVisible="False"
+                                    CornerRadius="8"
+                                    Padding="10,8"
+                                    Background="#0B1120"
+                                    BorderBrush="#273449"
+                                    BorderThickness="1">
+                                <TextBlock x:Name="TxtUpdateNotes"
+                                           FontSize="11.6"
+                                           Foreground="#CBD5E1"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,2,4,0">
+                        <Button x:Name="BtnUpdateLater" Classes="HudBtn" Height="40" Click="OnUpdateLaterClick">
+                            <TextBlock x:Name="TxtUpdateLater" Text="Để sau" VerticalAlignment="Center" />
+                        </Button>
+                        <Button x:Name="BtnUpdateDownload" Classes="HudBtn HudSimRun" Height="40" IsVisible="False" Click="OnUpdateDownloadClick">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Download}" Width="16" Height="16" />
+                                <TextBlock x:Name="TxtUpdateDownload" Text="Tải bản cập nhật" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 7. BẢNG ĐIỀU KHIỂN NHANH BIẾN TẦN (VFD KEYPAD OVERLAY)          -->
+        <!-- =============================================================== -->
+        <Border x:Name="VfdOverlay"
+                IsVisible="False"
+                Background="#AA000000"
+                Padding="20">
+            <Border x:Name="VfdCard"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="460"
+                    MinWidth="360"
+                    CornerRadius="14"
+                    Background="#111827"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="1.5"
+                    Padding="16">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="18" Height="18" Foreground="#38BDF8" />
+                            <TextBlock x:Name="TxtVfdTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseVfdClick">
+                            <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                        </Button>
+                    </Grid>
+                    <Border Background="#090D14" BorderBrush="#334155" BorderThickness="1" CornerRadius="9" Padding="12,8">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="TxtVfdFreqDisplay" Text="0.0 Hz" FontSize="26" FontWeight="Bold" Foreground="#22C55E"
+                                           FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                <TextBlock x:Name="TxtVfdStatusDisplay" Text="READY" FontSize="11" Foreground="#94A3B8" />
+                            </StackPanel>
+                            <TextBlock x:Name="TxtVfdCurrentDisplay" Grid.Column="1" Text="0.0 A" FontSize="15" FontWeight="Bold" Foreground="#FACC15"
+                                       VerticalAlignment="Center"
+                                       FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                        </Grid>
+                    </Border>
+                    <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Keypad Target:" FontSize="11.5" Foreground="#CBD5E1" />
+                            <TextBlock x:Name="TxtVfdTargetVal" Grid.Column="1" Text="50.0 Hz" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"
+                                       FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                        </Grid>
+                        <Slider x:Name="SliderVfdFreq" Minimum="0" Maximum="60" Value="50" ValueChanged="OnVfdSliderChanged" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                            <Button Classes="HudBtn" Height="36" Content="-5 Hz" Click="OnVfdStepFreqClick" Tag="-5" />
+                            <Button Classes="HudBtn" Height="36" Content="-1 Hz" Click="OnVfdStepFreqClick" Tag="-1" />
+                            <Button Classes="HudBtn" Height="36" Content="+1 Hz" Click="OnVfdStepFreqClick" Tag="1" />
+                            <Button Classes="HudBtn" Height="36" Content="+5 Hz" Click="OnVfdStepFreqClick" Tag="5" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+                        <Button Grid.Column="0" Classes="HudBtn HudSimRun" Height="40" Padding="6,0" Click="OnVfdRunFwdClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Forward}" Width="14" Height="14" />
+                                <TextBlock Text="FWD" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Classes="HudBtn HudAccent" Height="40" Padding="6,0" Click="OnVfdRunRevClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Reverse}" Width="14" Height="14" />
+                                <TextBlock Text="REV" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" Classes="HudBtn HudDanger" Height="40" Padding="6,0" Click="OnVfdStopClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Stop}" Width="14" Height="14" />
+                                <TextBlock Text="STOP" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="3" Classes="HudBtn" Height="40" Padding="6,0" Click="OnVfdResetClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Reset}" Width="14" Height="14" />
+                                <TextBlock Text="RST" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Button x:Name="BtnVfdRunSource" Classes="HudBtn" Height="38" HorizontalAlignment="Stretch" Click="OnVfdToggleRunSourceClick" />
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- 8. MÀN HÌNH PHỦ TOÀN MÀN HÌNH: MẠCH NGUYÊN LÝ & PLC LADDER     -->
+        <!-- =============================================================== -->
+        <views:SchematicView x:Name="SchematicOverlayView" IsVisible="False" />
+        <views:PlcLadderView x:Name="PlcLadderOverlayView" IsVisible="False" />
+
+    </Grid>
+</UserControl>

@@ -231,57 +231,74 @@ public static class ThemeManager
 }
 
 /// <summary>
-/// Quản lý Đa ngôn ngữ chuẩn hóa (Tiếng Việt / English) — 100% tra cứu qua key ResourceDictionary.
+/// Adapter đa ngôn ngữ phía WPF bọc <see cref="WiringSim.Core.Services.LocalizationManager"/>:
+/// - Nguồn từ điển duy nhất nằm trong tài nguyên JSON nhúng của WiringSim.Core.
+/// - Tự động đồng bộ vào <c>Application.Current.Resources.MergedDictionaries</c> để mọi <c>{DynamicResource Str.*}</c> trên XAML hoạt động bình thường.
 /// </summary>
 public static class LocalizationManager
 {
     private static ResourceDictionary? _activeLangDict;
-    public static string CurrentLanguage { get; private set; } = "vi";
 
-    public static event Action? LanguageChanged;
-
-    public static void SetLanguage(string langCode)
+    static LocalizationManager()
     {
-        string normalized = string.Equals(langCode, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "vi";
-        CurrentLanguage = normalized;
+        WiringSim.Core.Services.LocalizationManager.LanguageApplying += SyncWpfResources;
+        SyncWpfResources(WiringSim.Core.Services.LocalizationManager.CurrentLanguage);
+    }
 
-        string uriStr = normalized == "en" ? "Resources/Strings.en.xaml" : "Resources/Strings.vi.xaml";
-        var newDict = new ResourceDictionary { Source = new Uri(uriStr, UriKind.Relative) };
+    public static string CurrentLanguage => WiringSim.Core.Services.LocalizationManager.CurrentLanguage;
 
-        if (Application.Current is not null)
+    public static event Action? LanguageChanged
+    {
+        add => WiringSim.Core.Services.LocalizationManager.LanguageChanged += value;
+        remove => WiringSim.Core.Services.LocalizationManager.LanguageChanged -= value;
+    }
+
+    /// <summary>Đảm bảo tài nguyên chuỗi ngôn ngữ đã được nạp vào Application.Current.Resources ngay khi khởi động WPF.</summary>
+    public static void Initialize()
+    {
+        SyncWpfResources(WiringSim.Core.Services.LocalizationManager.CurrentLanguage);
+    }
+
+    public static void SetLanguage(string langCode) =>
+        WiringSim.Core.Services.LocalizationManager.SetLanguage(langCode);
+
+    public static string Get(string key) =>
+        WiringSim.Core.Services.LocalizationManager.Get(key);
+
+    public static string Format(string key, params object[] args) =>
+        WiringSim.Core.Services.LocalizationManager.Format(key, args);
+
+    public static ResourceDictionary CreateResourceDictionary(string langCode)
+    {
+        var dict = new ResourceDictionary();
+        foreach (var kvp in WiringSim.Core.Services.LocalizationManager.GetDictionary(langCode))
         {
+            dict[kvp.Key] = kvp.Value;
+        }
+        return dict;
+    }
+
+    private static void SyncWpfResources(string langCode)
+    {
+        if (Application.Current is null)
+            return;
+
+        void Apply()
+        {
+            var newDict = CreateResourceDictionary(langCode);
             var merged = Application.Current.Resources.MergedDictionaries;
-            int existingIdx = -1;
-            for (int i = 0; i < merged.Count; i++)
-            {
-                string src = merged[i].Source?.OriginalString ?? string.Empty;
-                if (merged[i] == _activeLangDict || src.Contains("Resources/Strings.", StringComparison.OrdinalIgnoreCase))
-                {
-                    existingIdx = i;
-                    break;
-                }
-            }
+            int existingIdx = _activeLangDict is not null ? merged.IndexOf(_activeLangDict) : -1;
 
             if (existingIdx >= 0) merged[existingIdx] = newDict;
             else merged.Add(newDict);
+
+            _activeLangDict = newDict;
         }
-        _activeLangDict = newDict;
-        LanguageChanged?.Invoke();
-    }
 
-    public static string Get(string key)
-    {
-        if (Application.Current?.TryFindResource(key) is string s)
-            return s;
-        if (_activeLangDict is not null && _activeLangDict.Contains(key) && _activeLangDict[key] is string ds)
-            return ds;
-        return $"[{key}]";
-    }
-
-    public static string Format(string key, params object[] args)
-    {
-        string pattern = Get(key);
-        return string.Format(CultureInfo.CurrentCulture, pattern, args);
+        if (Application.Current.Dispatcher.CheckAccess())
+            Apply();
+        else
+            Application.Current.Dispatcher.Invoke(Apply);
     }
 }
 

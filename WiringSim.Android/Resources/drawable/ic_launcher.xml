@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+        android:width="108dp"
+        android:height="108dp"
+        android:viewportWidth="108"
+        android:viewportHeight="108">
+  <!-- Nền tối công nghiệp -->
+  <path android:fillColor="#0F172A"
+        android:pathData="M18,0 L90,0 A18,18 0 0 1 108,18 L108,90 A18,18 0 0 1 90,108 L18,108 A18,18 0 0 1 0,90 L0,18 A18,18 0 0 1 18,0 Z" />
+  <!-- Khung viền mạch điện xanh cyan -->
+  <path android:strokeColor="#38BDF8"
+        android:strokeWidth="4"
+        android:fillColor="#00000000"
+        android:pathData="M24,20 L84,20 A8,8 0 0 1 92,28 L92,80 A8,8 0 0 1 84,88 L24,88 A8,8 0 0 1 16,80 L16,28 A8,8 0 0 1 24,20 Z" />
+  <!-- Đường dây L1 / L2 / L3 trang trí -->
+  <path android:strokeColor="#EF4444" android:strokeWidth="3.5" android:pathData="M26,34 L42,34" />
+  <path android:strokeColor="#FACC15" android:strokeWidth="3.5" android:pathData="M26,54 L40,54" />
+  <path android:strokeColor="#3B82F6" android:strokeWidth="3.5" android:pathData="M26,74 L42,74" />
+  <!-- Tia sét điện trung tâm -->
+  <path android:fillColor="#FACC15"
+        android:pathData="M62,24 L42,56 L55,56 L48,84 L74,48 L60,48 Z" />
+</vector>

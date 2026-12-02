@@ -1,0 +1,24 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="WiringSim.Avalonia.App"
+             RequestedThemeVariant="Dark">
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://WiringSim.Avalonia/Assets/AppIcons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+        <Style Selector="TextBlock">
+            <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#Inter" />
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#Inter" />
+        </Style>
+    </Application.Styles>
+
+</Application>

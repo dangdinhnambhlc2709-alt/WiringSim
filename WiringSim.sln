@@ -4,6 +4,12 @@ VisualStudioVersion = 17.8.34330.188
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim", "WiringSim\WiringSim.csproj", "{8B6A9B47-5E42-4D91-9A3A-7F1C2D8E4B10}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Core", "WiringSim.Core\WiringSim.Core.csproj", "{C4E8A312-9F5B-4D7E-A2B1-6C8D0E4F9123}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Avalonia", "WiringSim.Avalonia\WiringSim.Avalonia.csproj", "{D7F1B423-3A6C-4E8F-B3C2-7D9E1F5A0234}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Android", "WiringSim.Android\WiringSim.Android.csproj", "{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -14,6 +20,20 @@ Global
 		{8B6A9B47-5E42-4D91-9A3A-7F1C2D8E4B10}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8B6A9B47-5E42-4D91-9A3A-7F1C2D8E4B10}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8B6A9B47-5E42-4D91-9A3A-7F1C2D8E4B10}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C4E8A312-9F5B-4D7E-A2B1-6C8D0E4F9123}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C4E8A312-9F5B-4D7E-A2B1-6C8D0E4F9123}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C4E8A312-9F5B-4D7E-A2B1-6C8D0E4F9123}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C4E8A312-9F5B-4D7E-A2B1-6C8D0E4F9123}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D7F1B423-3A6C-4E8F-B3C2-7D9E1F5A0234}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D7F1B423-3A6C-4E8F-B3C2-7D9E1F5A0234}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D7F1B423-3A6C-4E8F-B3C2-7D9E1F5A0234}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D7F1B423-3A6C-4E8F-B3C2-7D9E1F5A0234}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.Deploy.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

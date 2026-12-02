@@ -28,7 +28,7 @@ namespace WiringSim.UI;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private readonly CircuitSimulationEngine _simEngine = new();
+    private readonly CircuitSimulationEngine _simEngine = new(new WpfSimulationTimer());
     private readonly CircuitHistoryManager _history = new();
     private readonly SchematicDocument _schematicDoc = new();
     private readonly UserSettingsModel _settings;

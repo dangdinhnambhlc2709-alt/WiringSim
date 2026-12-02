@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WiringSim.Core</AssemblyName>
+    <RootNamespace>WiringSim</RootNamespace>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
+    <Company>DDN Software</Company>
+    <Product>WiringSim</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Strings.vi.json" LogicalName="WiringSim.Core.Resources.Strings.vi.json" WithCulture="false" />
+    <EmbeddedResource Include="Resources\Strings.en.json" LogicalName="WiringSim.Core.Resources.Strings.en.json" WithCulture="false" />
+  </ItemGroup>
+
+</Project>

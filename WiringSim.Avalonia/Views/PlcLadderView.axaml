@@ -1,0 +1,314 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:WiringSim.Avalonia.Controls"
+             x:Class="WiringSim.Avalonia.Views.PlcLadderView"
+             Background="#0B0F17">
+
+    <UserControl.Styles>
+        <Style Selector="Button.PlcBtn">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="MinWidth" Value="38" />
+            <Setter Property="Padding" Value="11,0" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.PlcBtnActive">
+            <Setter Property="Background" Value="#0284C7" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#38BDF8" />
+        </Style>
+        <Style Selector="Button.PlcGreen">
+            <Setter Property="Background" Value="#15803D" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#4ADE80" />
+        </Style>
+        <Style Selector="Button.PlcDanger">
+            <Setter Property="Background" Value="#991B1B" />
+            <Setter Property="Foreground" Value="#FEE2E2" />
+            <Setter Property="BorderBrush" Value="#F87171" />
+        </Style>
+        <Style Selector="Button.InstrBtn">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+            <Setter Property="Background" Value="#162032" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.CloseIconBtn">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid x:Name="PlcRootGrid" RowDefinitions="Auto,*,Auto">
+
+        <!-- Thanh điều khiển trên cùng (100% Vector AppIcon) -->
+        <Border x:Name="PlcHeaderBorder" Grid.Row="0" Background="#111827" BorderBrush="#1F2D42" BorderThickness="0,0,0,1" Padding="10,7">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <Button x:Name="BtnBack" Classes="PlcBtn PlcBtnActive" Click="OnBackClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Back}" Width="15" Height="15" />
+                            <TextBlock x:Name="TxtBack" Text="Mạch đi dây" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <TextBlock x:Name="TxtPlcHeader" Text="PLC1" FontSize="13.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="4,0" />
+
+                    <Border x:Name="CpuStateBadge" CornerRadius="7" Padding="9,5" Background="#14532D" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border x:Name="CpuStateDot" Width="8" Height="8" CornerRadius="4" Background="#4ADE80" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtCpuBadge" Text="RUN" FontSize="11" FontWeight="Bold" Foreground="#4ADE80"
+                                       FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Width="1" Height="22" Background="#273449" Margin="2,0" />
+
+                    <!-- Tabs -->
+                    <Button x:Name="BtnTabLadder" Classes="PlcBtn PlcBtnActive" Click="OnTabLadderClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.PlcLadder}" Width="16" Height="16" />
+                            <TextBlock Text="Ladder OB1" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnTabTags" Classes="PlcBtn" Click="OnTabTagsClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.PlcTags}" Width="15" Height="15" />
+                            <TextBlock Text="PLC Tags" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnTabIo" Classes="PlcBtn" Click="OnTabIoClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="16" Height="16" />
+                            <TextBlock Text="I/O Monitor" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Width="1" Height="22" Background="#273449" Margin="2,0" />
+
+                    <!-- Compile / Download / Online / RUN-STOP -->
+                    <Button x:Name="BtnCompile" Classes="PlcBtn" Click="OnCompileClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" />
+                            <TextBlock x:Name="TxtCompile" Text="Biên dịch" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnDownload" Classes="PlcBtn PlcBtnActive" Click="OnDownloadClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Download}" Width="15" Height="15" />
+                            <TextBlock x:Name="TxtDownload" Text="Nạp PLC" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnOnline" Classes="PlcBtn PlcGreen" Click="OnToggleOnlineClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Online}" Width="16" Height="16" />
+                            <TextBlock x:Name="TxtOnline" Text="Online: ON" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnCpuRun" Classes="PlcBtn PlcGreen" Click="OnCpuRunClick">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Play}" Width="14" Height="14" />
+                            <TextBlock Text="RUN" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnCpuStop" Classes="PlcBtn PlcDanger" Click="OnCpuStopClick">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Stop}" Width="14" Height="14" />
+                            <TextBlock Text="STOP" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Nội dung chính theo Tab -->
+        <Grid Grid.Row="1">
+
+            <!-- TAB 1: LADDER OB1 -->
+            <Grid x:Name="TabLadderPanel" RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,0,1" Padding="10,6">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Classes="InstrBtn" Content="-| |-" Tag="ContactNO" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|/|-" Tag="ContactNC" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-( )-" Tag="CoilOut" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(S)-" Tag="CoilSet" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(R)-" Tag="CoilReset" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[TON]" Tag="TimerTON" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[TOF]" Tag="TimerTOF" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[CTU]" Tag="CounterCTU" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[MOV]" Tag="Move" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[ADD]" Tag="MathAdd" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[==]" Tag="CmpEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="[>]" Tag="CmpGreater" Click="OnInsertInstructionClick" />
+                            <Button x:Name="BtnAddNetwork" Classes="PlcBtn PlcBtnActive" Height="34" Click="OnAddNetworkClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Plus}" Width="14" Height="14" />
+                                    <TextBlock Text="Network" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="12,10,16,10">
+                    <StackPanel x:Name="NetworksHost" Spacing="10" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- TAB 2: PLC TAGS -->
+            <Grid x:Name="TabTagsPanel" IsVisible="False" RowDefinitions="Auto,*" Margin="12,10">
+                <Border Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (vd: MOTOR_1)" />
+                            <TextBox x:Name="TxtNewTagAddr" Width="105" Watermark="%I0.0 / %Q0.0" />
+                            <ComboBox x:Name="CboNewTagType" Width="95" SelectedIndex="0">
+                                <ComboBoxItem Content="Bool" />
+                                <ComboBoxItem Content="Byte" />
+                                <ComboBoxItem Content="Int" />
+                                <ComboBoxItem Content="Word" />
+                                <ComboBoxItem Content="DInt" />
+                                <ComboBoxItem Content="Real" />
+                                <ComboBoxItem Content="Time" />
+                            </ComboBox>
+                            <TextBox x:Name="TxtNewTagComment" Width="150" Watermark="Ghi chú..." />
+                            <Button x:Name="BtnAddTag" Classes="PlcBtn PlcBtnActive" Click="OnAddTagClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Plus}" Width="14" Height="14" />
+                                    <TextBlock x:Name="TxtAddTag" Text="Thêm Tag" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+                    <StackPanel x:Name="TagsHost" Spacing="6" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- TAB 3: LIVE I/O MONITOR & DIAGNOSTICS -->
+            <ScrollViewer x:Name="TabIoPanel" IsVisible="False" VerticalScrollBarVisibility="Auto" Padding="14,12,18,12">
+                <StackPanel Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch">
+                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="#38BDF8" />
+                                <TextBlock Text="DIGITAL INPUTS (14 DI: %I0.0 - %I1.5)" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <WrapPanel x:Name="IoDiHost" Orientation="Horizontal" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="#4ADE80" />
+                                <TextBlock Text="DIGITAL OUTPUTS (10 DQ: %Q0.0 - %Q1.1)" FontSize="11.5" FontWeight="Bold" Foreground="#4ADE80" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <WrapPanel x:Name="IoDqHost" Orientation="Horizontal" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" Foreground="#FBBF24" />
+                                <TextBlock x:Name="TxtDiagTitle" Text="NHẬT KÝ BIÊN DỊCH (COMPILER DIAGNOSTICS)" FontSize="11.5" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel x:Name="DiagnosticsHost" Spacing="4" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- MODAL CHỈNH SỬA NODE LADDER -->
+            <Border x:Name="NodeEditorOverlay"
+                    IsVisible="False"
+                    Background="#AA000000"
+                    Padding="20">
+                <Border HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="460"
+                        MinWidth="360"
+                        CornerRadius="14"
+                        Background="#111827"
+                        BorderBrush="#38BDF8"
+                        BorderThickness="1.5"
+                        Padding="16">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock x:Name="TxtNodeEditTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseNodeEditClick">
+                                <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
+                            </Button>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="105,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="7" ColumnSpacing="8">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Address / DB:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                            <TextBox x:Name="TxtEditNodeAddr" Grid.Row="0" Grid.Column="1" Watermark="%I0.0, %Q0.0, %M0.0, %DB1" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Param 1 / PT:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                            <TextBox x:Name="TxtEditNodeP1" Grid.Row="1" Grid.Column="1" Watermark="T#3s / IN1 / PV" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Param 2 / IN2:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                            <TextBox x:Name="TxtEditNodeP2" Grid.Row="2" Grid.Column="1" Watermark="IN2" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Output (OUT):" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                            <TextBox x:Name="TxtEditNodeOut" Grid.Row="3" Grid.Column="1" Watermark="%MW10" />
+                        </Grid>
+
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="36">
+                            <StackPanel x:Name="QuickTagChipsHost" Orientation="Horizontal" Spacing="5" />
+                        </ScrollViewer>
+
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
+                            <Button Grid.Column="0" Classes="PlcBtn PlcDanger" Click="OnDeleteNodeClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TxtDelNode" Text="Xóa lệnh" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Classes="PlcBtn" Click="OnCloseNodeEditClick">
+                                <TextBlock x:Name="TxtCancelNode" Text="Hủy" VerticalAlignment="Center" />
+                            </Button>
+                            <Button Grid.Column="3" Classes="PlcBtn PlcBtnActive" Click="OnSaveNodeEditClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Check}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TxtSaveNode" Text="Lưu" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </Grid>
+
+        <!-- Thanh trạng thái biên dịch đáy -->
+        <Border x:Name="PlcFooterBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="12,6">
+            <TextBlock x:Name="TxtPlcStatusBar" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+        </Border>
+    </Grid>
+</UserControl>

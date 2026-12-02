@@ -219,7 +219,7 @@ public sealed class SchematicCanvasControl : FrameworkElement
         double maxX = double.MinValue, maxY = double.MinValue;
         foreach (var sym in _doc.Symbols)
         {
-            Rect r = sym.GetVisualBounds();
+            Rect r = sym.GetVisualBounds().ToWpf();
             minX = Math.Min(minX, r.Left - 24);
             minY = Math.Min(minY, r.Top - 24);
             maxX = Math.Max(maxX, r.Right + 56);
@@ -395,7 +395,7 @@ public sealed class SchematicCanvasControl : FrameworkElement
             }
             else if (_wireStartPin != hitPin)
             {
-                var wire = new SchematicWire(_wireStartPin, hitPin, ActiveWireColor, _draftWaypoints, ActiveWireStrokeWidth);
+                var wire = new SchematicWire(_wireStartPin, hitPin, ActiveWireColor, _draftWaypoints.FromWpfList(), ActiveWireStrokeWidth);
                 _doc.Wires.Add(wire);
                 WireRouter.RouteAllSchematicWires(_doc.Wires, _doc.Symbols);
                 CancelDraftWire();
@@ -728,7 +728,7 @@ public sealed class SchematicCanvasControl : FrameworkElement
         for (int i = _doc.Symbols.Count - 1; i >= 0; i--)
         {
             var sym = _doc.Symbols[i];
-            Rect bounds = sym.GetVisualBounds();
+            Rect bounds = sym.GetVisualBounds().ToWpf();
             bounds.Inflate(sym.IsJunction ? 5 : 4, sym.IsJunction ? 5 : 4);
             if (bounds.Contains(canvasPt))
                 return sym;

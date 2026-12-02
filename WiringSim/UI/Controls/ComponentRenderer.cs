@@ -6,6 +6,7 @@ using WiringSim.Models.Components.Control;
 using WiringSim.Models.Components.Loads;
 using WiringSim.Models.Components.Sources;
 using WiringSim.Models.Enums;
+using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
 
 namespace WiringSim.UI.Controls;
@@ -239,12 +240,12 @@ public static partial class ComponentRenderer
             dc.Pop();
             foreach (var z in targetHitZones)
             {
-                hitZones.Add(z with { CanvasBounds = comp.TransformCanvasRectBySelf(z.CanvasBounds) });
+                hitZones.Add(z with { CanvasBounds = comp.TransformCanvasRectBySelf(z.CanvasBounds.FromWpf()).ToWpf() });
             }
         }
 
         // Nhãn tên thiết bị & cảnh báo cháy luôn vẽ ngoài phép xoay/lật để chữ đứng thẳng, dễ đọc
-        Rect visualBounds = comp.GetVisualBounds();
+        Rect visualBounds = comp.GetVisualBounds().ToWpf();
         DrawComponentNameTag(dc, comp, visualBounds, theme, dpiScale);
 
         if (comp.IsBurnedOut)

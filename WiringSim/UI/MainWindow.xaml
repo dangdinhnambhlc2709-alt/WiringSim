@@ -110,7 +110,7 @@
                                     Margin="8,0,0,0"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="TxtAppVersionBadge"
-                                           Text="v1.4.0_Release"
+                                           Text="v1.4.1_Release"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentCyanBrush}" />

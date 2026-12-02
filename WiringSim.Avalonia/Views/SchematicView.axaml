@@ -1,0 +1,195 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:WiringSim.Avalonia.Controls"
+             x:Class="WiringSim.Avalonia.Views.SchematicView"
+             Background="#0B0F17">
+
+    <UserControl.Styles>
+        <Style Selector="Button.HudBtn">
+            <Setter Property="Height" Value="42" />
+            <Setter Property="MinWidth" Value="44" />
+            <Setter Property="Padding" Value="13,0" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#E0111827" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1.2" />
+        </Style>
+        <Style Selector="Button.HudBtn:pointerover">
+            <Setter Property="Background" Value="#F01E293B" />
+        </Style>
+        <Style Selector="Button.HudBtn:disabled">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+        <Style Selector="Button.HudAccent">
+            <Setter Property="Background" Value="#EC0284C7" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#38BDF8" />
+        </Style>
+        <Style Selector="Button.HudGreen">
+            <Setter Property="Background" Value="#EC15803D" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#4ADE80" />
+        </Style>
+        <Style Selector="Button.HudDanger">
+            <Setter Property="Background" Value="#EC991B1B" />
+            <Setter Property="Foreground" Value="#FEE2E2" />
+            <Setter Property="BorderBrush" Value="#F87171" />
+        </Style>
+        <Style Selector="Button.CloseIconBtn">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <!-- Canvas Mạch nguyên lý IEC 60617 toàn màn hình -->
+        <controls:AvaloniaSchematicCanvas x:Name="SchematicCanvas" />
+
+        <!-- Lớp Floating HUD có Safe Area Padding -->
+        <Grid x:Name="SchHudGrid" Margin="12,10,12,12">
+            <!-- Cụm nút nổi góc trên-trái -->
+            <StackPanel Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top">
+                <Button x:Name="BtnBack" Classes="HudBtn HudAccent" Click="OnBackClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Back}" Width="16" Height="16" />
+                        <TextBlock x:Name="TxtBtnBack" Text="Mạch đi dây" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnToggleIecDrawer" Classes="HudBtn" Click="OnToggleIecDrawerClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Schematic}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtToggleIec" Text="Ký hiệu IEC" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnNetlistCheck" Classes="HudBtn HudGreen" Click="OnRunNetlistCheckClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Check}" Width="16" Height="16" />
+                        <TextBlock x:Name="TxtNetlistBtn" Text="Kiểm tra đấu dây" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- Thanh liên kết nhanh thiết bị vật lý (góc trên-phải) -->
+            <Border x:Name="QuickLinkPanel"
+                    IsVisible="False"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Padding="10,6"
+                    CornerRadius="11"
+                    Background="#EE111827"
+                    BorderBrush="#38BDF8"
+                    BorderThickness="1.2">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtQuickLinkTitle" FontSize="11.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    <ComboBox x:Name="CboLinkComponent" MinWidth="130" Height="34" FontSize="11.5" SelectionChanged="OnLinkComponentChanged" />
+                    <ComboBox x:Name="CboLinkPreset" MinWidth="120" Height="34" FontSize="11.5" SelectionChanged="OnLinkPresetChanged" />
+                    <Button x:Name="BtnUnlink" Classes="HudBtn HudDanger" Height="34" Padding="10,0" Click="OnUnlinkClick">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Unlink}" Width="14" Height="14" />
+                            <TextBlock x:Name="TxtUnlink" Text="Gỡ" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- Cụm nút thao tác nhanh góc dưới-trái -->
+            <StackPanel Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom">
+                <Button x:Name="BtnSchRotate" Classes="HudBtn" Click="OnRotateClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Rotate}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtSchRotate" Text="Xoay" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnSchDelete" Classes="HudBtn" Click="OnDeleteClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="17" Height="17" />
+                        <TextBlock x:Name="TxtSchDelete" Text="Xóa" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnSchFit" Classes="HudBtn" Click="OnFitClick">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.FitScreen}" Width="17" Height="17" />
+                        <TextBlock Text="Fit" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Ngăn kéo ký hiệu IEC 60617 bên trái -->
+        <Border x:Name="IecDrawer"
+                IsVisible="False"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Stretch"
+                Width="310"
+                Background="#FA0F172A"
+                BorderBrush="#334155"
+                BorderThickness="0,0,1.5,0"
+                Padding="14,14,10,14">
+            <Grid RowDefinitions="Auto,*">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,10">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Schematic}" Width="15" Height="15" Foreground="#38BDF8" />
+                            <TextBlock x:Name="TxtIecHeader" Text="KÝ HIỆU IEC 60617" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="TxtIecSub" Text="Chạm để đặt vào sơ đồ nguyên lý" FontSize="10.8" Foreground="#94A3B8" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseIecDrawerClick">
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                    </Button>
+                </Grid>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                    <StackPanel x:Name="IecPaletteHost" Spacing="5" />
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Bảng kết quả Kiểm tra đấu dây (Netlist Check) trượt từ cạnh phải -->
+        <Border x:Name="NetlistDrawer"
+                IsVisible="False"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Stretch"
+                Width="350"
+                Background="#FA0F172A"
+                BorderBrush="#38BDF8"
+                BorderThickness="1.5,0,0,0"
+                Padding="14,14,10,14">
+            <Grid RowDefinitions="Auto,Auto,*">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,10">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Check}" Width="16" Height="16" Foreground="#38BDF8" />
+                        <TextBlock x:Name="TxtNetlistTitle" Text="KIỂM TRA ĐẤU DÂY (NETLIST)" FontSize="12.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseNetlistClick">
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
+                    </Button>
+                </Grid>
+                <Border x:Name="NetlistSummaryBanner" Grid.Row="1" CornerRadius="9" Padding="11,9" Margin="0,0,10,10" Background="#1E293B">
+                    <TextBlock x:Name="TxtNetlistSummary" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="#F8FAFC" />
+                </Border>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                    <StackPanel x:Name="NetlistIssuesHost" Spacing="7" />
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

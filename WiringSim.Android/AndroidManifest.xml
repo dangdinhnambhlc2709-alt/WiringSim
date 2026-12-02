@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          android:installLocation="auto">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:label="WiringSim"
+               android:icon="@drawable/ic_launcher"
+               android:allowBackup="true"
+               android:hardwareAccelerated="true"
+               android:supportsRtl="false"
+               android:theme="@style/WiringSimTheme" />
+</manifest>

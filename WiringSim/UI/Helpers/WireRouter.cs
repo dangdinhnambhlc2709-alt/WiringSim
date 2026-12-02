@@ -58,7 +58,7 @@ public static class WireRouter
             .Where(c => c is not WiringSim.Models.Components.Control.WireJunctionComponent)
             .Select(c =>
             {
-                Rect vb = c.GetVisualBounds();
+                Rect vb = c.GetVisualBounds().ToWpf();
                 return new Rect(vb.X - ObstaclePadding, vb.Y - ObstaclePadding, vb.Width + ObstaclePadding * 2, vb.Height + ObstaclePadding * 2);
             })
             .ToList();
@@ -68,7 +68,7 @@ public static class WireRouter
             if (wire.HasManualWaypoints)
             {
                 wire.SyncRoutedPointsFromWaypoints();
-                RegisterSegments(wire.RoutedPoints, usedHorizontals, usedVerticals);
+                RegisterSegments(wire.RoutedPoints.ToWpfList(), usedHorizontals, usedVerticals);
             }
         }
 
@@ -76,7 +76,7 @@ public static class WireRouter
         {
             if (!wire.HasManualWaypoints)
             {
-                wire.RoutedPoints = ComputeSingleWireRoute(wire, obstacleRects, usedHorizontals, usedVerticals);
+                wire.RoutedPoints = ComputeSingleWireRoute(wire, obstacleRects, usedHorizontals, usedVerticals).FromWpfList();
             }
         }
     }
@@ -94,13 +94,13 @@ public static class WireRouter
             {
                 new(wire.TerminalA.CanvasX, wire.TerminalA.CanvasY)
             };
-            list.AddRange(wire.Waypoints);
+            list.AddRange(wire.Waypoints.ToWpfList());
             list.Add(new Point(wire.TerminalB.CanvasX, wire.TerminalB.CanvasY));
             return list;
         }
 
         return wire.RoutedPoints.Count >= 2
-            ? wire.RoutedPoints
+            ? wire.RoutedPoints.ToWpfList()
             : [new Point(wire.TerminalA.CanvasX, wire.TerminalA.CanvasY), new Point(wire.TerminalB.CanvasX, wire.TerminalB.CanvasY)];
     }
 
@@ -187,7 +187,7 @@ public static class WireRouter
             return BuildGeometryFromBezierSpans(spans);
         }
 
-        return BuildOrthogonalGeometry(wire.RoutedPoints, crossingJumps);
+        return BuildOrthogonalGeometry(wire.RoutedPoints.ToWpfList(), crossingJumps);
     }
 
     public static StreamGeometry BuildPreviewGeometry(
@@ -315,16 +315,16 @@ public static class WireRouter
 
                 for (int sa = 0; sa < ptsA.Count - 1; sa++)
                 {
-                    Point a1 = ptsA[sa];
-                    Point a2 = ptsA[sa + 1];
+                    Point a1 = ptsA[sa].ToWpf();
+                    Point a2 = ptsA[sa + 1].ToWpf();
                     Vector va = a2 - a1;
                     double lenA = va.Length;
                     if (lenA < 8.0) continue;
 
                     for (int sb = 0; sb < ptsB.Count - 1; sb++)
                     {
-                        Point b1 = ptsB[sb];
-                        Point b2 = ptsB[sb + 1];
+                        Point b1 = ptsB[sb].ToWpf();
+                        Point b2 = ptsB[sb + 1].ToWpf();
                         Vector vb = b2 - b1;
                         double lenB = vb.Length;
                         if (lenB < 8.0) continue;
@@ -387,7 +387,7 @@ public static class WireRouter
             var pts = w.RoutedPoints;
             for (int i = 1; i < pts.Count - 1; i++)
             {
-                Point p = pts[i];
+                Point p = pts[i].ToWpf();
                 if (IsNearAny(p, junctionCoords, 64.0) || IsNearAny(p, terminalCoords, 64.0))
                     continue;
                 var key = ((int)Math.Round(p.X / 2.0), (int)Math.Round(p.Y / 2.0));
@@ -618,8 +618,8 @@ public static class WireRouter
         double bestDist = double.MaxValue;
         for (int i = 0; i < poly.Count - 1; i++)
         {
-            Point a = poly[i];
-            Point b = poly[i + 1];
+            Point a = poly[i].ToWpf();
+            Point b = poly[i + 1].ToWpf();
             Vector ab = b - a;
             double lenSq = ab.LengthSquared;
             Point proj = lenSq < 0.0001
@@ -670,7 +670,7 @@ public static class WireRouter
             return bestSpan;
         }
 
-        return FindNearestSegmentIndex(clickPt, wire.RoutedPoints, out bestPointOnWire);
+        return FindNearestSegmentIndex(clickPt, wire.RoutedPoints.ToWpfList(), out bestPointOnWire);
     }
 
     public static int FindNearestSegmentIndex(Point p, IReadOnlyList<Point> poly, out Point projected)
@@ -937,8 +937,8 @@ public static class WireRouter
 
     private static bool IntersectsVerticalObstacle(double x, double minY, double maxY, List<Rect> obstacles, ElectricalComponent? ignoreA, ElectricalComponent? ignoreB)
     {
-        Rect? rectA = ignoreA?.GetVisualBounds();
-        Rect? rectB = ignoreB?.GetVisualBounds();
+        Rect? rectA = ignoreA?.GetVisualBounds().ToWpf();
+        Rect? rectB = ignoreB?.GetVisualBounds().ToWpf();
         foreach (var r in obstacles)
         {
             if (rectA.HasValue && Math.Abs(r.Left - (rectA.Value.X - ObstaclePadding)) < 0.5 && Math.Abs(r.Top - (rectA.Value.Y - ObstaclePadding)) < 0.5) continue;
@@ -1009,7 +1009,7 @@ public static class WireRouter
 
             if (Math.Abs(a.X - b.X) < 0.8 || Math.Abs(a.Y - b.Y) < 0.8)
             {
-                wire.RoutedPoints = [a, b];
+                wire.RoutedPoints = [a.FromWpf(), b.FromWpf()];
                 continue;
             }
 
@@ -1039,7 +1039,7 @@ public static class WireRouter
                 pts = [a, new Point(b.X, a.Y), b];
             }
 
-            wire.RoutedPoints = SimplifyCollinear(pts);
+            wire.RoutedPoints = SimplifyCollinear(pts).FromWpfList();
         }
     }
 
@@ -1124,14 +1124,14 @@ public static class WireRouter
 
                 for (int sa = 0; sa < ptsA.Count - 1; sa++)
                 {
-                    Point a1 = ptsA[sa], a2 = ptsA[sa + 1];
+                    Point a1 = ptsA[sa].ToWpf(), a2 = ptsA[sa + 1].ToWpf();
                     Vector va = a2 - a1;
                     double lenA = va.Length;
                     if (lenA < 6.0) continue;
 
                     for (int sb = 0; sb < ptsB.Count - 1; sb++)
                     {
-                        Point b1 = ptsB[sb], b2 = ptsB[sb + 1];
+                        Point b1 = ptsB[sb].ToWpf(), b2 = ptsB[sb + 1].ToWpf();
                         Vector vb = b2 - b1;
                         double lenB = vb.Length;
                         if (lenB < 6.0) continue;
@@ -1178,7 +1178,7 @@ public static class WireRouter
         IReadOnlyList<WireCrossingJump>? crossingJumps = null)
     {
         var pts = wire.RoutedPoints.Count >= 2
-            ? wire.RoutedPoints
+            ? wire.RoutedPoints.ToWpfList()
             : [new Point(wire.PinA.CanvasX, wire.PinA.CanvasY), new Point(wire.PinB.CanvasX, wire.PinB.CanvasY)];
         return BuildOrthogonalGeometry(pts, crossingJumps);
     }

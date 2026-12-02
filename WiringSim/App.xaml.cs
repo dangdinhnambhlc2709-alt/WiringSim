@@ -22,6 +22,8 @@ public partial class App : Application
 {
     private void OnStartup(object sender, StartupEventArgs e)
     {
+        LocalizationManager.Initialize();
+
         if (e.Args.Any(a => string.Equals(a, "--verify", StringComparison.OrdinalIgnoreCase)))
         {
             int code = RunSelfVerification();
@@ -38,19 +40,22 @@ public partial class App : Application
     {
         try
         {
-            var engine = new CircuitSimulationEngine();
+            var engine = new CircuitSimulationEngine(new WpfSimulationTimer());
 
-            // 1. Kiểm tra đồng bộ 100% key giữa Strings.vi.xaml và Strings.en.xaml + ContextMenu cho mọi thiết bị
-            var viDict = new ResourceDictionary { Source = new Uri("Resources/Strings.vi.xaml", UriKind.Relative) };
-            var enDict = new ResourceDictionary { Source = new Uri("Resources/Strings.en.xaml", UriKind.Relative) };
-            foreach (object key in viDict.Keys)
-                Assert(enDict.Contains(key), $"Suite 1: Thiếu key '{key}' trong Strings.en.xaml!");
-            foreach (object key in enDict.Keys)
-                Assert(viDict.Contains(key), $"Suite 1: Thiếu key '{key}' trong Strings.vi.xaml!");
+            // 1. Kiểm tra đồng bộ 100% key giữa Strings.vi.json và Strings.en.json trong WiringSim.Core + adapter WPF + ContextMenu
+            var viDict = WiringSim.Core.Services.LocalizationManager.GetDictionary("vi");
+            var enDict = WiringSim.Core.Services.LocalizationManager.GetDictionary("en");
+            Assert(viDict.Count > 0 && enDict.Count > 0, "Suite 1: Bộ từ điển JSON nhúng trong WiringSim.Core không được rỗng!");
+            foreach (string key in viDict.Keys)
+                Assert(enDict.ContainsKey(key), $"Suite 1: Thiếu key '{key}' trong Strings.en.json!");
+            foreach (string key in enDict.Keys)
+                Assert(viDict.ContainsKey(key), $"Suite 1: Thiếu key '{key}' trong Strings.vi.json!");
 
             foreach (string lang in new[] { "vi", "en" })
             {
                 LocalizationManager.SetLanguage(lang);
+                Assert(Application.Current?.TryFindResource("Str.App.Title") is string appTitle && !string.IsNullOrWhiteSpace(appTitle),
+                    $"Suite 1 ({lang}): WPF ResourceDictionary adapter phải đồng bộ được Str.App.Title!");
                 foreach (var desc in ComponentRegistry.Items)
                 {
                     Assert(!desc.Title.StartsWith('[') && !desc.Subtitle.StartsWith('['),
@@ -61,12 +66,12 @@ public partial class App : Application
                 }
             }
 
-            // 2. Kiểm tra Metadata phiên bản v1.4.0_Release, nhận diện MSIX, LocalAppData & UpdateService
+            // 2. Kiểm tra Metadata phiên bản v1.4.1_Release, nhận diện MSIX, LocalAppData & bộ lọc UpdateService Windows/Android
             string infoVer = UpdateService.GetCurrentInformationalVersion();
-            Assert(string.Equals(infoVer, "v1.4.0_Release", StringComparison.Ordinal),
-                $"Suite 2: InformationalVersion phải là 'v1.4.0_Release' (thực tế: '{infoVer}').");
-            Assert(UpdateService.NormalizeVersion("v1.4.0_Release") == new Version(1, 4, 0),
-                "Suite 2: NormalizeVersion('v1.4.0_Release') phải trả về 1.4.0.");
+            Assert(string.Equals(infoVer, "v1.4.1_Release", StringComparison.Ordinal),
+                $"Suite 2: InformationalVersion phải là 'v1.4.1_Release' (thực tế: '{infoVer}').");
+            Assert(UpdateService.NormalizeVersion("v1.4.1_Release") == new Version(1, 4, 1),
+                "Suite 2: NormalizeVersion('v1.4.1_Release') phải trả về 1.4.1.");
             Assert(!UpdateService.IsRunningAsUwpOrMsix(),
                 "Suite 2: Khi chạy bản unpackaged --verify, IsRunningAsUwpOrMsix() phải trả về false.");
             Assert(string.Equals(UpdateService.StoreProductUrl, "ms-windows-store://pdp/?productid=9N57PSG4H02L", StringComparison.Ordinal),
@@ -75,19 +80,36 @@ public partial class App : Application
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiringSim");
             Assert(AppSettingsStore.SettingsPath.StartsWith(expectedLocalAppDataRoot, StringComparison.OrdinalIgnoreCase),
                 $"Suite 2: AppSettingsStore.SettingsPath phải nằm trong %LocalAppData%\\WiringSim (thực tế: '{AppSettingsStore.SettingsPath}').");
-            Assert(UpdateService.IsVersionSkipped("v1.4.0_Release", "v1.4.0"),
+            Assert(UpdateService.IsVersionSkipped("v1.4.1_Release", "v1.4.1"),
                 "Suite 2: IsVersionSkipped phải nhận diện trùng phiên bản đã bỏ qua.");
             var mockRelease = new UpdateCheckResult(
                 UpdateCheckStatus.UpdateAvailable,
                 infoVer,
-                LatestTagName: "v1.4.0_Release",
-                SetupAssetUrl: "https://example.com/WiringSim_Setup_v1.4.0.exe",
-                SetupAssetFileName: "WiringSim_Setup_v1.4.0.exe",
-                PortableZipUrl: "https://example.com/WiringSim_v1.4.0_win-x64.zip",
-                PortableZipFileName: "WiringSim_v1.4.0_win-x64.zip");
+                LatestTagName: "v1.4.1_Release",
+                SetupAssetUrl: "https://example.com/WiringSim_Setup_v1.4.1.exe",
+                SetupAssetFileName: "WiringSim_Setup_v1.4.1.exe",
+                PortableZipUrl: "https://example.com/WiringSim_v1.4.1_Release_win-x64.zip",
+                PortableZipFileName: "WiringSim_v1.4.1_Release_win-x64.zip");
             var preferred = UpdateService.SelectPreferredAsset(mockRelease);
             Assert(!string.IsNullOrWhiteSpace(preferred.Url) && !string.IsNullOrWhiteSpace(preferred.FileName),
                 "Suite 2: SelectPreferredAsset phải chọn được gói cập nhật phù hợp (Setup/Portable).");
+
+            // Kiểm tra bộ lọc tách bạch Windows vs Android trên cùng danh sách GitHub Releases
+            const string mixedReleasesJson = """
+            [
+              { "tag_name": "android-v2.0.0", "draft": false, "prerelease": false, "html_url": "https://example.com/android-2.0.0", "body": "Android release", "assets": [ { "name": "WiringSim-v2.0.0.apk", "browser_download_url": "https://example.com/WiringSim-v2.0.0.apk" } ] },
+              { "tag_name": "v1.9.0_Beta", "draft": false, "prerelease": true, "html_url": "https://example.com/beta", "body": "Prerelease", "assets": [ { "name": "WiringSim_Setup_v1.9.0.exe", "browser_download_url": "https://example.com/setup-1.9.0.exe" } ] },
+              { "tag_name": "v1.4.1_Release", "draft": false, "prerelease": false, "html_url": "https://example.com/win-1.4.1", "body": "Windows 1.4.1", "assets": [ { "name": "WiringSim_Setup_v1.4.1.exe", "browser_download_url": "https://example.com/WiringSim_Setup_v1.4.1.exe" } ] }
+            ]
+            """;
+            var winFilterRes = UpdateService.EvaluateWindowsReleasesJson(mixedReleasesJson, "v1.4.1_Release");
+            Assert(winFilterRes.Status == UpdateCheckStatus.UpToDate && winFilterRes.LatestTagName == "v1.4.1_Release",
+                $"Suite 2: Windows updater phải bỏ qua android-v2.0.0 và prerelease (thực tế: {winFilterRes.Status} / {winFilterRes.LatestTagName}).");
+            var androidFilterRes = WiringSim.Core.Services.GitHubUpdateService.EvaluateAndroidReleasesJson(mixedReleasesJson, "v1.4.0");
+            Assert(androidFilterRes.Status == WiringSim.Core.Services.AppUpdateStatus.UpdateAvailable
+                   && androidFilterRes.LatestTagName == "android-v2.0.0"
+                   && androidFilterRes.HasDirectApkAsset,
+                $"Suite 2: Android updater phải chọn android-v2.0.0 kèm .apk (thực tế: {androidFilterRes.Status} / {androidFilterRes.LatestTagName}).");
 
             // 3. Kiểm tra CKC AH3-3 Interactive Rotary Timer (8 chân: 2-7 PWR, 1-3-4 tức thời, 8-5-6 định thời + xoay góc)
             LocalizationManager.SetLanguage("vi");
@@ -562,14 +584,11 @@ public partial class App : Application
             string[] forbiddenBrands = ["S7-1200", "CPU 1214C", "SIMATIC", "SIEMENS"];
             foreach (var dict in new[] { viDict, enDict })
             {
-                foreach (object k in dict.Keys)
+                foreach (var kvp in dict)
                 {
-                    if (dict[k] is string val)
-                    {
-                        foreach (string brand in forbiddenBrands)
-                            Assert(!val.Contains(brand, StringComparison.OrdinalIgnoreCase),
-                                $"Suite 11A: Còn sót thương hiệu '{brand}' trong key '{k}': '{val}'!");
-                    }
+                    foreach (string brand in forbiddenBrands)
+                        Assert(!kvp.Value.Contains(brand, StringComparison.OrdinalIgnoreCase),
+                            $"Suite 11A: Còn sót thương hiệu '{brand}' trong key '{kvp.Key}': '{kvp.Value}'!");
                 }
             }
             foreach (var desc in ComponentRegistry.Items)
@@ -888,7 +907,61 @@ public partial class App : Application
             Assert(faultCheck.Issues.Any(i => i.Kind == NetlistIssueKind.UnlinkedSymbol),
                 "Suite 14: Netlist Checker phải phát hiện đúng lỗi KÝ HIỆU CHƯA LIÊN KẾT (UnlinkedSymbol).");
 
-            Console.WriteLine("SELF_VERIFY_PASSED: All v1.4.0_Release suites passed!");
+            // 15. Kiểm thử hồi quy toàn bộ 7 mạch mẫu, render đồ họa v1.4.0, biên dịch PLC & Cửa sổ Mạch nguyên lý
+            Assert(PresetCircuitFactory.Presets.Count == 7,
+                $"Suite 15: Phải có đủ 7 mạch mẫu chuẩn (thực tế: {PresetCircuitFactory.Presets.Count}).");
+            foreach (var preset in PresetCircuitFactory.Presets)
+            {
+                var (comps, wires, syms, schWires) = preset.BuildWithSchematic();
+                Assert(comps.Count > 0 && wires.Count > 0, $"Suite 15 ({preset.Key}): Mạch mẫu không được rỗng.");
+
+                WireRouter.RouteAllWires(wires, comps);
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    var zones = new List<ComponentHitZone>();
+                    foreach (var comp in comps)
+                        ComponentRenderer.DrawComponent(dc, comp, false, false, null, null, false, 1.0, zones);
+                }
+
+                foreach (var plc in comps.OfType<PlcControllerComponent>())
+                {
+                    var res = PlcProgramCompiler.Compile(plc.DraftProgram);
+                    Assert(res.Success && res.ErrorCount == 0,
+                        $"Suite 15 ({preset.Key}): Chương trình PLC phải biên dịch 0 lỗi (Errors={res.ErrorCount}).");
+                }
+
+                engine.BindCircuit(comps, wires);
+                engine.Start();
+                engine.StepSimulation(0.05);
+                Assert(engine.ActiveFault is null,
+                    $"Suite 15 ({preset.Key}): Mạch mẫu khi chạy mô phỏng bước đầu không được phát sinh sự cố ({engine.ActiveFault?.Title}).");
+                engine.Stop();
+            }
+
+            var schDoc = new SchematicDocument();
+            schDoc.ReplaceAll(dolSyms, dolSchWires);
+            var schWin = new WiringSim.UI.Dialogs.SchematicWindow();
+            schWin.BindProject(schDoc, () => dolComps, () => dolWires, AppMode.Design);
+            WireRouter.RouteAllSchematicWires(schDoc.Wires, schDoc.Symbols);
+            var schDv = new DrawingVisual();
+            using (var sdc = schDv.RenderOpen())
+            {
+                var schTopo = WireRouter.AnalyzeSchematicTopology(schDoc.Wires, schDoc.Symbols);
+                SchematicRenderer.DrawSchematicWires(
+                    sdc, schDoc.Wires, schDoc.Symbols, dolComps, schTopo,
+                    selectedWire: null, hoveredWire: null, isSimulating: false, ThemeManager.CanvasColors);
+                foreach (var sym in schDoc.Symbols)
+                {
+                    var linked = dolComps.FirstOrDefault(c => c.Id == sym.LinkedComponentId);
+                    SchematicRenderer.DrawSymbol(
+                        sdc, sym, linked, ThemeManager.CanvasColors,
+                        false, false, false, false, false, null, null, 1.0);
+                }
+            }
+            schWin.ForceClose();
+
+            Console.WriteLine("SELF_VERIFY_PASSED: All v1.4.1_Release suites passed!");
             return 0;
         }
         catch (Exception ex)

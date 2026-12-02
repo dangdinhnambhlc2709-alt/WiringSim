@@ -1,0 +1,572 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using WiringSim.Models;
+using WiringSim.Models.Components.Control;
+using WiringSim.Models.Components.Loads;
+using WiringSim.Models.Components.Sources;
+using WiringSim.Models.Enums;
+using WiringSim.Avalonia.Helpers;
+using WiringSim.Avalonia.Services;
+using WiringSim.Core.Services;
+
+namespace WiringSim.Avalonia.Controls;
+
+public readonly record struct ComponentHitZone(
+    ElectricalComponent Component,
+    Rect CanvasBounds,
+    string ActionId,
+    bool AllowedInDesignMode);
+
+/// <summary>
+/// Bộ dựng hình khối Vector WPF độ nét cao (partial class tách gọn theo 9 nhóm thiết bị):
+/// - ComponentRenderer.Sources.cs (Nguồn DC/AC 1P/3P)
+/// - ComponentRenderer.Breakers.cs (MCB 1P/3P, MCCB 3P)
+/// - ComponentRenderer.Switches.cs (Cầu chì RT18, Cầu dao, Công tắc, Nút nhấn LA38/LED, E-Stop, Hành trình ME-8104)
+/// - ComponentRenderer.Contactor.cs (Contactor LC1D/MC)
+/// - ComponentRenderer.Relays.cs (Rơ-le trung gian MY2N/MY4N, Rơ-le nhiệt LRD, Timer H3CR, Timer xoay AH3-3)
+/// - ComponentRenderer.Sensors.cs (4 Cảm biến công nghiệp, SMC D-A93, KSD301, Phao nước)
+/// - ComponentRenderer.Meters.cs (Voltmeter, Ammeter, Biến dòng CT, Chuyển mạch KDE)
+/// - ComponentRenderer.Loads.cs (Đèn báo pha, Bóng đèn E27, Động cơ 1P/3P/6P, Bàn trượt tuyến tính)
+/// - ComponentRenderer.Automation.cs (Biến tần VFD, PLC công nghiệp 14DI/10DQ/2AI)
+/// </summary>
+public static partial class ComponentRenderer
+{
+    private static readonly Dictionary<string, IImmutableBrush> SolidBrushCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<(string Hex, double Thickness), IPen> PenCache = new();
+    private static readonly Dictionary<(string Hex, double Thickness, bool IsDot), IPen> DashedPenCache = new();
+    private static readonly Dictionary<(string TopHex, string BottomHex), IImmutableBrush> VerticalGradCache = new();
+    private static readonly Dictionary<(string LeftHex, string RightHex), IImmutableBrush> HorizontalGradCache = new();
+    private static readonly Dictionary<(string CenterHex, string EdgeHex), IImmutableBrush> RadialGlowCache = new();
+
+    private static readonly Typeface UiTypeface = new(AppFonts.Inter, FontStyle.Normal, FontWeight.SemiBold, FontStretch.Normal);
+    private static readonly Typeface BoldTypeface = new(AppFonts.Inter, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal);
+    private static readonly Typeface MonoTypeface = new(AppFonts.JetBrainsMono, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal);
+
+    private static readonly IBrush BurnedBodyBrush = CreateVerticalGradient("#3B181E", "#1F0D12");
+    private static readonly IPen SelectedBorderPen = CreatePen("#0284C7", 2.4);
+    private static readonly IPen HoveredBorderPen = CreatePen("#38BDF8", 1.9);
+    private static readonly IPen BurnedBorderPen = CreatePen("#EF4444", 2.5);
+
+    private static readonly Dictionary<string, Action<DrawingContext, ElectricalComponent, double, List<ComponentHitZone>>> CustomRenderers = new();
+
+    public static void RegisterCustomRenderer(
+        string typeKey,
+        Action<DrawingContext, ElectricalComponent, double, List<ComponentHitZone>> renderer)
+    {
+        CustomRenderers[typeKey] = renderer;
+    }
+
+    public static void DrawComponent(
+        DrawingContext dc,
+        ElectricalComponent comp,
+        bool isSelected,
+        bool isHovered,
+        Terminal? hoveredTerminal,
+        Terminal? activeWireStartTerminal,
+        bool isSimulating,
+        double dpiScale,
+        List<ComponentHitZone> hitZones)
+    {
+        var theme = ThemeManager.CanvasColors;
+
+        // Nút rẽ nhánh dây dẫn (Wire T-Junction): chỉ vẽ chấm tròn đặc cùng màu dây
+        if (comp is WireJunctionComponent junc)
+        {
+            DrawWireJunctionDot(dc, junc, isSelected, isHovered, hoveredTerminal, activeWireStartTerminal, isSimulating, theme);
+            return;
+        }
+
+        double padTop = comp.Terminals.Any(t => t.Side == TerminalSide.Top) ? 6 : 0;
+        double padBot = comp.Terminals.Any(t => t.Side == TerminalSide.Bottom) ? 6 : 0;
+        double padLeft = comp.Terminals.Any(t => t.Side == TerminalSide.Left) ? 6 : 0;
+        double padRight = comp.Terminals.Any(t => t.Side == TerminalSide.Right) ? 6 : 0;
+        Rect bodyRect = new(comp.X + padLeft, comp.Y + padTop, comp.Width - padLeft - padRight, comp.Height - padTop - padBot);
+
+        bool hasTransform = comp.RotationAngle != 0 || comp.IsFlippedHorizontal || comp.IsFlippedVertical;
+        List<ComponentHitZone> targetHitZones = hasTransform ? new List<ComponentHitZone>() : hitZones;
+        IDisposable? transformScope = null;
+
+        if (hasTransform)
+        {
+            double cx = comp.X + comp.Width / 2.0;
+            double cy = comp.Y + comp.Height / 2.0;
+            transformScope = dc.PushFlipAndRotate(comp.RotationAngle, comp.IsFlippedHorizontal, comp.IsFlippedVertical, cx, cy);
+        }
+
+        bool skipGenericCard = comp is LimitSwitchComponent or MicroSwitchComponent;
+        if (!skipGenericCard)
+        {
+            Rect shadowRect = new(bodyRect.X + 2, bodyRect.Y + 3, bodyRect.Width, bodyRect.Height);
+            dc.DrawRoundedRectangle(CreateSolid(theme.IsDark ? "#55000000" : "#220F172A"), null, shadowRect, 8, 8);
+
+            IBrush bodyFill = comp.IsBurnedOut
+                ? BurnedBodyBrush
+                : CreateVerticalGradient(theme.BodyTopHex, theme.BodyBottomHex);
+
+            IPen borderPen = comp.IsBurnedOut
+                ? BurnedBorderPen
+                : (isSelected ? SelectedBorderPen : (isHovered ? HoveredBorderPen : CreatePen(theme.BorderDefaultHex, 1.5)));
+
+            dc.DrawRoundedRectangle(bodyFill, borderPen, bodyRect, 8, 8);
+        }
+
+        switch (comp)
+        {
+            case DcSourceComponent dcSrc:
+                DrawDcSource(dc, dcSrc, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case Ac1PhaseSourceComponent ac1:
+                DrawAc1PhaseSource(dc, ac1, bodyRect, theme, isSimulating, isSelected, isHovered, dpiScale);
+                break;
+            case Ac3PhaseSourceComponent ac3:
+                DrawAc3PhaseSource(dc, ac3, bodyRect, theme, isSimulating, isSelected, isHovered, dpiScale);
+                break;
+            case Mcb1PhaseComponent mcb1:
+                DrawMcb(dc, mcb1, mcb1.IsOn, mcb1.IsTripped, poles: 2, isThreePhase: false, mcb1.CurveType, mcb1.RatedAmps, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case Mcb3PhaseComponent mcb3:
+                DrawMcb(dc, mcb3, mcb3.IsOn, mcb3.IsTripped, poles: 3, isThreePhase: true, mcb3.CurveType, mcb3.RatedAmps, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case MccbComponent mccb:
+                DrawMccb(dc, mccb, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case SwitchComponent sw:
+                DrawSwitch(dc, sw, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case PushButtonComponent pb:
+                DrawPushButton(dc, pb, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case IlluminatedPushButtonComponent ipb:
+                DrawIlluminatedPushButton(dc, ipb, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case EmergencyStopComponent estop:
+                DrawEmergencyStop(dc, estop, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case FuseComponent fuse:
+                DrawFuse(dc, fuse, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case KnifeSwitchComponent knife:
+                DrawKnifeSwitch(dc, knife, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case CamSwitchComponent cam:
+                DrawCamSwitch(dc, cam, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case LimitSwitchComponent ls:
+                DrawLimitSwitch(dc, ls, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case MicroSwitchComponent ms:
+                DrawMicroSwitch(dc, ms, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case VfdComponent vfd:
+                DrawVfd(dc, vfd, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case PlcControllerComponent plc:
+                DrawPlcController(dc, plc, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case ContactorComponent km:
+                DrawContactor(dc, km, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case IntermediateRelayComponent my:
+                DrawIntermediateRelay(dc, my, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case ThermalOverloadRelayComponent rn:
+                DrawThermalRelay(dc, rn, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case TimerOnDelayComponent timer:
+                DrawTimerH3Cr(dc, timer, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case RotaryTimerAh3Component ah3:
+                DrawRotaryTimerAh3(dc, ah3, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case IndustrialSensorComponent sensor:
+                DrawIndustrialSensor(dc, sensor, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case CylinderReedSwitchComponent reed:
+                DrawCylinderReedSwitch(dc, reed, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case ThermalSwitchComponent thermSw:
+                DrawThermalSwitch(dc, thermSw, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case FloatSwitchComponent floatSw:
+                DrawFloatSwitch(dc, floatSw, bodyRect, theme, isSelected, isHovered, dpiScale, targetHitZones);
+                break;
+            case VoltmeterComponent vm:
+                DrawPanelMeter(dc, vm, bodyRect, "V", vm.MeasureKind, vm.GetRangeSpec().Label, vm.DisplayStyle,
+                    vm.MeasuredVoltage, vm.GetRangeSpec().MaxVolts, vm.IsOverRange, vm.NeedleRatio, "#38BDF8", theme, isSelected, isHovered, dpiScale);
+                break;
+            case AmmeterComponent am:
+                DrawPanelMeter(dc, am, bodyRect, "A", am.MeasureKind, am.GetRangeSpec().Label, am.DisplayStyle,
+                    am.DisplayedAmps, am.GetRangeSpec().MaxDisplayAmps, am.IsOverRange, am.NeedleRatio, "#F472B6", theme, isSelected, isHovered, dpiScale);
+                break;
+            case CurrentTransformerComponent ct:
+                DrawCurrentTransformer(dc, ct, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case PilotLightComponent pilot:
+                DrawPilotLight(dc, pilot, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case ResidentialLampComponent lamp:
+                DrawResidentialLamp(dc, lamp, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case Motor1PhaseComponent m1:
+                DrawMotor1Phase(dc, m1, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case MotorLinearTrackComponent track:
+                DrawMotorLinearTrack(dc, track, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            case Motor3PhaseBaseComponent m3:
+                DrawMotor3Phase(dc, m3, bodyRect, theme, isSelected, isHovered, dpiScale);
+                break;
+            default:
+                if (CustomRenderers.TryGetValue(comp.TypeKey, out var custom))
+                    custom(dc, comp, dpiScale, targetHitZones);
+                else
+                    DrawGenericModularBlock(dc, comp, bodyRect, theme, dpiScale);
+                break;
+        }
+
+        if (hasTransform)
+        {
+            transformScope?.Dispose();
+            foreach (var z in targetHitZones)
+            {
+                hitZones.Add(z with { CanvasBounds = comp.TransformCanvasRectBySelf(z.CanvasBounds.FromAvalonia()).ToAvalonia() });
+            }
+        }
+
+        // Nhãn tên thiết bị & cảnh báo cháy luôn vẽ ngoài phép xoay/lật để chữ đứng thẳng, dễ đọc
+        Rect visualBounds = comp.GetVisualBounds().ToAvalonia();
+        DrawComponentNameTag(dc, comp, visualBounds, theme, dpiScale);
+
+        if (comp.IsBurnedOut)
+        {
+            string burnKey = comp switch
+            {
+                ITwoWireSensorDevice { IsTwoWireActiveMode: true, IsDamaged: true } => "Str.Vis.Damaged",
+                PilotLightComponent or ResidentialLampComponent or IlluminatedPushButtonComponent => "Str.Vis.BurnedLamp",
+                IndustrialSensorComponent => "Str.Vis.BurnedSensor",
+                _ => "Str.Vis.BurnedCoil"
+            };
+            DrawBurnoutBadge(dc, visualBounds, LocalizationManager.Get(burnKey), dpiScale);
+        }
+
+        foreach (var term in comp.Terminals)
+        {
+            DrawTerminal(dc, term, term == hoveredTerminal, term == activeWireStartTerminal, isSimulating, theme);
+        }
+    }
+
+    // =========================================================================
+    // CÁC HÀM PHỤ TRỢ DÙNG CHUNG CHO TOÀN BỘ PARTIAL RENDERERS
+    // =========================================================================
+
+    private static void DrawSelectionOverlay(DrawingContext dc, ElectricalComponent comp, Rect body, bool isSelected, bool isHovered)
+    {
+        if (comp.IsBurnedOut)
+            dc.DrawRoundedRectangle(null, BurnedBorderPen, body, 8, 8);
+        else if (isSelected)
+            dc.DrawRoundedRectangle(null, SelectedBorderPen, body, 8, 8);
+        else if (isHovered)
+            dc.DrawRoundedRectangle(null, HoveredBorderPen, body, 8, 8);
+    }
+
+    private static void DrawBurnoutBadge(DrawingContext dc, Rect body, string text, double dpiScale)
+    {
+        var ft = FormatText(text, 9.2, BoldTypeface, Brushes.White, dpiScale);
+        double w = Math.Min(body.Width - 6, ft.Width + 12);
+        Rect badge = new(body.X + (body.Width - w) / 2.0, body.Y + (body.Height - 20) / 2.0, w, 20);
+        dc.DrawRoundedRectangle(CreateSolid("#F0B91C1C"), CreatePen("#FEF08A", 1.5), badge, 4, 4);
+        dc.DrawText(ft, new Point(body.X + (body.Width - ft.Width) / 2.0, badge.Y + 2.5));
+    }
+
+    private static void DrawSupplyMismatchPill(DrawingContext dc, Rect body, RatedSupplyStatus status, double dpiScale)
+    {
+        if (status is not (RatedSupplyStatus.WrongCurrentKind or RatedSupplyStatus.Undervoltage))
+            return;
+
+        string msg = status == RatedSupplyStatus.WrongCurrentKind
+            ? LocalizationManager.Get("Str.Vis.WrongKind")
+            : LocalizationManager.Get("Str.Vis.LowVolt");
+        var ft = FormatText(msg, 8.2, BoldTypeface, CreateSolid("#FDE047"), dpiScale);
+        Rect pill = new(body.Right - ft.Width - 12, body.Top + 4, ft.Width + 8, 15);
+        dc.DrawRoundedRectangle(CreateSolid("#DD78350F"), CreatePen("#F59E0B", 1.0), pill, 3, 3);
+        dc.DrawText(ft, new Point(pill.X + 4, pill.Y + 1));
+    }
+
+    private static void DrawComponentNameTag(DrawingContext dc, ElectricalComponent comp, Rect visualBounds, CanvasThemeColors theme, double dpiScale)
+    {
+        var ft = FormatText(comp.DisplayName, 10.5, BoldTypeface, CreateSolid(theme.NameTagTextHex), dpiScale);
+
+        bool topHasTerminals = comp.Terminals.Any(t => t.EffectiveSide == TerminalSide.Top);
+        bool leftHasTerminals = comp.Terminals.Any(t => t.EffectiveSide == TerminalSide.Left);
+
+        if (!topHasTerminals)
+        {
+            double labelX = visualBounds.X + (visualBounds.Width - ft.Width) / 2.0;
+            double labelY = visualBounds.Top - 21;
+            Rect tagBg = new(labelX - 5, labelY - 1, ft.Width + 10, 18);
+            dc.DrawRoundedRectangle(CreateSolid(theme.NameTagBgHex), CreatePen(theme.BorderDefaultHex, 0.9), tagBg, 4, 4);
+            dc.DrawText(ft, new Point(labelX, labelY + 1));
+        }
+        else if (!leftHasTerminals)
+        {
+            Rect tagBg = new(visualBounds.X - ft.Width - 14, visualBounds.Y + (visualBounds.Height - 19) / 2.0, ft.Width + 10, 19);
+            dc.DrawRoundedRectangle(CreateSolid(theme.NameTagBgHex), CreatePen(theme.BorderDefaultHex, 1.0), tagBg, 4, 4);
+            dc.DrawText(ft, new Point(tagBg.X + 5, tagBg.Y + 2));
+        }
+        else
+        {
+            Rect tagBg = new(visualBounds.X + (visualBounds.Width - ft.Width - 10) / 2.0, visualBounds.Bottom + 5, ft.Width + 10, 19);
+            dc.DrawRoundedRectangle(CreateSolid(theme.NameTagBgHex), CreatePen(theme.BorderDefaultHex, 1.0), tagBg, 4, 4);
+            dc.DrawText(ft, new Point(tagBg.X + 5, tagBg.Y + 2));
+        }
+    }
+
+    private static void DrawWireJunctionDot(
+        DrawingContext dc,
+        WireJunctionComponent junc,
+        bool isSelected,
+        bool isHovered,
+        Terminal? hoveredTerminal,
+        Terminal? activeWireStartTerminal,
+        bool isSimulating,
+        CanvasThemeColors theme)
+    {
+        Point p = new(junc.NodeTerminal.CanvasX, junc.NodeTerminal.CanvasY);
+        var (baseHex, brightHex, glowHex) = GetWirePaletteColors(junc.DotColorPreset, theme.IsDark);
+
+        bool isHot = isSimulating && junc.NodeTerminal.IsEnergized;
+        bool isActive = isHovered || hoveredTerminal == junc.NodeTerminal || activeWireStartTerminal == junc.NodeTerminal;
+
+        if (isHot)
+            dc.DrawEllipse(CreateRadialGlow(glowHex, "#00000000"), null, p, 12, 12);
+        else if (isSelected || isActive)
+            dc.DrawEllipse(CreateRadialGlow("#8838BDF8", "#0038BDF8"), null, p, 12, 12);
+
+        double radius = isActive || isSelected ? 6.4 : 5.4;
+        string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+        IPen? ringPen = isSelected || isActive
+            ? CreatePen("#38BDF8", 1.8)
+            : CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.2);
+
+        dc.DrawEllipse(CreateSolid(fillHex), ringPen, p, radius, radius);
+    }
+
+    private static void DrawAuxPairColumn(DrawingContext dc, double x, Rect body, bool closed, string title, string colorHex, double dpiScale)
+    {
+        dc.DrawLine(CreatePen("#64748B", 1.3), new Point(x, body.Top + 3), new Point(x, body.Top + 26));
+        dc.DrawLine(CreatePen("#64748B", 1.3), new Point(x, body.Bottom - 22), new Point(x, body.Bottom - 3));
+
+        Point pTop = new(x, body.Top + 26);
+        Point pBot = new(x, body.Bottom - 22);
+        Point pTip = closed ? pBot : new Point(x + 8, pBot.Y - 4);
+
+        if (closed)
+            dc.DrawLine(CreatePen("#55" + colorHex[1..], 4.5), pTop, pTip);
+        dc.DrawLine(CreatePen(closed ? colorHex : "#64748B", 2.2), pTop, pTip);
+        dc.DrawEllipse(CreateSolid(closed ? colorHex : "#94A3B8"), null, pTop, 2.2, 2.2);
+        dc.DrawEllipse(CreateSolid(closed ? colorHex : "#64748B"), null, pBot, 2.2, 2.2);
+
+        var ft = FormatText(title, 7.2, BoldTypeface, CreateSolid(colorHex), dpiScale);
+        dc.DrawText(ft, new Point(x - ft.Width / 2.0, body.Top + 7));
+    }
+
+    private static void DrawPinLabel(DrawingContext dc, double cx, double y, string text, string hex, double dpiScale)
+    {
+        var ft = FormatText(text, 7.4, BoldTypeface, CreateSolid(hex), dpiScale);
+        dc.DrawText(ft, new Point(cx - ft.Width / 2.0, y));
+    }
+
+    private static void DrawSensorPinTag(DrawingContext dc, double cx, double y, string label, string hex, double dpiScale)
+    {
+        var ft = FormatText(label, 8.2, BoldTypeface, CreateSolid(hex), dpiScale);
+        dc.DrawText(ft, new Point(cx - ft.Width / 2.0, y));
+    }
+
+    private static void DrawGenericModularBlock(DrawingContext dc, ElectricalComponent comp, Rect body, CanvasThemeColors theme, double dpiScale)
+    {
+        var title = FormatText(comp.TypeKey, 11, BoldTypeface, CreateSolid("#0284C7"), dpiScale);
+        dc.DrawText(title, new Point(body.X + (body.Width - title.Width) / 2, body.Y + body.Height / 2 - 8));
+        foreach (var t in comp.Terminals)
+        {
+            double ty = t.Side == TerminalSide.Top ? body.Top + 4 : body.Bottom - 16;
+            var ft = FormatText(t.Name, 8.5, BoldTypeface, CreateSolid(theme.SubTextHex), dpiScale);
+            dc.DrawText(ft, new Point(comp.X + t.RelX - ft.Width / 2, ty));
+        }
+    }
+
+    private static void DrawTerminal(DrawingContext dc, Terminal term, bool isHovered, bool isWireStart, bool isSimulating, CanvasThemeColors theme)
+    {
+        Point pos = new(term.CanvasX, term.CanvasY);
+
+        if (isWireStart)
+            dc.DrawEllipse(CreateRadialGlow("#AA22D3EE", "#0022D3EE"), null, pos, 14, 14);
+        else if (isHovered)
+            dc.DrawEllipse(CreateRadialGlow("#8838BDF8", "#0038BDF8"), null, pos, 12, 12);
+        else if (isSimulating && term.IsEnergized)
+            dc.DrawEllipse(CreateRadialGlow("#66FACC15", "#00FACC15"), null, pos, 10, 10);
+
+        string fillHex = isWireStart
+            ? "#22D3EE"
+            : (isHovered ? "#38BDF8" : (isSimulating && term.IsEnergized ? "#FBBF24" : (theme.IsDark ? "#CBD5E1" : "#94A3B8")));
+
+        string ringHex = isWireStart || isHovered ? "#0284C7" : "#0F172A";
+        double radius = isHovered || isWireStart ? 6.5 : 5.3;
+
+        dc.DrawEllipse(CreateSolid(fillHex), CreatePen(ringHex, 1.5), pos, radius, radius);
+        dc.DrawLine(CreatePen("#1E293B", 1.1), new Point(pos.X - 2.5, pos.Y - 2.5), new Point(pos.X + 2.5, pos.Y + 2.5));
+    }
+
+    private static void DrawMiniStepButton(DrawingContext dc, Rect rect, string text, double dpiScale)
+    {
+        dc.DrawRoundedRectangle(CreateSolid("#1E293B"), CreatePen("#475569", 1.0), rect, 4, 4);
+        var ft = FormatText(text, 9.0, BoldTypeface, CreateSolid("#E2E8F0"), dpiScale);
+        dc.DrawText(ft, new Point(rect.X + (rect.Width - ft.Width) / 2, rect.Y + (rect.Height - ft.Height) / 2));
+    }
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale = 1.0) =>
+        new(WiringSim.Avalonia.Services.TextSanitizer.Clean(text), CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush);
+
+    public static IImmutableBrush CreateSolid(string hex)
+    {
+        if (SolidBrushCache.TryGetValue(hex, out var cached))
+            return cached;
+        var b = new ImmutableSolidColorBrush(Color.Parse(hex));
+        SolidBrushCache[hex] = b;
+        return b;
+    }
+
+    public static IPen CreatePen(string hex, double thickness)
+    {
+        var key = (hex.ToUpperInvariant(), thickness);
+        if (PenCache.TryGetValue(key, out var cached))
+            return cached;
+        var p = new ImmutablePen(
+            CreateSolid(hex),
+            thickness,
+            lineCap: PenLineCap.Round,
+            lineJoin: PenLineJoin.Round);
+        PenCache[key] = p;
+        return p;
+    }
+
+    public static IPen CreateDashedPen(string hex, double thickness, bool isDot = false)
+    {
+        var key = (hex.ToUpperInvariant(), thickness, isDot);
+        if (DashedPenCache.TryGetValue(key, out var cached))
+            return cached;
+        var dash = isDot
+            ? new ImmutableDashStyle([1.2, 2.4], 0)
+            : new ImmutableDashStyle([4.0, 2.5], 0);
+        var p = new ImmutablePen(
+            CreateSolid(hex),
+            thickness,
+            dashStyle: dash,
+            lineCap: PenLineCap.Round,
+            lineJoin: PenLineJoin.Round);
+        DashedPenCache[key] = p;
+        return p;
+    }
+
+    public static (string BaseHex, string BrightHex, string GlowHex) GetWirePaletteColors(WireColorPreset preset, bool isDark) => preset switch
+    {
+        WireColorPreset.Red_L1_DCPlus => ("#DC2626", "#FF4D4D", "#66EF4444"),
+        WireColorPreset.Yellow_L2 => (isDark ? "#CA8A04" : "#B45309", "#FACC15", "#66FACC15"),
+        WireColorPreset.Blue_L3 => ("#2563EB", "#60A5FA", "#663B82F6"),
+        WireColorPreset.Black_N_DCMinus => (isDark ? "#525B6C" : "#1E293B", isDark ? "#94A3B8" : "#334155", "#5564748B"),
+        WireColorPreset.Green_PE => ("#16A34A", "#4ADE80", "#6622C55E"),
+        _ => ("#DC2626", "#FF4D4D", "#66EF4444")
+    };
+
+    private static IImmutableBrush CreateVerticalGradient(string topHex, string bottomHex)
+    {
+        var key = (topHex.ToUpperInvariant(), bottomHex.ToUpperInvariant());
+        if (VerticalGradCache.TryGetValue(key, out var cached))
+            return cached;
+        var stops = new ImmutableGradientStop[]
+        {
+            new(0.0, Color.Parse(topHex)),
+            new(1.0, Color.Parse(bottomHex))
+        };
+        var g = new ImmutableLinearGradientBrush(
+            stops,
+            startPoint: new RelativePoint(0.5, 0.0, RelativeUnit.Relative),
+            endPoint: new RelativePoint(0.5, 1.0, RelativeUnit.Relative));
+        VerticalGradCache[key] = g;
+        return g;
+    }
+
+    private static IImmutableBrush CreateHorizontalGradient(string leftHex, string rightHex)
+    {
+        var key = (leftHex.ToUpperInvariant(), rightHex.ToUpperInvariant());
+        if (HorizontalGradCache.TryGetValue(key, out var cached))
+            return cached;
+        var stops = new ImmutableGradientStop[]
+        {
+            new(0.0, Color.Parse(leftHex)),
+            new(1.0, Color.Parse(rightHex))
+        };
+        var g = new ImmutableLinearGradientBrush(
+            stops,
+            startPoint: new RelativePoint(0.0, 0.5, RelativeUnit.Relative),
+            endPoint: new RelativePoint(1.0, 0.5, RelativeUnit.Relative));
+        HorizontalGradCache[key] = g;
+        return g;
+    }
+
+    /// <summary>
+    /// Vẽ chi tiết hốc bắt vít &amp; đầu ốc vít kim loại 4 cạnh (Phillips) có tạo khối 3D và ánh kim sắc nét.
+    /// </summary>
+    private static void DrawMetallicScrewHead(DrawingContext dc, Point center, double screwRadius, double wellRadius, bool darkHousing)
+    {
+        dc.DrawEllipse(
+            CreateSolid(darkHousing ? "#090D14" : "#1E293B"),
+            CreatePen(darkHousing ? "#475569" : "#94A3B8", 0.9),
+            center, wellRadius, wellRadius);
+
+        dc.DrawEllipse(
+            CreateVerticalGradient("#F8FAFC", "#64748B"),
+            CreatePen("#334155", 0.85),
+            center, screwRadius, screwRadius);
+
+        dc.DrawEllipse(
+            null,
+            CreatePen("#66FFFFFF", 0.65),
+            new Point(center.X - 0.3, center.Y - 0.3),
+            Math.Max(1.0, screwRadius - 1.1),
+            Math.Max(1.0, screwRadius - 1.1));
+
+        double arm = screwRadius * 0.62;
+        IPen slotShadow = CreatePen("#1E293B", Math.Clamp(screwRadius * 0.28, 1.0, 1.6));
+        IPen slotCatch = CreatePen("#99F1F5F9", 0.65);
+
+        dc.DrawLine(slotCatch, new Point(center.X - arm + 0.4, center.Y + 0.65), new Point(center.X + arm + 0.4, center.Y + 0.65));
+        dc.DrawLine(slotCatch, new Point(center.X + 0.65, center.Y - arm + 0.4), new Point(center.X + 0.65, center.Y + arm + 0.4));
+
+        dc.DrawLine(slotShadow, new Point(center.X - arm, center.Y), new Point(center.X + arm, center.Y));
+        dc.DrawLine(slotShadow, new Point(center.X, center.Y - arm), new Point(center.X, center.Y + arm));
+
+        dc.DrawEllipse(CreateSolid("#0F172A"), null, center, Math.Max(0.7, screwRadius * 0.2), Math.Max(0.7, screwRadius * 0.2));
+    }
+
+    public static IImmutableBrush CreateRadialGlow(string centerHex, string edgeHex)
+    {
+        var key = (centerHex.ToUpperInvariant(), edgeHex.ToUpperInvariant());
+        if (RadialGlowCache.TryGetValue(key, out var cached))
+            return cached;
+        var stops = new ImmutableGradientStop[]
+        {
+            new(0.0, Color.Parse(centerHex)),
+            new(1.0, Color.Parse(edgeHex))
+        };
+        var g = new ImmutableRadialGradientBrush(
+            stops,
+            center: RelativePoint.Center,
+            gradientOrigin: RelativePoint.Center,
+            radiusX: new RelativeScalar(0.5, RelativeUnit.Relative),
+            radiusY: new RelativeScalar(0.5, RelativeUnit.Relative));
+        RadialGlowCache[key] = g;
+        return g;
+    }
+}

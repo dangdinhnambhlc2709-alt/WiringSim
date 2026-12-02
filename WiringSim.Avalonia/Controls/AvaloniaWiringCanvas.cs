@@ -1,0 +1,1612 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Threading;
+using WiringSim.Avalonia.Helpers;
+using WiringSim.Avalonia.Services;
+using WiringSim.Core.Services;
+using WiringSim.Models;
+using WiringSim.Models.Components.Control;
+using WiringSim.Models.Components.Loads;
+using WiringSim.Models.Components.Sources;
+using WiringSim.Models.Enums;
+using WiringSim.Models.Serialization;
+using WiringSim.Simulation;
+
+namespace WiringSim.Avalonia.Controls;
+
+/// <summary>
+/// Canvas đi dây &amp; mô phỏng đa nền tảng (Avalonia 11 / Skia) tối ưu cho màn hình cảm ứng Android (Landscape) lẫn chuột Desktop:
+/// - 1 ngón chạm: chọn/kéo thiết bị, bật/tắt MCB/MCCB/cầu dao/công tắc, nhấn giữ/nhả nút nhấn LA38, E-Stop, cảm biến.
+/// - Nối dây thân thiện ngón tay: bán kính bắt dính chân đấu nối >= 18px trên cảm ứng; hỗ trợ cả kéo A->B lẫn chạm A rồi chạm B.
+/// - 2 ngón tay: chụm/mở để Zoom (Pinch) và kéo 2 ngón để Pan mượt mà.
+/// </summary>
+public sealed class AvaloniaWiringCanvas : Control
+{
+    private const double GridStep = 20.0;
+    private const double MinZoom = 0.25;
+    private const double MaxZoom = 3.0;
+    private const double TouchTerminalHitRadiusPx = 18.0;
+    private const double MouseTerminalHitRadiusPx = 12.0;
+
+    private readonly List<ElectricalComponent> _components = new();
+    private readonly List<WireModel> _wires = new();
+    private readonly List<ComponentHitZone> _hitZones = new();
+    private readonly Stack<string> _undoStack = new();
+    private readonly Stack<string> _redoStack = new();
+
+    private WireTopologyAnalysis _topology = new();
+    private ShortCircuitFaultInfo? _activeFault;
+
+    private ElectricalComponent? _selectedComponent;
+    private WireModel? _selectedWire;
+    private ElectricalComponent? _hoveredComponent;
+    private Terminal? _hoveredTerminal;
+    private Terminal? _wireStartTerminal;
+    private Point _pointerCanvasPt;
+    private bool _wireStartedByDrag;
+
+    // Rẽ nhánh trực tiếp từ/vào thân dây (T-Junction) & bắt dính từ tính (Magnetic Snap)
+    private WireModel? _pendingWireDragBranchSource;
+    private Point _pendingWireDragStartCanvasPt;
+    private WireJunctionComponent? _pendingCreatedJunction;
+    private WireModel? _hoveredBranchWire;
+    private Point? _hoveredBranchSnapPoint;
+    private int _hoveredBranchSplitIndex;
+    private bool _snapSnapshotCapturedForBranch;
+
+    // Multi-touch state (keyed by Pointer.Id)
+    private readonly Dictionary<int, Point> _activePointers = new();
+    private bool _isMultiTouchNavigating;
+    private Point _prevPinchMid;
+    private double _prevPinchDist;
+
+    // Single-pointer interaction state
+    private int _primaryPointerId = -1;
+    private Point _pressScreenPt;
+    private Point _lastPanScreenPt;
+    private bool _isPanning;
+    private bool _isDraggingComponent;
+    private ElectricalComponent? _draggingComponent;
+    private Vector _dragComponentOffset;
+    private bool _dragMovedSignificantly;
+
+    // Interactive simulation hold/dial state
+    private ElectricalComponent? _heldComponent;
+    private string? _heldActionId;
+    private RotaryTimerAh3Component? _draggingAh3;
+
+    // Double-tap tracking
+    private DateTime _lastTapTime = DateTime.MinValue;
+    private Point _lastTapScreenPt;
+    private ElectricalComponent? _lastTappedComponent;
+
+    // Animation loop (60/30 FPS for live current dashes, motor rotor, fault pulse)
+    private readonly DispatcherTimer _animTimer;
+    private double _dashPhase;
+    private double _faultPulsePhase;
+    private DateTime _lastAnimTime = DateTime.UtcNow;
+
+    private static readonly Typeface BadgeTypeface = new(AppFonts.Inter, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal);
+
+    public IReadOnlyList<ElectricalComponent> Components => _components;
+    public IReadOnlyList<WireModel> Wires => _wires;
+    public ElectricalComponent? SelectedComponent => _selectedComponent;
+    public WireModel? SelectedWire => _selectedWire;
+    public bool CanUndo => _undoStack.Count > 0;
+    public bool CanRedo => _redoStack.Count > 0;
+
+    public AppMode CurrentMode { get; set; } = AppMode.Design;
+    public WireColorPreset ActiveWireColor { get; set; } = WireColorPreset.Red_L1_DCPlus;
+    public double ActiveWireStrokeWidth { get; set; } = WireModel.DefaultControlStrokeWidth;
+    public WireRoutingStyle RoutingStyle { get; set; } = WireRoutingStyle.Orthogonal;
+    public bool SnapToGridEnabled { get; set; } = true;
+
+    public double ZoomScale { get; private set; } = 1.0;
+    public Vector PanOffset { get; private set; } = new(40, 30);
+
+    public event Action? CircuitModified;
+    public event Action? SelectionChanged;
+    public event Action? UserInteractedInSimulation;
+    public event Action<string>? StatusMessageChanged;
+    public event Action<double>? ZoomChanged;
+    public event Action<VfdComponent>? VfdControlRequested;
+    public event Action<PlcControllerComponent>? PlcControlRequested;
+
+    public AvaloniaWiringCanvas()
+    {
+        ClipToBounds = true;
+        Focusable = true;
+
+        _animTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(33)
+        };
+        _animTimer.Tick += OnAnimationTick;
+
+        ThemeManager.ThemeChanged += InvalidateVisual;
+        LocalizationManager.LanguageChanged += InvalidateVisual;
+
+        // Also support native PinchGestureEvent if platform raises it
+        AddHandler(Gestures.PinchEvent, OnPinchGesture);
+    }
+
+    public void SetAnimationRunning(bool running)
+    {
+        if (running)
+        {
+            _lastAnimTime = DateTime.UtcNow;
+            if (!_animTimer.IsEnabled)
+                _animTimer.Start();
+        }
+        else
+        {
+            _animTimer.Stop();
+            InvalidateVisual();
+        }
+    }
+
+    public void SetActiveFault(ShortCircuitFaultInfo? fault)
+    {
+        _activeFault = fault;
+        InvalidateVisual();
+    }
+
+    public void LoadCircuit(
+        IEnumerable<ElectricalComponent> components,
+        IEnumerable<WireModel> wires,
+        bool autoFit = true,
+        bool clearHistory = true)
+    {
+        CancelDraftWire();
+        ReleaseHeldComponent();
+        _selectedComponent = null;
+        _selectedWire = null;
+        _activeFault = null;
+
+        _components.Clear();
+        _components.AddRange(components);
+        _wires.Clear();
+        _wires.AddRange(wires);
+
+        if (clearHistory)
+        {
+            _undoStack.Clear();
+            _redoStack.Clear();
+        }
+
+        RebuildWireRoutes();
+
+        if (autoFit)
+        {
+            Dispatcher.UIThread.Post(FitToContent, DispatcherPriority.Loaded);
+        }
+
+        SelectionChanged?.Invoke();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void ClearCircuit()
+    {
+        PushUndoSnapshot();
+        LoadCircuit(Array.Empty<ElectricalComponent>(), Array.Empty<WireModel>(), autoFit: false, clearHistory: false);
+    }
+
+    public ElectricalComponent AddComponentAtViewportCenter(PaletteItemDescriptor descriptor)
+    {
+        PushUndoSnapshot();
+        var comp = descriptor.Factory();
+        comp.DisplayName = GenerateNextDisplayName(descriptor.DefaultTagPrefix);
+
+        Point centerCanvas = ScreenToCanvas(new Point(
+            Bounds.Width > 40 ? Bounds.Width / 2.0 : 400.0,
+            Bounds.Height > 40 ? Bounds.Height / 2.0 : 240.0));
+
+        double x = centerCanvas.X - comp.Width / 2.0;
+        double y = centerCanvas.Y - comp.Height / 2.0;
+
+        // Slightly offset if another component sits right there
+        int bump = 0;
+        while (_components.Any(c => Math.Abs(c.X - x) < 18 && Math.Abs(c.Y - y) < 18) && bump < 12)
+        {
+            x += 20;
+            y += 20;
+            bump++;
+        }
+
+        if (SnapToGridEnabled)
+        {
+            x = Snap(x);
+            y = Snap(y);
+        }
+
+        comp.X = x;
+        comp.Y = y;
+        _components.Add(comp);
+        SelectComponent(comp);
+        RebuildWireRoutes();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+        return comp;
+    }
+
+    public void RotateSelectedComponent()
+    {
+        if (CurrentMode != AppMode.Design || _selectedComponent is null)
+            return;
+
+        PushUndoSnapshot();
+        _selectedComponent.RotateCW();
+        RebuildWireRoutes();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void DeleteSelected()
+    {
+        if (CurrentMode != AppMode.Design)
+            return;
+
+        if (_selectedWire is not null)
+        {
+            PushUndoSnapshot();
+            _wires.Remove(_selectedWire);
+            _selectedWire = null;
+            CleanupRedundantJunctions();
+            RebuildWireRoutes();
+            SelectionChanged?.Invoke();
+            CircuitModified?.Invoke();
+            InvalidateVisual();
+        }
+        else if (_selectedComponent is not null)
+        {
+            PushUndoSnapshot();
+            var toRemove = _selectedComponent;
+            _wires.RemoveAll(w => w.TerminalA.Owner == toRemove || w.TerminalB.Owner == toRemove);
+            _components.Remove(toRemove);
+            _selectedComponent = null;
+            CleanupRedundantJunctions();
+            RebuildWireRoutes();
+            SelectionChanged?.Invoke();
+            CircuitModified?.Invoke();
+            InvalidateVisual();
+        }
+    }
+
+    public void Undo()
+    {
+        if (CurrentMode != AppMode.Design || _undoStack.Count == 0)
+            return;
+
+        string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "UndoSnap", indented: false);
+        _redoStack.Push(currentJson);
+
+        string prevJson = _undoStack.Pop();
+        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(prevJson);
+        LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+    }
+
+    public void Redo()
+    {
+        if (CurrentMode != AppMode.Design || _redoStack.Count == 0)
+            return;
+
+        string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "RedoSnap", indented: false);
+        _undoStack.Push(currentJson);
+
+        string nextJson = _redoStack.Pop();
+        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(nextJson);
+        LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+    }
+
+    public void SetRoutingStyle(WireRoutingStyle style)
+    {
+        RoutingStyle = style;
+        RebuildWireRoutes();
+        InvalidateVisual();
+    }
+
+    public void CancelDraftWire()
+    {
+        bool hadPendingJunction = _pendingCreatedJunction is not null;
+        bool popBranchSnapshot = hadPendingJunction && _snapSnapshotCapturedForBranch;
+        _wireStartTerminal = null;
+        _wireStartedByDrag = false;
+        _pendingWireDragBranchSource = null;
+        _hoveredBranchWire = null;
+        _hoveredBranchSnapPoint = null;
+        _snapSnapshotCapturedForBranch = false;
+
+        if (hadPendingJunction)
+        {
+            _pendingCreatedJunction = null;
+            CleanupRedundantJunctions();
+            RebuildWireRoutes();
+            if (popBranchSnapshot && _undoStack.Count > 0)
+                _undoStack.Pop();
+        }
+
+        InvalidateVisual();
+    }
+
+    public void FitToContent()
+    {
+        if (Bounds.Width < 20 || Bounds.Height < 20)
+            return;
+
+        if (_components.Count == 0)
+        {
+            ZoomScale = 1.0;
+            PanOffset = new Vector(40, 30);
+            ZoomChanged?.Invoke(ZoomScale);
+            InvalidateVisual();
+            return;
+        }
+
+        double minX = _components.Min(c => c.GetVisualBounds().Left) - 60;
+        double minY = _components.Min(c => c.GetVisualBounds().Top) - 60;
+        double maxX = _components.Max(c => c.GetVisualBounds().Right) + 60;
+        double maxY = _components.Max(c => c.GetVisualBounds().Bottom) + 60;
+
+        double contentW = Math.Max(200, maxX - minX);
+        double contentH = Math.Max(160, maxY - minY);
+
+        double pad = 24.0;
+        double scaleX = (Bounds.Width - pad * 2) / contentW;
+        double scaleY = (Bounds.Height - pad * 2) / contentH;
+        ZoomScale = Math.Clamp(Math.Min(scaleX, scaleY), MinZoom, 1.35);
+
+        PanOffset = new Vector(
+            (Bounds.Width - contentW * ZoomScale) / 2.0 - minX * ZoomScale,
+            (Bounds.Height - contentH * ZoomScale) / 2.0 - minY * ZoomScale);
+
+        ZoomChanged?.Invoke(ZoomScale);
+        InvalidateVisual();
+    }
+
+    public void RebuildWireRoutes()
+    {
+        WireRouter.RouteAllWires(_wires, _components);
+        _topology = RoutingStyle == WireRoutingStyle.Orthogonal
+            ? WireRouter.AnalyzeWireTopology(_wires, _components, RoutingStyle)
+            : new WireTopologyAnalysis();
+    }
+
+    private void PushUndoSnapshot()
+    {
+        string json = CircuitSerializer.SerializeToJsonString(_components, _wires, "Snap", indented: false);
+        _undoStack.Push(json);
+        _redoStack.Clear();
+    }
+
+    private string GenerateNextDisplayName(string prefix)
+    {
+        int n = 1;
+        while (_components.Any(c => string.Equals(c.DisplayName, $"{prefix}{n}", StringComparison.OrdinalIgnoreCase)))
+            n++;
+        return $"{prefix}{n}";
+    }
+
+    private void SelectComponent(ElectricalComponent? comp)
+    {
+        _selectedComponent = comp;
+        _selectedWire = null;
+        SelectionChanged?.Invoke();
+    }
+
+    private void SelectWire(WireModel? wire)
+    {
+        _selectedWire = wire;
+        _selectedComponent = null;
+        SelectionChanged?.Invoke();
+    }
+
+    private void OnAnimationTick(object? sender, EventArgs e)
+    {
+        var now = DateTime.UtcNow;
+        double dt = Math.Clamp((now - _lastAnimTime).TotalSeconds, 0.005, 0.1);
+        _lastAnimTime = now;
+
+        _dashPhase = (_dashPhase - dt * 24.0) % 24.0;
+        _faultPulsePhase += dt * 4.5;
+
+        bool isSim = CurrentMode == AppMode.Simulation;
+        foreach (var comp in _components)
+        {
+            comp.UpdateVisualAnimation(dt, isSim);
+        }
+
+        InvalidateVisual();
+    }
+
+    // =========================================================================
+    // KẾT XUẤT ĐỒ HỌA SKIA / AVALONIA (TÁI SỬ DỤNG 100% COMPONENTRENDERER v1.4.0)
+    // =========================================================================
+
+    public override void Render(DrawingContext dc)
+    {
+        var theme = ThemeManager.CanvasColors;
+        Rect viewRect = new(0, 0, Bounds.Width, Bounds.Height);
+
+        // 1. Nền Canvas
+        dc.DrawRectangle(ComponentRenderer.CreateSolid(theme.CanvasBgHex), null, viewRect);
+
+        // 2. Lưới chấm CAD 20px / 100px
+        DrawGrid(dc, viewRect, theme);
+
+        // 3. Không gian thế giới (Zoom + Pan)
+        Matrix worldMatrix = Matrix.CreateScale(ZoomScale, ZoomScale) * Matrix.CreateTranslation(PanOffset.X, PanOffset.Y);
+        using (dc.PushTransform(worldMatrix))
+        {
+            // 3A. Vẽ toàn bộ dây dẫn
+            for (int i = 0; i < _wires.Count; i++)
+            {
+                DrawWire(dc, _wires[i], i, theme);
+            }
+
+            // 3B. Chấm tròn rẽ nhánh T tự động
+            foreach (var jDot in _topology.ImplicitJunctionDots)
+            {
+                var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
+                bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+                if (isHot)
+                    dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
+
+                double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+                string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+                dc.DrawEllipse(
+                    ComponentRenderer.CreateSolid(fillHex),
+                    ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1),
+                    jDot.Position, r, r);
+            }
+
+            // 3C. Vẽ toàn bộ thiết bị & thu thập HitZones tương tác
+            _hitZones.Clear();
+            bool isSim = CurrentMode == AppMode.Simulation;
+            foreach (var comp in _components)
+            {
+                ComponentRenderer.DrawComponent(
+                    dc,
+                    comp,
+                    isSelected: ReferenceEquals(comp, _selectedComponent),
+                    isHovered: ReferenceEquals(comp, _hoveredComponent),
+                    hoveredTerminal: _hoveredTerminal,
+                    activeWireStartTerminal: _wireStartTerminal,
+                    isSimulating: isSim,
+                    dpiScale: 1.0,
+                    hitZones: _hitZones);
+            }
+
+            // 3D. Vẽ dây nháp khi người dùng đang chạm chọn chân A hoặc kéo dây A -> B
+            if (CurrentMode == AppMode.Design && _wireStartTerminal is not null)
+            {
+                DrawDraftWirePreview(dc, theme);
+            }
+
+            // 3E. Vòng chỉ thị vị trí sự cố ngắn mạch
+            if (_activeFault is not null)
+            {
+                DrawShortCircuitMarker(dc, _activeFault);
+            }
+        }
+    }
+
+    private void DrawGrid(DrawingContext dc, Rect viewRect, CanvasThemeColors theme)
+    {
+        double step = GridStep * ZoomScale;
+        if (step < 8.0) return;
+
+        double startX = PanOffset.X % step;
+        if (startX < 0) startX += step;
+        double startY = PanOffset.Y % step;
+        if (startY < 0) startY += step;
+
+        double majorStep = GridStep * 5.0 * ZoomScale;
+        var minorBrush = ComponentRenderer.CreateSolid(theme.GridDotHex);
+        var majorBrush = ComponentRenderer.CreateSolid(theme.MajorGridDotHex);
+
+        for (double x = startX; x < viewRect.Width; x += step)
+        {
+            double worldX = (x - PanOffset.X) / ZoomScale;
+            bool isMajorX = Math.Abs(Math.Round(worldX / 100.0) * 100.0 - worldX) < 1.0;
+
+            for (double y = startY; y < viewRect.Height; y += step)
+            {
+                double worldY = (y - PanOffset.Y) / ZoomScale;
+                bool isMajor = isMajorX && Math.Abs(Math.Round(worldY / 100.0) * 100.0 - worldY) < 1.0;
+                double r = isMajor ? 1.5 : 0.9;
+                dc.DrawRectangle(isMajor ? majorBrush : minorBrush, null, new Rect(x - r, y - r, r * 2, r * 2));
+            }
+        }
+    }
+
+    private void DrawWire(DrawingContext dc, WireModel wire, int index, CanvasThemeColors theme)
+    {
+        _topology.JumpsByWire.TryGetValue(wire, out var jumps);
+        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, index, jumps);
+        var (baseHex, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(wire.ColorPreset, theme.IsDark);
+        double sw = wire.StrokeWidth;
+
+        if (CurrentMode == AppMode.Simulation && wire.IsShortCircuitPath)
+        {
+            double pulse = 0.55 + 0.45 * Math.Sin(_faultPulsePhase * 2.0);
+            var faultBrush = new ImmutableSolidColorBrush(Color.FromArgb((byte)(160 * pulse + 60), 239, 68, 68));
+            dc.DrawGeometry(null, new ImmutablePen(faultBrush, Math.Max(9.0, sw + 6.5), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#EF4444", Math.Max(4.0, sw + 1.2)), geom);
+            var faultDash = new ImmutablePen(
+                ComponentRenderer.CreateSolid("#FEF2F2"),
+                Math.Clamp(sw * 0.55, 1.5, 2.4),
+                new ImmutableDashStyle([3.0, 3.0], _dashPhase),
+                PenLineCap.Round,
+                PenLineJoin.Round);
+            dc.DrawGeometry(null, faultDash, geom);
+            return;
+        }
+
+        if (ReferenceEquals(wire, _selectedWire))
+        {
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#6638BDF8", sw + 7.0), geom);
+        }
+
+        if (CurrentMode == AppMode.Simulation && wire.HasCurrentFlow)
+        {
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, sw + 5.5), geom);
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.5), geom);
+            var flowDash = new ImmutablePen(
+                ComponentRenderer.CreateSolid("#FFFFFF"),
+                Math.Clamp(sw * 0.42, 1.0, 1.8),
+                new ImmutableDashStyle([2.5, 5.5], _dashPhase),
+                PenLineCap.Round,
+                PenLineJoin.Round);
+            dc.DrawGeometry(null, flowDash, geom);
+            return;
+        }
+
+        bool energized = CurrentMode == AppMode.Simulation && wire.IsEnergized;
+        dc.DrawGeometry(null, ComponentRenderer.CreatePen(energized ? brightHex : baseHex, energized ? sw + 0.4 : sw), geom);
+    }
+
+    private void DrawDraftWirePreview(DrawingContext dc, CanvasThemeColors theme)
+    {
+        if (_wireStartTerminal is null) return;
+
+        Point start = new(_wireStartTerminal.CanvasX, _wireStartTerminal.CanvasY);
+        bool hasSnapTerminal = _hoveredTerminal is not null && _hoveredTerminal != _wireStartTerminal;
+        bool hasSnapBranch = !hasSnapTerminal && _hoveredBranchSnapPoint.HasValue;
+
+        Point end = hasSnapTerminal
+            ? new Point(_hoveredTerminal!.CanvasX, _hoveredTerminal.CanvasY)
+            : (hasSnapBranch ? _hoveredBranchSnapPoint!.Value : _pointerCanvasPt);
+
+        // Vòng phát sáng quanh điểm bắt đầu
+        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AA38BDF8", "#0038BDF8"), null, start, 17, 17);
+        dc.DrawEllipse(null, ComponentRenderer.CreatePen("#38BDF8", 1.8), start, 12.5, 12.5);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid("#38BDF8"), ComponentRenderer.CreatePen("#FFFFFF", 1.8), start, 6.0, 6.0);
+
+        if (Point.Distance(start, end) > 5.0)
+        {
+            var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(ActiveWireColor, theme.IsDark);
+            List<Point> previewPts = RoutingStyle == WireRoutingStyle.Orthogonal
+                ? BuildSmartPreviewPolyline(start, end, _wireStartTerminal.EffectiveSide, hasSnapTerminal ? _hoveredTerminal!.EffectiveSide : null)
+                : [start, end];
+
+            var geom = WireRouter.BuildPreviewGeometry(
+                previewPts,
+                _wireStartTerminal.EffectiveSide,
+                hasSnapTerminal ? _hoveredTerminal!.EffectiveSide : TerminalSide.Top,
+                RoutingStyle);
+
+            // Hào quang nhẹ dưới dây xem trước để dễ nhìn dưới ngón tay
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, ActiveWireStrokeWidth + 5.0), geom);
+
+            var dashPen = new ImmutablePen(
+                ComponentRenderer.CreateSolid(brightHex),
+                ActiveWireStrokeWidth + 0.6,
+                new ImmutableDashStyle([5.0, 3.5], _dashPhase),
+                PenLineCap.Round,
+                PenLineJoin.Round);
+            dc.DrawGeometry(null, dashPen, geom);
+        }
+
+        // Vòng tròn bắt dính từ tính (Magnetic Snap Ring) + nhãn nổi phía trên để ngón tay không che khuất vị trí nối!
+        if (hasSnapTerminal)
+        {
+            Point snapPt = new(_hoveredTerminal!.CanvasX, _hoveredTerminal.CanvasY);
+            DrawMagneticSnapRing(dc, snapPt, "#22C55E", $"{_hoveredTerminal.Owner.DisplayName}:{_hoveredTerminal.Name}");
+        }
+        else if (hasSnapBranch)
+        {
+            Point snapPt = _hoveredBranchSnapPoint!.Value;
+            string label = LocalizationManager.CurrentLanguage == "vi" ? "Rẽ nhánh T" : "T-Branch";
+            DrawMagneticSnapRing(dc, snapPt, "#F59E0B", label);
+        }
+    }
+
+    private static List<Point> BuildSmartPreviewPolyline(Point start, Point end, TerminalSide startSide, TerminalSide? endSide)
+    {
+        if (Math.Abs(start.X - end.X) < 1.5 || Math.Abs(start.Y - end.Y) < 1.5)
+            return [start, end];
+
+        bool startVert = startSide is TerminalSide.Top or TerminalSide.Bottom;
+        if (endSide is { } es)
+        {
+            bool endVert = es is TerminalSide.Top or TerminalSide.Bottom;
+            if (startVert && endVert)
+            {
+                double midY = (start.Y + end.Y) / 2.0;
+                return [start, new Point(start.X, midY), new Point(end.X, midY), end];
+            }
+            if (!startVert && !endVert)
+            {
+                double midX = (start.X + end.X) / 2.0;
+                return [start, new Point(midX, start.Y), new Point(midX, end.Y), end];
+            }
+        }
+
+        return startVert
+            ? [start, new Point(start.X, end.Y), end]
+            : [start, new Point(end.X, start.Y), end];
+    }
+
+    private static void DrawMagneticSnapRing(DrawingContext dc, Point snapPt, string accentHex, string label)
+    {
+        string glowHex = accentHex == "#22C55E" ? "#AA22C55E" : "#AAF59E0B";
+        string transparentHex = accentHex == "#22C55E" ? "#0022C55E" : "#00F59E0B";
+
+        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, transparentHex), null, snapPt, 26, 26);
+        dc.DrawEllipse(null, ComponentRenderer.CreatePen(accentHex, 2.4), snapPt, 19.5, 19.5);
+        dc.DrawEllipse(null, ComponentRenderer.CreateDashedPen("#FFFFFF", 1.3), snapPt, 13.5, 13.5);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid(accentHex), ComponentRenderer.CreatePen("#FFFFFF", 1.8), snapPt, 6.2, 6.2);
+
+        // Nhãn nổi đặt cao hơn điểm bắt dính (Y - 38) để không bị đầu ngón tay che khuất
+        var ft = ComponentRenderer.FormatText(label, 10.5, BadgeTypeface, Brushes.White);
+        double pillW = ft.Width + 14.0;
+        double pillH = ft.Height + 6.0;
+        Rect pill = new(snapPt.X - pillW / 2.0, snapPt.Y - 38.0 - pillH / 2.0, pillW, pillH);
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EA0F172A"), ComponentRenderer.CreatePen(accentHex, 1.5), pill, 6, 6);
+        dc.DrawText(ft, new Point(pill.X + 7.0, pill.Y + 3.0));
+    }
+
+    private void DrawShortCircuitMarker(DrawingContext dc, ShortCircuitFaultInfo fault)
+    {
+        Point p = fault.FaultCanvasPoint.ToAvalonia();
+        double pulse = (Math.Sin(_faultPulsePhase * 1.8) + 1.0) * 0.5;
+        double outerRadius = 18.0 + pulse * 14.0;
+
+        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AAEF4444", "#00EF4444"), null, p, outerRadius + 10, outerRadius + 10);
+        dc.DrawEllipse(null, ComponentRenderer.CreatePen("#F87171", 2.4), p, outerRadius, outerRadius);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid("#DC2626"), ComponentRenderer.CreatePen("#FEF2F2", 2.0), p, 12, 12);
+
+        var bolt = ComponentRenderer.FormatText("!", 13.0, BadgeTypeface, Brushes.White);
+        dc.DrawText(bolt, new Point(p.X - bolt.Width / 2.0, p.Y - bolt.Height / 2.0));
+
+        var tagFt = ComponentRenderer.FormatText(LocalizationManager.Get("Str.Vis.ShortPoint"), 10.5, BadgeTypeface, Brushes.White);
+        Rect callout = new(p.X - tagFt.Width / 2.0 - 8, p.Y - 42, tagFt.Width + 16, 22);
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EE991B1B"), ComponentRenderer.CreatePen("#FCA5A5", 1.5), callout, 5, 5);
+        dc.DrawText(tagFt, new Point(callout.X + 8, callout.Y + 3));
+    }
+
+    // =========================================================================
+    // XỬ LÝ ĐA ĐIỂM CẢM ỨNG & CHUỘT (1 NGÓN CHẠM/KÉO + 2 NGÓN PINCH ZOOM / PAN)
+    // =========================================================================
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        Focus();
+
+        Point screenPt = e.GetPosition(this);
+        int pid = e.Pointer.Id;
+        _activePointers[pid] = screenPt;
+        e.Pointer.Capture(this);
+
+        // Kích hoạt chế độ 2 ngón (Pinch Zoom + Pan) ngay khi có từ 2 ngón trở lên
+        if (_activePointers.Count >= 2)
+        {
+            BeginMultiTouchNavigation();
+            e.Handled = true;
+            return;
+        }
+
+        _primaryPointerId = pid;
+        _pressScreenPt = screenPt;
+        _lastPanScreenPt = screenPt;
+        _dragMovedSignificantly = false;
+        Point canvasPt = ScreenToCanvas(screenPt);
+        _pointerCanvasPt = canvasPt;
+
+        bool isTouch = e.Pointer.Type != PointerType.Mouse;
+        var props = e.GetCurrentPoint(this).Properties;
+
+        // Nút chuột giữa hoặc chuột phải -> Pan vùng vẽ
+        if (!isTouch && (props.IsMiddleButtonPressed || props.IsRightButtonPressed))
+        {
+            _isPanning = true;
+            e.Handled = true;
+            return;
+        }
+
+        // Chế độ MÔ PHỎNG: kiểm tra HitZones tương tác thiết bị & double-tap mở VFD/PLC
+        if (CurrentMode == AppMode.Simulation)
+        {
+            var hitZone = FindHitZoneAt(canvasPt, allowDesignOnly: false, expandPx: isTouch ? 6.0 : 0.0);
+            if (hitZone is not null)
+            {
+                HandleSimulationHitZonePress(hitZone.Value, canvasPt);
+                e.Handled = true;
+                return;
+            }
+
+            var tappedComp = FindComponentAt(canvasPt);
+            if (tappedComp is not null && CheckDoubleTap(screenPt, tappedComp))
+            {
+                if (tappedComp is VfdComponent vfd)
+                {
+                    VfdControlRequested?.Invoke(vfd);
+                    e.Handled = true;
+                    return;
+                }
+                if (tappedComp is PlcControllerComponent plc)
+                {
+                    PlcControlRequested?.Invoke(plc);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            _isPanning = true;
+            e.Handled = true;
+            return;
+        }
+
+        // Chế độ THIẾT KẾ
+        // 1. Ưu tiên bắt dính chân đấu nối (bán kính 18px trên màn hình cảm ứng!)
+        Terminal? hitTerminal = FindTerminalAt(canvasPt, isTouch);
+        if (hitTerminal is not null)
+        {
+            _hoveredTerminal = hitTerminal;
+            _hoveredBranchWire = null;
+            _hoveredBranchSnapPoint = null;
+
+            if (_wireStartTerminal is null)
+            {
+                // Bắt đầu nối dây (hỗ trợ cả kéo A->B lẫn chạm A rồi chạm B)
+                _wireStartTerminal = hitTerminal;
+                _wireStartedByDrag = true;
+                StatusMessageChanged?.Invoke(
+                    TextSanitizer.Clean($"{hitTerminal.Owner.DisplayName}:{hitTerminal.Name} -> {LocalizationManager.Get("Str.Mode.Design")}"));
+            }
+            else if (_wireStartTerminal != hitTerminal)
+            {
+                // Chạm chọn chân B -> hoàn tất nối dây tự động!
+                CompleteWireConnection(_wireStartTerminal, hitTerminal);
+            }
+            else
+            {
+                // Chạm lại chính chân A -> hủy nối dây
+                CancelDraftWire();
+            }
+
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 1B. Nếu đang ở chế độ Tap-to-Tap (đã chọn chân A) và người dùng chạm vào thân một sợi dây -> Rẽ nhánh T-Junction ngay!
+        if (_wireStartTerminal is not null)
+        {
+            if (TryFindWireBranchSnap(canvasPt, isTouch, out var targetWire, out Point snapPt, out int splitIdx))
+            {
+                CompleteWireToBranch(_wireStartTerminal, targetWire, snapPt, splitIdx);
+                e.Handled = true;
+                return;
+            }
+
+            // Chạm ra vùng trống -> hủy nối dây
+            CancelDraftWire();
+        }
+
+        // 2. Kiểm tra chạm thiết bị (chọn & kéo di chuyển, double-tap mở VFD/PLC)
+        var comp = FindComponentAt(canvasPt);
+        if (comp is not null)
+        {
+            SelectComponent(comp);
+            if (CheckDoubleTap(screenPt, comp))
+            {
+                if (comp is VfdComponent vfd)
+                {
+                    VfdControlRequested?.Invoke(vfd);
+                    e.Handled = true;
+                    return;
+                }
+                if (comp is PlcControllerComponent plc)
+                {
+                    PlcControlRequested?.Invoke(plc);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            _isDraggingComponent = true;
+            _draggingComponent = comp;
+            _dragComponentOffset = new Vector(canvasPt.X - comp.X, canvasPt.Y - comp.Y);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 3. Kiểm tra chạm thân sợi dây dẫn:
+        //    - Chạm nhanh (Tap) -> chọn dây để Xóa
+        //    - Chạm và kéo (>= 10px) -> tự động rẽ nhánh T-Junction kéo dây mới từ thân dây!
+        var wire = FindWireAt(canvasPt, isTouch ? 16.0 : 9.0);
+        if (wire is not null)
+        {
+            SelectWire(wire);
+            _pendingWireDragBranchSource = wire;
+            _pendingWireDragStartCanvasPt = canvasPt;
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 4. Chạm nền trống -> Bỏ chọn & bắt đầu Pan
+        SelectComponent(null);
+        _isPanning = true;
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+
+        Point screenPt = e.GetPosition(this);
+        int pid = e.Pointer.Id;
+        if (_activePointers.ContainsKey(pid))
+            _activePointers[pid] = screenPt;
+
+        // 1. Điều hướng 2 ngón (Pinch Zoom + Pan đồng thời)
+        if (_isMultiTouchNavigating && _activePointers.Count >= 2)
+        {
+            var pts = _activePointers.Values.Take(2).ToArray();
+            Point mid = new((pts[0].X + pts[1].X) / 2.0, (pts[0].Y + pts[1].Y) / 2.0);
+            double dist = Math.Max(10.0, Point.Distance(pts[0], pts[1]));
+
+            // Pan theo trung điểm 2 ngón
+            PanOffset += new Vector(mid.X - _prevPinchMid.X, mid.Y - _prevPinchMid.Y);
+
+            // Zoom theo tỷ lệ khoảng cách 2 ngón neo quanh trung điểm
+            if (_prevPinchDist > 10.0)
+            {
+                double factor = dist / _prevPinchDist;
+                ApplyZoomAtScreenPoint(ZoomScale * factor, mid);
+            }
+
+            _prevPinchMid = mid;
+            _prevPinchDist = dist;
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        Point canvasPt = ScreenToCanvas(screenPt);
+        _pointerCanvasPt = canvasPt;
+        bool isTouch = e.Pointer.Type != PointerType.Mouse;
+
+        // 2. Xoay núm timer AH3-3 trong mô phỏng
+        if (_draggingAh3 is not null && pid == _primaryPointerId)
+        {
+            UpdateAh3DialFromCanvasPoint(_draggingAh3, canvasPt);
+            UserInteractedInSimulation?.Invoke();
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 2B. Kéo từ thân sợi dây đang có (>= 10px) -> tự động chèn nút rẽ nhánh T-Junction & bắt đầu kéo dây mới!
+        if (CurrentMode == AppMode.Design && _pendingWireDragBranchSource is not null && pid == _primaryPointerId)
+        {
+            if (Point.Distance(screenPt, _pressScreenPt) >= 10.0)
+            {
+                var srcWire = _pendingWireDragBranchSource;
+                Point startPt = _pendingWireDragStartCanvasPt;
+                _pendingWireDragBranchSource = null;
+                StartBranchFromWire(srcWire, startPt);
+                _wireStartedByDrag = true;
+                _dragMovedSignificantly = true;
+                UpdateDraftTargetSnap(canvasPt, isTouch);
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // 3. Kéo nối dây từ chân A (hoặc nút T) sang chân B / thân dây đích
+        if (CurrentMode == AppMode.Design && _wireStartTerminal is not null && pid == _primaryPointerId)
+        {
+            if (Point.Distance(screenPt, _pressScreenPt) > 10.0)
+                _dragMovedSignificantly = true;
+
+            UpdateDraftTargetSnap(canvasPt, isTouch);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 4. Kéo di chuyển thiết bị
+        if (_isDraggingComponent && _draggingComponent is not null && pid == _primaryPointerId)
+        {
+            if (!_dragMovedSignificantly && Point.Distance(screenPt, _pressScreenPt) > 5.0)
+            {
+                _dragMovedSignificantly = true;
+                PushUndoSnapshot();
+            }
+
+            if (_dragMovedSignificantly)
+            {
+                double nx = canvasPt.X - _dragComponentOffset.X;
+                double ny = canvasPt.Y - _dragComponentOffset.Y;
+                if (SnapToGridEnabled)
+                {
+                    nx = Snap(nx);
+                    ny = Snap(ny);
+                }
+                _draggingComponent.X = nx;
+                _draggingComponent.Y = ny;
+                RebuildWireRoutes();
+                InvalidateVisual();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        // 5. Pan vùng vẽ bằng 1 ngón trên nền trống / chuột giữa
+        if (_isPanning && pid == _primaryPointerId)
+        {
+            Vector delta = new(screenPt.X - _lastPanScreenPt.X, screenPt.Y - _lastPanScreenPt.Y);
+            PanOffset += delta;
+            _lastPanScreenPt = screenPt;
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // 6. Hover desktop mouse (cũng cập nhật Magnetic Snap khi ở chế độ Tap-to-Tap bằng chuột)
+        if (!isTouch && _activePointers.Count == 0)
+        {
+            if (CurrentMode == AppMode.Design && _wireStartTerminal is not null)
+            {
+                UpdateDraftTargetSnap(canvasPt, isTouch: false);
+                InvalidateVisual();
+                return;
+            }
+
+            var prevTerm = _hoveredTerminal;
+            var prevComp = _hoveredComponent;
+            _hoveredTerminal = CurrentMode == AppMode.Design ? FindTerminalAt(canvasPt, isTouch: false) : null;
+            _hoveredComponent = FindComponentAt(canvasPt);
+            if (prevTerm != _hoveredTerminal || prevComp != _hoveredComponent)
+                InvalidateVisual();
+        }
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+
+        Point screenPt = e.GetPosition(this);
+        int pid = e.Pointer.Id;
+        _activePointers.Remove(pid);
+        if (e.Pointer.Captured == this)
+            e.Pointer.Capture(null);
+
+        if (_isMultiTouchNavigating)
+        {
+            if (_activePointers.Count < 2)
+                _isMultiTouchNavigating = false;
+            e.Handled = true;
+            return;
+        }
+
+        if (pid != _primaryPointerId)
+            return;
+
+        bool isTouch = e.Pointer.Type != PointerType.Mouse;
+        Point canvasPt = ScreenToCanvas(screenPt);
+
+        _pendingWireDragBranchSource = null;
+
+        // Hoàn tất kéo nối dây A -> B (chân thiết bị hoặc rẽ nhánh vào thân dây) nếu đã kéo ngón tay/chuột
+        if (CurrentMode == AppMode.Design && _wireStartTerminal is not null && _wireStartedByDrag)
+        {
+            _wireStartedByDrag = false;
+            if (_dragMovedSignificantly)
+            {
+                Terminal? target = FindTerminalAt(canvasPt, isTouch);
+                if (target is not null && target != _wireStartTerminal)
+                {
+                    CompleteWireConnection(_wireStartTerminal, target);
+                }
+                else if (TryFindWireBranchSnap(canvasPt, isTouch, out var branchWire, out Point snapPt, out int splitIdx))
+                {
+                    CompleteWireToBranch(_wireStartTerminal, branchWire, snapPt, splitIdx);
+                }
+                else
+                {
+                    CancelDraftWire();
+                }
+            }
+            // Nếu chỉ chạm nhanh (<= 10px), giữ nguyên _wireStartTerminal để chạm tiếp chân B hoặc thân dây B!
+        }
+
+        if (_isDraggingComponent)
+        {
+            if (_dragMovedSignificantly)
+                CircuitModified?.Invoke();
+            _isDraggingComponent = false;
+            _draggingComponent = null;
+        }
+
+        _isPanning = false;
+        _draggingAh3 = null;
+        ReleaseHeldComponent();
+        _primaryPointerId = -1;
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        _activePointers.Remove(e.Pointer.Id);
+        if (_activePointers.Count < 2)
+            _isMultiTouchNavigating = false;
+        if (e.Pointer.Id == _primaryPointerId)
+        {
+            _isDraggingComponent = false;
+            _draggingComponent = null;
+            _isPanning = false;
+            _draggingAh3 = null;
+            ReleaseHeldComponent();
+            _primaryPointerId = -1;
+        }
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        double factor = e.Delta.Y > 0 ? 1.14 : 1.0 / 1.14;
+        ApplyZoomAtScreenPoint(ZoomScale * factor, e.GetPosition(this));
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void OnPinchGesture(object? sender, PinchEventArgs e)
+    {
+        ApplyZoomAtScreenPoint(ZoomScale * e.Scale, e.ScaleOrigin);
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    private void BeginMultiTouchNavigation()
+    {
+        _isMultiTouchNavigating = true;
+        _isDraggingComponent = false;
+        _draggingComponent = null;
+        _isPanning = false;
+        _draggingAh3 = null;
+        ReleaseHeldComponent();
+        if (_wireStartedByDrag)
+            CancelDraftWire();
+
+        var pts = _activePointers.Values.Take(2).ToArray();
+        _prevPinchMid = new Point((pts[0].X + pts[1].X) / 2.0, (pts[0].Y + pts[1].Y) / 2.0);
+        _prevPinchDist = Math.Max(10.0, Point.Distance(pts[0], pts[1]));
+    }
+
+    private void ApplyZoomAtScreenPoint(double targetZoom, Point anchorScreen)
+    {
+        double clamped = Math.Clamp(targetZoom, MinZoom, MaxZoom);
+        if (Math.Abs(clamped - ZoomScale) < 1e-4)
+            return;
+
+        Point beforeCanvas = ScreenToCanvas(anchorScreen);
+        ZoomScale = clamped;
+        PanOffset = new Vector(
+            anchorScreen.X - beforeCanvas.X * ZoomScale,
+            anchorScreen.Y - beforeCanvas.Y * ZoomScale);
+
+        ZoomChanged?.Invoke(ZoomScale);
+    }
+
+    private bool CheckDoubleTap(Point screenPt, ElectricalComponent comp)
+    {
+        var now = DateTime.UtcNow;
+        bool isDouble = ReferenceEquals(comp, _lastTappedComponent) &&
+                        (now - _lastTapTime).TotalMilliseconds <= 380 &&
+                        Point.Distance(screenPt, _lastTapScreenPt) <= 28.0;
+
+        _lastTapTime = isDouble ? DateTime.MinValue : now;
+        _lastTapScreenPt = screenPt;
+        _lastTappedComponent = isDouble ? null : comp;
+        return isDouble;
+    }
+
+    // =========================================================================
+    // NỐI DÂY & TƯƠNG TÁC MÔ PHỎNG ĐẦY ĐỦ 30+ HÀNH ĐỘNG v1.4.0
+    // =========================================================================
+
+    private void UpdateDraftTargetSnap(Point canvasPt, bool isTouch)
+    {
+        var hitTerm = FindTerminalAt(canvasPt, isTouch);
+        if (hitTerm is not null && hitTerm != _wireStartTerminal)
+        {
+            _hoveredTerminal = hitTerm;
+            _hoveredBranchWire = null;
+            _hoveredBranchSnapPoint = null;
+            return;
+        }
+
+        _hoveredTerminal = hitTerm;
+        if (TryFindWireBranchSnap(canvasPt, isTouch, out var bw, out Point sp, out int sIdx))
+        {
+            _hoveredBranchWire = bw;
+            _hoveredBranchSnapPoint = sp;
+            _hoveredBranchSplitIndex = sIdx;
+        }
+        else
+        {
+            _hoveredBranchWire = null;
+            _hoveredBranchSnapPoint = null;
+        }
+    }
+
+    private bool TryFindWireBranchSnap(Point canvasPt, bool isTouch, out WireModel bestWire, out Point bestPoint, out int bestSplitIdx)
+    {
+        bestWire = null!;
+        bestPoint = canvasPt;
+        bestSplitIdx = 0;
+
+        double screenTol = isTouch ? 18.0 : 12.0;
+        double maxDist = screenTol / Math.Clamp(ZoomScale, 0.45, 1.5);
+        double minFound = maxDist;
+
+        foreach (var wire in _wires)
+        {
+            // Bỏ qua 2 đoạn dây vừa tách ra xung quanh chính nút _pendingCreatedJunction (tránh tự nối vào chính mình)
+            if (_pendingCreatedJunction is not null &&
+                (wire.TerminalA == _pendingCreatedJunction.NodeTerminal || wire.TerminalB == _pendingCreatedJunction.NodeTerminal))
+                continue;
+
+            double d = WireRouter.FindClosestPointOnWire(canvasPt, wire, RoutingStyle, out Point proj, out int idx);
+            if (d < minFound)
+            {
+                double dA = Point.Distance(proj, new Point(wire.TerminalA.CanvasX, wire.TerminalA.CanvasY));
+                double dB = Point.Distance(proj, new Point(wire.TerminalB.CanvasX, wire.TerminalB.CanvasY));
+                if (dA < 10.0 || dB < 10.0) continue;
+
+                minFound = d;
+                bestWire = wire;
+                bestPoint = proj;
+                bestSplitIdx = idx;
+            }
+        }
+
+        return bestWire is not null;
+    }
+
+    private WireJunctionComponent SplitWireAtPoint(WireModel wire, Point splitPt, int splitIdx)
+    {
+        if (RoutingStyle == WireRoutingStyle.Orthogonal)
+        {
+            wire.EnsureEditableWaypoints();
+            wire.SyncRoutedPointsFromWaypoints();
+        }
+
+        var junc = new WireJunctionComponent
+        {
+            CenterPoint = splitPt.FromAvalonia(),
+            DotColorPreset = wire.ColorPreset
+        };
+        _components.Add(junc);
+
+        int clampedSplit = Math.Clamp(splitIdx, 0, wire.Waypoints.Count);
+        var wpBefore = wire.Waypoints.Take(clampedSplit).ToList();
+        var wpAfter = wire.Waypoints.Skip(clampedSplit).ToList();
+
+        var w1 = new WireModel(wire.TerminalA, junc.NodeTerminal, wire.ColorPreset, wpBefore.Count > 0 ? wpBefore : null, wire.StrokeWidth);
+        var w2 = new WireModel(junc.NodeTerminal, wire.TerminalB, wire.ColorPreset, wpAfter.Count > 0 ? wpAfter : null, wire.StrokeWidth);
+
+        int origIndex = _wires.IndexOf(wire);
+        if (origIndex >= 0)
+        {
+            _wires.RemoveAt(origIndex);
+            _wires.Insert(origIndex, w2);
+            _wires.Insert(origIndex, w1);
+        }
+        else
+        {
+            _wires.Add(w1);
+            _wires.Add(w2);
+        }
+
+        if (ReferenceEquals(_selectedWire, wire))
+            SelectWire(null);
+
+        RebuildWireRoutes();
+        return junc;
+    }
+
+    private void StartBranchFromWire(WireModel wire, Point canvasPt)
+    {
+        if (CurrentMode != AppMode.Design) return;
+
+        PushUndoSnapshot();
+        _snapSnapshotCapturedForBranch = true;
+
+        WireRouter.FindClosestPointOnWire(canvasPt, wire, RoutingStyle, out Point proj, out int splitIdx);
+        var junc = SplitWireAtPoint(wire, proj, splitIdx);
+        _pendingCreatedJunction = junc;
+        ActiveWireColor = wire.ColorPreset;
+        ActiveWireStrokeWidth = wire.StrokeWidth;
+        SelectComponent(null);
+        _wireStartTerminal = junc.NodeTerminal;
+        StatusMessageChanged?.Invoke(TextSanitizer.Clean(LocalizationManager.Get("Str.Status.BranchStarted")));
+        InvalidateVisual();
+    }
+
+    private void CompleteWireToBranch(Terminal startTerminal, WireModel targetWire, Point snapPt, int splitIdx)
+    {
+        if (!_snapSnapshotCapturedForBranch)
+        {
+            PushUndoSnapshot();
+            _snapSnapshotCapturedForBranch = true;
+        }
+
+        var junc = SplitWireAtPoint(targetWire, snapPt, splitIdx);
+        CompleteWireConnection(startTerminal, junc.NodeTerminal, customStatusMessage: TextSanitizer.Clean(LocalizationManager.Get("Str.Status.BranchCreated")));
+    }
+
+    private void CleanupRedundantJunctions()
+    {
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            var junctions = _components.OfType<WireJunctionComponent>().ToList();
+            foreach (var junc in junctions)
+            {
+                if (ReferenceEquals(junc, _pendingCreatedJunction)) continue;
+
+                var attached = _wires
+                    .Where(w => w.TerminalA == junc.NodeTerminal || w.TerminalB == junc.NodeTerminal)
+                    .ToList();
+
+                if (attached.Count == 0)
+                {
+                    _components.Remove(junc);
+                    changed = true;
+                }
+                else if (attached.Count == 1)
+                {
+                    _wires.Remove(attached[0]);
+                    _components.Remove(junc);
+                    changed = true;
+                }
+                else if (attached.Count == 2)
+                {
+                    var w1 = attached[0];
+                    var w2 = attached[1];
+                    Terminal endA = w1.TerminalA == junc.NodeTerminal ? w1.TerminalB : w1.TerminalA;
+                    Terminal endB = w2.TerminalA == junc.NodeTerminal ? w2.TerminalB : w2.TerminalA;
+
+                    var combinedWp = new List<SimPoint>();
+                    if (w1.Waypoints.Count > 0)
+                    {
+                        var list1 = w1.TerminalB == junc.NodeTerminal ? w1.Waypoints : w1.Waypoints.AsEnumerable().Reverse().ToList();
+                        combinedWp.AddRange(list1);
+                    }
+                    if (w2.Waypoints.Count > 0)
+                    {
+                        var list2 = w2.TerminalA == junc.NodeTerminal ? w2.Waypoints : w2.Waypoints.AsEnumerable().Reverse().ToList();
+                        combinedWp.AddRange(list2);
+                    }
+
+                    _wires.Remove(w1);
+                    _wires.Remove(w2);
+                    if (endA != endB && !_wires.Any(w => w.Connects(endA, endB)))
+                    {
+                        _wires.Add(new WireModel(endA, endB, w1.ColorPreset, combinedWp.Count > 0 ? combinedWp : null, w1.StrokeWidth));
+                    }
+
+                    _components.Remove(junc);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    private void CompleteWireConnection(Terminal a, Terminal b, string? customStatusMessage = null)
+    {
+        if (a == b || _wires.Any(w => w.Connects(a, b)))
+        {
+            CancelDraftWire();
+            return;
+        }
+
+        if (!_snapSnapshotCapturedForBranch)
+            PushUndoSnapshot();
+
+        var wire = new WireModel(a, b, ActiveWireColor, strokeWidth: ActiveWireStrokeWidth);
+        _wires.Add(wire);
+        _pendingCreatedJunction = null;
+        _snapSnapshotCapturedForBranch = false;
+        SelectWire(wire);
+        CancelDraftWire();
+        RebuildWireRoutes();
+        CircuitModified?.Invoke();
+        string msg = customStatusMessage ??
+            TextSanitizer.Clean(LocalizationManager.Format("Str.Status.WireCompleted", a.Owner.DisplayName, a.Name, b.Owner.DisplayName, b.Name));
+        StatusMessageChanged?.Invoke(msg);
+        InvalidateVisual();
+    }
+
+    private void HandleSimulationHitZonePress(ComponentHitZone zone, Point canvasPt)
+    {
+        switch (zone.ActionId)
+        {
+            case "DC_MINUS" when zone.Component is DcSourceComponent dc:
+                dc.StepVoltage(-1);
+                break;
+            case "DC_PLUS" when zone.Component is DcSourceComponent dc:
+                dc.StepVoltage(+1);
+                break;
+            case "DC_CYCLE" when zone.Component is DcSourceComponent dc:
+                dc.CycleStandardVoltage();
+                break;
+            case "TIMER_MINUS" when zone.Component is TimerOnDelayComponent tm:
+                tm.AdjustDelay(-1.0);
+                break;
+            case "TIMER_PLUS" when zone.Component is TimerOnDelayComponent tm:
+                tm.AdjustDelay(+1.0);
+                break;
+            case "THERMAL_TEST_TRIP" when zone.Component is ThermalOverloadRelayComponent rn:
+                rn.TestTrip();
+                break;
+            case "THERMAL_RESET" when zone.Component is ThermalOverloadRelayComponent rn:
+                rn.ManualResetAction();
+                break;
+            case "MCB_TOGGLE" when zone.Component is ICircuitBreaker cb:
+                cb.ToggleManual();
+                break;
+            case "MCCB_TEST_TRIP" when zone.Component is MccbComponent mccb:
+                mccb.TestTrip();
+                break;
+            case "SW_STEP" when zone.Component is SwitchComponent sw:
+                sw.ToggleOrStep();
+                break;
+            case "SW_ROT_1" when zone.Component is SwitchComponent sw:
+                sw.SetRotaryPosition(1);
+                break;
+            case "SW_ROT_0" when zone.Component is SwitchComponent sw:
+                sw.SetRotaryPosition(0);
+                break;
+            case "SW_ROT_2" when zone.Component is SwitchComponent sw:
+                sw.SetRotaryPosition(2);
+                break;
+            case "PUSHBUTTON_LATCH" when zone.Component is PushButtonComponent pb:
+                pb.IsPressed = !pb.IsPressed;
+                break;
+            case "PUSHBUTTON_HOLD" when zone.Component is PushButtonComponent pb:
+                pb.IsPressed = true;
+                _heldComponent = pb;
+                _heldActionId = zone.ActionId;
+                break;
+            case "ILLUM_PB_LATCH" when zone.Component is IlluminatedPushButtonComponent ipb:
+                ipb.IsPressed = !ipb.IsPressed;
+                break;
+            case "ILLUM_PB_HOLD" when zone.Component is IlluminatedPushButtonComponent ipb:
+                ipb.IsPressed = true;
+                _heldComponent = ipb;
+                _heldActionId = zone.ActionId;
+                break;
+            case "ESTOP_TOGGLE" when zone.Component is EmergencyStopComponent es:
+                es.ToggleEngage();
+                break;
+            case "KNIFE_TOGGLE" when zone.Component is KnifeSwitchComponent knife:
+                knife.ToggleOrStep();
+                break;
+            case "KNIFE_POS_1" when zone.Component is KnifeSwitchComponent knife:
+                knife.Position = 1;
+                break;
+            case "KNIFE_POS_0" when zone.Component is KnifeSwitchComponent knife:
+                knife.Position = 0;
+                break;
+            case "KNIFE_POS_2" when zone.Component is KnifeSwitchComponent knife:
+                knife.Position = 2;
+                break;
+            case "CAM_PREV" when zone.Component is CamSwitchComponent cam:
+                cam.StepPosition(-1);
+                break;
+            case "CAM_NEXT" when zone.Component is CamSwitchComponent cam:
+                cam.StepPosition(+1);
+                break;
+            case "LIMIT_TOGGLE" when zone.Component is LimitSwitchComponent ls:
+                ls.IsActuated = !ls.IsActuated;
+                break;
+            case "LIMIT_HOLD" when zone.Component is LimitSwitchComponent ls:
+                ls.IsActuated = true;
+                _heldComponent = ls;
+                _heldActionId = zone.ActionId;
+                break;
+            case "MICRO_SW_TOGGLE" when zone.Component is MicroSwitchComponent ms:
+                ms.IsActuated = !ms.IsActuated;
+                break;
+            case "MICRO_SW_HOLD" when zone.Component is MicroSwitchComponent ms:
+                ms.IsActuated = true;
+                _heldComponent = ms;
+                _heldActionId = zone.ActionId;
+                break;
+            case "SENSOR_TOGGLE" when zone.Component is IndustrialSensorComponent sens:
+                sens.IsTargetDetected = !sens.IsTargetDetected;
+                break;
+            case "SENSOR_HOLD" when zone.Component is IndustrialSensorComponent sens:
+                sens.IsTargetDetected = true;
+                _heldComponent = sens;
+                _heldActionId = zone.ActionId;
+                break;
+            case "REED_TOGGLE" when zone.Component is CylinderReedSwitchComponent reed:
+                reed.IsMagnetDetected = !reed.IsMagnetDetected;
+                break;
+            case "REED_HOLD" when zone.Component is CylinderReedSwitchComponent reed:
+                reed.IsMagnetDetected = true;
+                _heldComponent = reed;
+                _heldActionId = zone.ActionId;
+                break;
+            case "THERMAL_SW_TOGGLE" when zone.Component is ThermalSwitchComponent thermSw:
+                thermSw.ToggleOverheat();
+                break;
+            case "FLOAT_SW_TOGGLE" when zone.Component is FloatSwitchComponent floatSw:
+                floatSw.ToggleWaterLevel();
+                break;
+            case "AH3_DIAL" when zone.Component is RotaryTimerAh3Component ah3:
+                _draggingAh3 = ah3;
+                UpdateAh3DialFromCanvasPoint(ah3, canvasPt);
+                break;
+            case "VFD_KEYPAD" when zone.Component is VfdComponent vfd:
+                VfdControlRequested?.Invoke(vfd);
+                return;
+            case "PLC_OPEN_LADDER" when zone.Component is PlcControllerComponent plc:
+                PlcControlRequested?.Invoke(plc);
+                return;
+        }
+
+        UserInteractedInSimulation?.Invoke();
+        InvalidateVisual();
+    }
+
+    private void ReleaseHeldComponent()
+    {
+        if (_heldComponent is null) return;
+
+        switch (_heldActionId)
+        {
+            case "PUSHBUTTON_HOLD" when _heldComponent is PushButtonComponent pb:
+                pb.IsPressed = false;
+                break;
+            case "ILLUM_PB_HOLD" when _heldComponent is IlluminatedPushButtonComponent ipb:
+                ipb.IsPressed = false;
+                break;
+            case "LIMIT_HOLD" when _heldComponent is LimitSwitchComponent ls:
+                ls.IsActuated = false;
+                break;
+            case "MICRO_SW_HOLD" when _heldComponent is MicroSwitchComponent ms:
+                ms.IsActuated = false;
+                break;
+            case "SENSOR_HOLD" when _heldComponent is IndustrialSensorComponent sens:
+                sens.IsTargetDetected = false;
+                break;
+            case "REED_HOLD" when _heldComponent is CylinderReedSwitchComponent reed:
+                reed.IsMagnetDetected = false;
+                break;
+        }
+
+        _heldComponent = null;
+        _heldActionId = null;
+        UserInteractedInSimulation?.Invoke();
+    }
+
+    private static void UpdateAh3DialFromCanvasPoint(RotaryTimerAh3Component ah3, Point canvasPt)
+    {
+        Point center = ah3.TransformLocalPointToCanvas(ah3.Width / 2.0, ah3.Height / 2.0 + 4.0).ToAvalonia();
+        double dx = canvasPt.X - center.X;
+        double dy = canvasPt.Y - center.Y;
+        if (dx * dx + dy * dy < 9.0) return;
+
+        double rad = Math.Atan2(dx, -dy);
+        double deg = rad * 180.0 / Math.PI - ah3.RotationAngle;
+        ah3.SetDelayFromDialAngle(deg);
+    }
+
+    // =========================================================================
+    // HIT-TESTING & CHUYỂN ĐỔI TỌA ĐỘ
+    // =========================================================================
+
+    public Point ScreenToCanvas(Point screenPt) =>
+        new((screenPt.X - PanOffset.X) / ZoomScale, (screenPt.Y - PanOffset.Y) / ZoomScale);
+
+    public Point CanvasToScreen(Point canvasPt) =>
+        new(canvasPt.X * ZoomScale + PanOffset.X, canvasPt.Y * ZoomScale + PanOffset.Y);
+
+    private static double Snap(double value) => Math.Round(value / GridStep) * GridStep;
+
+    private Terminal? FindTerminalAt(Point canvasPt, bool isTouch)
+    {
+        double screenRadius = isTouch ? TouchTerminalHitRadiusPx : MouseTerminalHitRadiusPx;
+        double canvasRadius = Math.Max(screenRadius, screenRadius / Math.Clamp(ZoomScale, 0.35, 1.5));
+
+        Terminal? best = null;
+        double bestDist = canvasRadius;
+
+        foreach (var comp in _components)
+        {
+            foreach (var t in comp.Terminals)
+            {
+                double d = Point.Distance(new Point(t.CanvasX, t.CanvasY), canvasPt);
+                if (d <= bestDist)
+                {
+                    bestDist = d;
+                    best = t;
+                }
+            }
+        }
+        return best;
+    }
+
+    private ElectricalComponent? FindComponentAt(Point canvasPt)
+    {
+        for (int i = _components.Count - 1; i >= 0; i--)
+        {
+            var c = _components[i];
+            if (c.GetVisualBounds().Contains(canvasPt.FromAvalonia()))
+                return c;
+        }
+        return null;
+    }
+
+    private WireModel? FindWireAt(Point canvasPt, double toleranceScreenPx)
+    {
+        double maxDist = toleranceScreenPx / Math.Clamp(ZoomScale, 0.4, 1.5);
+        WireModel? best = null;
+        double bestDist = maxDist;
+
+        foreach (var w in _wires)
+        {
+            double d = WireRouter.FindClosestPointOnWire(canvasPt, w, RoutingStyle, out _, out _);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = w;
+            }
+        }
+        return best;
+    }
+
+    private ComponentHitZone? FindHitZoneAt(Point canvasPt, bool allowDesignOnly, double expandPx)
+    {
+        double inflate = expandPx / Math.Clamp(ZoomScale, 0.5, 1.5);
+        for (int i = _hitZones.Count - 1; i >= 0; i--)
+        {
+            var z = _hitZones[i];
+            if (allowDesignOnly && !z.AllowedInDesignMode) continue;
+            if (z.CanvasBounds.Inflate(inflate).Contains(canvasPt))
+                return z;
+        }
+        return null;
+    }
+}

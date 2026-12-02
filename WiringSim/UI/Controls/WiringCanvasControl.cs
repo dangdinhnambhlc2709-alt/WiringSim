@@ -881,7 +881,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             customWaypoints = new List<Point>(_draftWaypoints);
         }
 
-        var newWire = new WireModel(_wireStartTerminal, clickedTerminal, ActiveWireColor, customWaypoints, ActiveWireStrokeWidth);
+        var newWire = new WireModel(_wireStartTerminal, clickedTerminal, ActiveWireColor, customWaypoints?.FromWpfList(), ActiveWireStrokeWidth);
         _wires.Add(newWire);
         SetSelection(null, newWire);
 
@@ -999,7 +999,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             // 1. Kiểm tra chấm tròn tại các Waypoints hiện có của dây cong
             for (int i = 0; i < wire.Waypoints.Count; i++)
             {
-                if ((wire.Waypoints[i] - canvasPt).Length <= hitRadius)
+                if ((wire.Waypoints[i].ToWpf() - canvasPt).Length <= hitRadius)
                 {
                     _draggingWaypointIndex = i;
                     _draggingParallelSegmentIndex = -1;
@@ -1015,7 +1015,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                 if ((spans[s].MidPoint - canvasPt).Length <= hitRadius)
                 {
                     Point insertPt = SnapIfEnabled(spans[s].MidPoint, IsShiftDown());
-                    wire.Waypoints.Insert(s, insertPt);
+                    wire.Waypoints.Insert(s, insertPt.FromWpf());
                     wire.SyncRoutedPointsFromWaypoints();
                     _draggingWaypointIndex = s;
                     _draggingParallelSegmentIndex = -1;
@@ -1032,7 +1032,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         for (int i = 1; i < pts.Count - 1; i++)
         {
-            if ((pts[i] - canvasPt).Length <= hitRadius)
+            if ((pts[i].ToWpf() - canvasPt).Length <= hitRadius)
             {
                 wire.EnsureEditableWaypoints();
                 _draggingWaypointIndex = i - 1;
@@ -1061,7 +1061,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                 else
                 {
                     Point insertPt = SnapIfEnabled(mid, IsShiftDown());
-                    wire.Waypoints.Insert(s, insertPt);
+                    wire.Waypoints.Insert(s, insertPt.FromWpf());
                     wire.SyncRoutedPointsFromWaypoints();
                     _draggingWaypointIndex = s;
                     _draggingParallelSegmentIndex = -1;
@@ -1078,15 +1078,15 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (RoutingStyle == WireRoutingStyle.Curved)
         {
             int spanIdx = WireRouter.FindNearestSpanIndex(clickCanvasPt, wire, WireRoutingStyle.Curved, out Point onCurve);
-            wire.Waypoints.Insert(Math.Clamp(spanIdx, 0, wire.Waypoints.Count), SnapIfEnabled(onCurve, IsShiftDown()));
+            wire.Waypoints.Insert(Math.Clamp(spanIdx, 0, wire.Waypoints.Count), SnapIfEnabled(onCurve, IsShiftDown()).FromWpf());
             wire.SyncRoutedPointsFromWaypoints();
         }
         else
         {
             wire.EnsureEditableWaypoints();
             wire.SyncRoutedPointsFromWaypoints();
-            int segIdx = WireRouter.FindNearestSegmentIndex(clickCanvasPt, wire.RoutedPoints, out Point proj);
-            wire.Waypoints.Insert(Math.Clamp(segIdx, 0, wire.Waypoints.Count), SnapIfEnabled(proj, IsShiftDown()));
+            int segIdx = WireRouter.FindNearestSegmentIndex(clickCanvasPt, wire.RoutedPoints.ToWpfList(), out Point proj);
+            wire.Waypoints.Insert(Math.Clamp(segIdx, 0, wire.Waypoints.Count), SnapIfEnabled(proj, IsShiftDown()).FromWpf());
             wire.SyncRoutedPointsFromWaypoints();
         }
 
@@ -1102,7 +1102,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         double bestDist = double.MaxValue;
         for (int i = 0; i < wire.Waypoints.Count; i++)
         {
-            double d = (wire.Waypoints[i] - refPt).Length;
+            double d = (wire.Waypoints[i].ToWpf() - refPt).Length;
             if (d < bestDist)
             {
                 bestDist = d;
@@ -1295,7 +1295,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         {
             if (_draggingWaypointIndex >= 0 && _draggingWaypointIndex < _selectedWire.Waypoints.Count)
             {
-                _selectedWire.Waypoints[_draggingWaypointIndex] = SnapIfEnabled(canvasPt, IsShiftDown());
+                _selectedWire.Waypoints[_draggingWaypointIndex] = SnapIfEnabled(canvasPt, IsShiftDown()).FromWpf();
                 _selectedWire.SyncRoutedPointsFromWaypoints();
                 InvalidateVisual();
                 return;
@@ -1308,13 +1308,13 @@ public sealed class WiringCanvasControl : FrameworkElement
                 int idxB = _draggingParallelSegmentIndex + 1;
                 if (_draggingSegmentHorizontal)
                 {
-                    _selectedWire.Waypoints[idxA] = new Point(_selectedWire.Waypoints[idxA].X, snapped.Y);
-                    _selectedWire.Waypoints[idxB] = new Point(_selectedWire.Waypoints[idxB].X, snapped.Y);
+                    _selectedWire.Waypoints[idxA] = new SimPoint(_selectedWire.Waypoints[idxA].X, snapped.Y);
+                    _selectedWire.Waypoints[idxB] = new SimPoint(_selectedWire.Waypoints[idxB].X, snapped.Y);
                 }
                 else
                 {
-                    _selectedWire.Waypoints[idxA] = new Point(snapped.X, _selectedWire.Waypoints[idxA].Y);
-                    _selectedWire.Waypoints[idxB] = new Point(snapped.X, _selectedWire.Waypoints[idxB].Y);
+                    _selectedWire.Waypoints[idxA] = new SimPoint(snapped.X, _selectedWire.Waypoints[idxA].Y);
+                    _selectedWire.Waypoints[idxB] = new SimPoint(snapped.X, _selectedWire.Waypoints[idxB].Y);
                 }
                 _selectedWire.SyncRoutedPointsFromWaypoints();
                 InvalidateVisual();
@@ -1723,7 +1723,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             var cpComp = _components.FirstOrDefault(c => string.Equals(c.Id, _crossProbedComponentId, StringComparison.OrdinalIgnoreCase));
             if (cpComp is not null)
             {
-                Rect vb = cpComp.GetVisualBounds();
+                Rect vb = cpComp.GetVisualBounds().ToWpf();
                 Rect ring = new(vb.X - 6, vb.Y - 6, vb.Width + 12, vb.Height + 12);
                 dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#2238BDF8"), ComponentRenderer.CreatePen("#38BDF8", 2.4), ring, 10, 10);
             }
@@ -1900,8 +1900,9 @@ public sealed class WiringCanvasControl : FrameworkElement
 
             foreach (var wp in wire.Waypoints)
             {
-                dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, wp, 6.8, 6.8);
-                dc.DrawEllipse(vertexBg, vertexRing, wp, 5.2, 5.2);
+                Point wpPt = wp.ToWpf();
+                dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, wpPt, 6.8, 6.8);
+                dc.DrawEllipse(vertexBg, vertexRing, wpPt, 5.2, 5.2);
             }
             return;
         }
@@ -1912,15 +1913,16 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         for (int s = 0; s < pts.Count - 1; s++)
         {
-            if ((pts[s + 1] - pts[s]).Length < 18.0) continue;
+            if (pts[s + 1].DistanceTo(pts[s]) < 18.0) continue;
             Point mid = new((pts[s].X + pts[s + 1].X) / 2.0, (pts[s].Y + pts[s + 1].Y) / 2.0);
             DrawPlusHandle(dc, mid, plusBg, plusRing, dpiScale);
         }
 
         for (int i = 1; i < pts.Count - 1; i++)
         {
-            dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, pts[i], 6.8, 6.8);
-            dc.DrawEllipse(vertexBg, vertexRing, pts[i], 5.2, 5.2);
+            Point pt = pts[i].ToWpf();
+            dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, pt, 6.8, 6.8);
+            dc.DrawEllipse(vertexBg, vertexRing, pt, 5.2, 5.2);
         }
     }
 
@@ -1994,7 +1996,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     private void DrawShortCircuitMarker(DrawingContext dc, ShortCircuitFaultInfo fault, double dpiScale)
     {
-        Point p = fault.FaultCanvasPoint;
+        Point p = fault.FaultCanvasPoint.ToWpf();
         double pulse = (Math.Sin(_faultPulsePhase * 1.8) + 1.0) * 0.5;
         double outerRadius = 18.0 + pulse * 16.0;
 
@@ -2039,7 +2041,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     private static void UpdateAh3DialFromCanvasPoint(RotaryTimerAh3Component ah3, Point canvasPt)
     {
-        Point center = ah3.TransformLocalPointToCanvas(ah3.Width / 2.0, ah3.Height / 2.0 + 4.0);
+        Point center = ah3.TransformLocalPointToCanvas(ah3.Width / 2.0, ah3.Height / 2.0 + 4.0).ToWpf();
         double dx = canvasPt.X - center.X;
         double dy = canvasPt.Y - center.Y;
         if (dx * dx + dy * dy < 9.0) return;
@@ -2089,7 +2091,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         var junc = new WireJunctionComponent
         {
-            CenterPoint = splitPt,
+            CenterPoint = splitPt.FromWpf(),
             DotColorPreset = wire.ColorPreset
         };
         AttachComponentHooks(junc);
@@ -2177,7 +2179,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                     Terminal endA = w1.TerminalA == junc.NodeTerminal ? w1.TerminalB : w1.TerminalA;
                     Terminal endB = w2.TerminalA == junc.NodeTerminal ? w2.TerminalB : w2.TerminalA;
 
-                    var combinedWp = new List<Point>();
+                    var combinedWp = new List<SimPoint>();
                     if (w1.Waypoints.Count > 0)
                     {
                         var list1 = w1.TerminalB == junc.NodeTerminal ? w1.Waypoints : w1.Waypoints.AsEnumerable().Reverse().ToList();
@@ -2264,7 +2266,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (RoutingStyle == WireRoutingStyle.Curved)
         {
-            if (wire.Waypoints.Any(wp => (wp - canvasPt).Length <= hitRadius)) return true;
+            if (wire.Waypoints.Any(wp => (wp.ToWpf() - canvasPt).Length <= hitRadius)) return true;
             var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
             var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, _wires.IndexOf(wire));
             return spans.Any(sp => (sp.MidPoint - canvasPt).Length <= hitRadius);
@@ -2272,7 +2274,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         var pts = wire.RoutedPoints;
         for (int i = 1; i < pts.Count - 1; i++)
-            if ((pts[i] - canvasPt).Length <= hitRadius) return true;
+            if ((pts[i].ToWpf() - canvasPt).Length <= hitRadius) return true;
         for (int s = 0; s < pts.Count - 1; s++)
         {
             Point mid = new((pts[s].X + pts[s + 1].X) / 2.0, (pts[s].Y + pts[s + 1].Y) / 2.0);
@@ -2310,7 +2312,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         for (int i = _components.Count - 1; i >= 0; i--)
         {
             var c = _components[i];
-            if (c.GetVisualBounds().Contains(canvasPt))
+            if (c.GetVisualBounds().Contains(canvasPt.FromWpf()))
                 return c;
         }
         return null;

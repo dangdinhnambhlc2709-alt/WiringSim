@@ -7,7 +7,6 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Themes/ThemeDark.xaml" />
                 <ResourceDictionary Source="Themes/SharedControls.xaml" />
-                <ResourceDictionary Source="Resources/Strings.vi.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

@@ -46,7 +46,7 @@ public readonly record struct UpdateDownloadProgress(long BytesDownloaded, long?
 /// </summary>
 public static class UpdateService
 {
-    public const string DefaultApiUrl = "https://api.github.com/repos/dangdinhnambhlc2709-alt/WiringSim/releases/latest";
+    public const string DefaultApiUrl = "https://api.github.com/repos/dangdinhnambhlc2709-alt/WiringSim/releases?per_page=15";
     public const string DefaultReleasesPageUrl = "https://github.com/dangdinhnambhlc2709-alt/WiringSim/releases";
     public const string StoreProductId = "9N57PSG4H02L";
     public const string StoreProductUrl = "ms-windows-store://pdp/?productid=9N57PSG4H02L";
@@ -106,7 +106,7 @@ public static class UpdateService
     private static HttpClient CreateHttpClient(TimeSpan timeout)
     {
         var c = new HttpClient { Timeout = timeout };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("WiringSim-Updater/1.4.0");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("WiringSim-Updater/1.4.1");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }
@@ -235,12 +235,66 @@ public static class UpdateService
             resp.EnsureSuccessStatusCode();
 
             string json = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
+            return EvaluateWindowsReleasesJson(json, currentLabel);
+        }
+        catch (Exception ex)
+        {
+            return new UpdateCheckResult(
+                UpdateCheckStatus.Error,
+                currentLabel,
+                ReleasePageUrl: DefaultReleasesPageUrl,
+                ErrorMessage: ex.Message);
+        }
+    }
 
-            string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? string.Empty) : string.Empty;
-            string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? string.Empty) : string.Empty;
-            string htmlUrl = root.TryGetProperty("html_url", out var uEl) ? (uEl.GetString() ?? DefaultReleasesPageUrl) : DefaultReleasesPageUrl;
+    /// <summary>
+    /// Lọc danh sách GitHub Releases cho nền tảng Windows:
+    /// - Bỏ qua draft, prerelease và toàn bộ tag bắt đầu bằng "android-v".
+    /// - Chỉ nhận các bản phát hành Windows có đính kèm tệp .exe hoặc .zip và chọn phiên bản cao nhất.
+    /// </summary>
+    public static UpdateCheckResult EvaluateWindowsReleasesJson(string json, string currentLabel)
+    {
+        Version currentVer = NormalizeVersion(currentLabel);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var candidates = new List<JsonElement>();
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in root.EnumerateArray())
+                candidates.Add(item);
+        }
+        else if (root.ValueKind == JsonValueKind.Object)
+        {
+            candidates.Add(root);
+        }
+
+        Version? bestVer = null;
+        string? bestTag = null;
+        string? bestBody = null;
+        string bestHtmlUrl = DefaultReleasesPageUrl;
+        string? bestSetupUrl = null;
+        string? bestSetupName = null;
+        string? bestZipUrl = null;
+        string? bestZipName = null;
+
+        foreach (var rel in candidates)
+        {
+            if (rel.TryGetProperty("draft", out var dEl) && dEl.ValueKind == JsonValueKind.True)
+                continue;
+            if (rel.TryGetProperty("prerelease", out var pEl) && pEl.ValueKind == JsonValueKind.True)
+                continue;
+
+            string tag = rel.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? string.Empty).Trim() : string.Empty;
+            if (string.IsNullOrWhiteSpace(tag))
+                continue;
+
+            // Tách bạch hoàn toàn: bỏ qua các bản phát hành Android (tag android-v*)
+            if (tag.StartsWith("android-v", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string body = rel.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? string.Empty) : string.Empty;
+            string htmlUrl = rel.TryGetProperty("html_url", out var uEl) ? (uEl.GetString() ?? DefaultReleasesPageUrl) : DefaultReleasesPageUrl;
 
             string? setupUrl = null;
             string? setupName = null;
@@ -249,12 +303,12 @@ public static class UpdateService
             string? zipUrl = null;
             string? zipName = null;
 
-            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            if (rel.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
             {
                 foreach (var asset in assetsEl.EnumerateArray())
                 {
                     string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? string.Empty) : string.Empty;
-                    string dl = asset.TryGetProperty("browser_download_url", out var dEl) ? (dEl.GetString() ?? string.Empty) : string.Empty;
+                    string dl = asset.TryGetProperty("browser_download_url", out var dlEl) ? (dlEl.GetString() ?? string.Empty) : string.Empty;
                     if (string.IsNullOrWhiteSpace(dl)) continue;
 
                     if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -281,35 +335,51 @@ public static class UpdateService
             setupUrl ??= fallbackExeUrl;
             setupName ??= fallbackExeName;
 
-            Version remoteVer = NormalizeVersion(tag);
-            if (remoteVer > currentVer)
-            {
-                return new UpdateCheckResult(
-                    UpdateCheckStatus.UpdateAvailable,
-                    currentLabel,
-                    LatestTagName: string.IsNullOrWhiteSpace(tag) ? $"v{remoteVer}" : tag,
-                    ReleaseNotes: body,
-                    ReleasePageUrl: htmlUrl,
-                    SetupAssetUrl: setupUrl,
-                    SetupAssetFileName: setupName,
-                    PortableZipUrl: zipUrl,
-                    PortableZipFileName: zipName);
-            }
+            // Chỉ chọn Release Windows có đính kèm tệp .exe hoặc .zip
+            if (string.IsNullOrWhiteSpace(setupUrl) && string.IsNullOrWhiteSpace(zipUrl))
+                continue;
 
+            Version remoteVer = NormalizeVersion(tag);
+            if (bestVer is null || remoteVer > bestVer)
+            {
+                bestVer = remoteVer;
+                bestTag = tag;
+                bestBody = body;
+                bestHtmlUrl = htmlUrl;
+                bestSetupUrl = setupUrl;
+                bestSetupName = setupName;
+                bestZipUrl = zipUrl;
+                bestZipName = zipName;
+            }
+        }
+
+        if (bestVer is null || string.IsNullOrWhiteSpace(bestTag))
+        {
             return new UpdateCheckResult(
                 UpdateCheckStatus.UpToDate,
                 currentLabel,
-                LatestTagName: tag,
-                ReleasePageUrl: htmlUrl);
+                ReleasePageUrl: DefaultReleasesPageUrl);
         }
-        catch (Exception ex)
+
+        if (bestVer > currentVer)
         {
             return new UpdateCheckResult(
-                UpdateCheckStatus.Error,
+                UpdateCheckStatus.UpdateAvailable,
                 currentLabel,
-                ReleasePageUrl: DefaultReleasesPageUrl,
-                ErrorMessage: ex.Message);
+                LatestTagName: bestTag,
+                ReleaseNotes: bestBody,
+                ReleasePageUrl: bestHtmlUrl,
+                SetupAssetUrl: bestSetupUrl,
+                SetupAssetFileName: bestSetupName,
+                PortableZipUrl: bestZipUrl,
+                PortableZipFileName: bestZipName);
         }
+
+        return new UpdateCheckResult(
+            UpdateCheckStatus.UpToDate,
+            currentLabel,
+            LatestTagName: bestTag,
+            ReleasePageUrl: bestHtmlUrl);
     }
 
     public static string GetTempUpdateDirectory()
