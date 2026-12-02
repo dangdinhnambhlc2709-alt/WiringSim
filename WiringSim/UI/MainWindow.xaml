@@ -110,7 +110,7 @@
                                     Margin="8,0,0,0"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="TxtAppVersionBadge"
-                                           Text="v1.3.4_Release"
+                                           Text="v1.4.0_Release"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource AccentCyanBrush}" />
@@ -282,6 +282,15 @@
                                 </RadioButton>
                             </StackPanel>
                         </Border>
+
+                        <Button x:Name="BtnToggleSchematic"
+                                Style="{StaticResource IconToolbarButtonStyle}"
+                                BorderBrush="#0284C7"
+                                Margin="6,0,0,0"
+                                Click="OnToggleSchematicClick"
+                                ToolTip="{DynamicResource Str.Toolbar.SchematicTip}">
+                            <Path Data="{StaticResource Icon.Schematic}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#38BDF8" />
+                        </Button>
 
                         <Button x:Name="BtnTogglePlcLadder"
                                 Style="{StaticResource IconToolbarButtonStyle}"

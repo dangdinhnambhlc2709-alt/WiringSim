@@ -60,6 +60,9 @@ public static class ContextMenuBuilder
             case Ac3PhaseSourceComponent ac3:
                 BuildAc3PhaseItems(menu, ac3, onChangedMessage);
                 break;
+            case MccbComponent mccb:
+                BuildMccbItems(menu, mccb, onChangedMessage);
+                break;
             case ICircuitBreaker mcb:
                 BuildMcbItems(menu, comp, mcb, onChangedMessage);
                 break;
@@ -86,6 +89,9 @@ public static class ContextMenuBuilder
                 break;
             case LimitSwitchComponent ls:
                 BuildLimitSwitchItems(menu, ls, onChangedMessage);
+                break;
+            case MicroSwitchComponent ms:
+                BuildMicroSwitchItems(menu, ms, onChangedMessage);
                 break;
             case VfdComponent vfd:
                 menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.VfdOpenKeypad"), () =>
@@ -353,6 +359,27 @@ public static class ContextMenuBuilder
             notify(LocalizationManager.Format("Str.Status.UpdatedProp", ac3.DisplayName, $"L3={(ac3.IsL3Lost ? "LOST" : "OK")}"));
         }));
         menu.Items.Add(lossSub);
+    }
+
+    private static void BuildMccbItems(ContextMenu menu, MccbComponent mccb, Action<string> notify)
+    {
+        var ampSub = CreateSubMenu(LocalizationManager.Format("Str.Menu.RatedAmps", mccb.RatedAmps));
+        foreach (int a in MccbComponent.SupportedRatings)
+        {
+            int target = a;
+            ampSub.Items.Add(CreateCheckOption($"{target}A", mccb.RatedAmps == target, () =>
+            {
+                mccb.RatedAmps = target;
+                notify(LocalizationManager.Format("Str.Status.UpdatedProp", mccb.DisplayName, $"MCCB {target}A"));
+            }));
+        }
+        menu.Items.Add(ampSub);
+
+        menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.MccbTestTrip"), () =>
+        {
+            mccb.TestTrip();
+            notify(LocalizationManager.Format("Str.Status.UpdatedProp", mccb.DisplayName, "TRIP (TEST)"));
+        }));
     }
 
     private static void BuildMcbItems(ContextMenu menu, ElectricalComponent comp, ICircuitBreaker mcb, Action<string> notify)
@@ -693,6 +720,7 @@ public static class ContextMenuBuilder
         [
             (SwitchKind.OneWay_1_2, "Str.Menu.Sw1Way"),
             (SwitchKind.TwoWay_Staircase, "Str.Menu.Sw2Way"),
+            (SwitchKind.Intermediate_4Way, "Str.Menu.Sw4Way"),
             (SwitchKind.Rotary3Pos_1_0_2, "Str.Menu.SwRotary")
         ];
         foreach (var (kind, key) in kinds)
@@ -719,6 +747,23 @@ public static class ContextMenuBuilder
         {
             ls.ActionMode = PushButtonActionMode.Latching;
             notify(LocalizationManager.Format("Str.Status.UpdatedProp", ls.DisplayName, "Latching"));
+        }));
+        menu.Items.Add(modeSub);
+    }
+
+    private static void BuildMicroSwitchItems(ContextMenu menu, MicroSwitchComponent ms, Action<string> notify)
+    {
+        var modeSub = CreateSubMenu(LocalizationManager.Get("Str.Menu.LimitMode"));
+        modeSub.Items.Add(CreateCheckOption(LocalizationManager.Get("Str.Menu.LimitHold"), ms.ActionMode == PushButtonActionMode.Momentary, () =>
+        {
+            ms.ActionMode = PushButtonActionMode.Momentary;
+            ms.IsActuated = false;
+            notify(LocalizationManager.Format("Str.Status.UpdatedProp", ms.DisplayName, "Momentary"));
+        }));
+        modeSub.Items.Add(CreateCheckOption(LocalizationManager.Get("Str.Menu.LimitLock"), ms.ActionMode == PushButtonActionMode.Latching, () =>
+        {
+            ms.ActionMode = PushButtonActionMode.Latching;
+            notify(LocalizationManager.Format("Str.Status.UpdatedProp", ms.DisplayName, "Latching"));
         }));
         menu.Items.Add(modeSub);
     }

@@ -187,12 +187,14 @@ public class SwitchComponent : ElectricalComponent
 {
     public const string TypeIdOneWay = "SWITCH_2P";
     public const string TypeIdTwoWay = "SWITCH_3WAY";
+    public const string TypeIdFourWay = "SWITCH_4WAY";
     public const string TypeIdRotary = "SWITCH_ROTARY_3POS";
 
     public SwitchKind SwitchKind { get; private set; }
     public override string TypeKey => SwitchKind switch
     {
         SwitchKind.TwoWay_Staircase => TypeIdTwoWay,
+        SwitchKind.Intermediate_4Way => TypeIdFourWay,
         SwitchKind.Rotary3Pos_1_0_2 => TypeIdRotary,
         _ => TypeIdOneWay
     };
@@ -201,12 +203,14 @@ public class SwitchComponent : ElectricalComponent
     // Trạng thái công tắc:
     // - OneWay_1_2: Position == 1 (ON), 0 (OFF)
     // - TwoWay_Staircase: Position == 1 (COM->L1), 2 (COM->L2)
+    // - Intermediate_4Way: Position == 0 (Song song: 1-3 & 2-4), 1 (Đảo chéo: 1-4 & 2-3)
     // - Rotary3Pos_1_0_2: Position == 1 (MAN: COM->1), 0 (OFF), 2 (AUTO: COM->2)
     public int Position { get; set; }
 
     public Terminal? ComOrInTerminal { get; private set; }
     public Terminal? Out1Terminal { get; private set; }
     public Terminal? Out2Terminal { get; private set; }
+    public Terminal? Out3Terminal { get; private set; }
 
     // Tương thích ngược cho mã nguồn gọi trực tiếp Term1/Term2 của công tắc 1 chiều
     public Terminal Term1 => ComOrInTerminal!;
@@ -228,6 +232,7 @@ public class SwitchComponent : ElectricalComponent
     private static string GetDefaultTitle(SwitchKind kind) => kind switch
     {
         SwitchKind.TwoWay_Staircase => "Công tắc 2 chiều",
+        SwitchKind.Intermediate_4Way => "Công tắc trung gian 4 chân",
         SwitchKind.Rotary3Pos_1_0_2 => "Công tắc xoay 1-0-2",
         _ => "Công tắc 1 chiều"
     };
@@ -235,6 +240,7 @@ public class SwitchComponent : ElectricalComponent
     private static double GetWidthForKind(SwitchKind kind) => kind switch
     {
         SwitchKind.TwoWay_Staircase => 100,
+        SwitchKind.Intermediate_4Way => 100,
         SwitchKind.Rotary3Pos_1_0_2 => 120,
         _ => 80
     };
@@ -255,6 +261,7 @@ public class SwitchComponent : ElectricalComponent
         ComOrInTerminal = null;
         Out1Terminal = null;
         Out2Terminal = null;
+        Out3Terminal = null;
 
         switch (SwitchKind)
         {
@@ -267,6 +274,13 @@ public class SwitchComponent : ElectricalComponent
                 ComOrInTerminal = AddOrReuseTerminal(existing, "COM", "COM", 60, 0, TerminalSide.Top, "Chân chung COM");
                 Out1Terminal = AddOrReuseTerminal(existing, "1", "L1", 20, 100, TerminalSide.Bottom, "Nhánh cầu thang L1");
                 Out2Terminal = AddOrReuseTerminal(existing, "2", "L2", 80, 100, TerminalSide.Bottom, "Nhánh cầu thang L2");
+                break;
+
+            case SwitchKind.Intermediate_4Way:
+                ComOrInTerminal = AddOrReuseTerminal(existing, "1", "1", 20, 0, TerminalSide.Top, "Chân vào trên trái (1)");
+                Out1Terminal = AddOrReuseTerminal(existing, "2", "2", 80, 0, TerminalSide.Top, "Chân vào trên phải (2)");
+                Out2Terminal = AddOrReuseTerminal(existing, "3", "3", 20, 100, TerminalSide.Bottom, "Chân ra dưới trái (3)");
+                Out3Terminal = AddOrReuseTerminal(existing, "4", "4", 80, 100, TerminalSide.Bottom, "Chân ra dưới phải (4)");
                 break;
 
             case SwitchKind.Rotary3Pos_1_0_2:
@@ -282,6 +296,7 @@ public class SwitchComponent : ElectricalComponent
         switch (SwitchKind)
         {
             case SwitchKind.OneWay_1_2:
+            case SwitchKind.Intermediate_4Way:
                 Position = Position == 1 ? 0 : 1;
                 break;
             case SwitchKind.TwoWay_Staircase:
@@ -321,6 +336,22 @@ public class SwitchComponent : ElectricalComponent
                     yield return new InternalConductivePath(ComOrInTerminal, Out1Terminal, $"{DisplayName} (COM-L1)");
                 else if (Position == 2 && Out2Terminal is not null)
                     yield return new InternalConductivePath(ComOrInTerminal, Out2Terminal, $"{DisplayName} (COM-L2)");
+                break;
+
+            case SwitchKind.Intermediate_4Way:
+                if (Out1Terminal is not null && Out2Terminal is not null && Out3Terminal is not null)
+                {
+                    if (Position == 1)
+                    {
+                        yield return new InternalConductivePath(ComOrInTerminal, Out3Terminal, $"{DisplayName} (1-4)");
+                        yield return new InternalConductivePath(Out1Terminal, Out2Terminal, $"{DisplayName} (2-3)");
+                    }
+                    else
+                    {
+                        yield return new InternalConductivePath(ComOrInTerminal, Out2Terminal, $"{DisplayName} (1-3)");
+                        yield return new InternalConductivePath(Out1Terminal, Out3Terminal, $"{DisplayName} (2-4)");
+                    }
+                }
                 break;
 
             case SwitchKind.Rotary3Pos_1_0_2:

@@ -110,10 +110,14 @@
     <sys:String x:Key="Str.Comp.Mcb1P.Sub">6A–63A • Đặc tuyến B, C, D</sys:String>
     <sys:String x:Key="Str.Comp.Mcb3P.Title">Aptomat MCB 3 Pha</sys:String>
     <sys:String x:Key="Str.Comp.Mcb3P.Sub">6A–63A • Bảo vệ ngắn mạch 3P</sys:String>
+    <sys:String x:Key="Str.Comp.Mccb3P.Title">Aptomat khối MCCB 3 Pha</sys:String>
+    <sys:String x:Key="Str.Comp.Mccb3P.Sub">100A–630A • Nút TEST &amp; bảo vệ 3P</sys:String>
     <sys:String x:Key="Str.Comp.Sw1W.Title">Công tắc 1 chiều (1-2)</sys:String>
     <sys:String x:Key="Str.Comp.Sw1W.Sub">Đóng cắt dân dụng cơ bản</sys:String>
     <sys:String x:Key="Str.Comp.Sw2W.Title">Công tắc 2 chiều (Cầu thang)</sys:String>
     <sys:String x:Key="Str.Comp.Sw2W.Sub">Chuyển nhánh COM - L1 - L2</sys:String>
+    <sys:String x:Key="Str.Comp.Sw4W.Title">Công tắc trung gian 4 chân (4-Way)</sys:String>
+    <sys:String x:Key="Str.Comp.Sw4W.Sub">Đảo mạch cầu thang 3 vị trí (1-2-3-4)</sys:String>
     <sys:String x:Key="Str.Comp.SwRot.Title">Công tắc xoay 3 vị trí</sys:String>
     <sys:String x:Key="Str.Comp.SwRot.Sub">1 - 0 - 2 (Man / Off / Auto)</sys:String>
     <sys:String x:Key="Str.Comp.PbNo.Title">Nút nhấn LA38 (Xanh)</sys:String>
@@ -130,6 +134,8 @@
     <sys:String x:Key="Str.Comp.KnifeSw.Sub">1P (2 cực) / 3P (3 cực) / Đảo 1-0-2</sys:String>
     <sys:String x:Key="Str.Comp.LimitSw.Title">Công tắc hành trình (ME-8104)</sys:String>
     <sys:String x:Key="Str.Comp.LimitSw.Sub">Tay gạt con lăn • NC(1-2) + NO(3-4)</sys:String>
+    <sys:String x:Key="Str.Comp.MicroSw.Title">Công tắc hành trình mini (Micro Switch)</sys:String>
+    <sys:String x:Key="Str.Comp.MicroSw.Sub">3 chân C - NO - NC • 5A 250VAC</sys:String>
     <sys:String x:Key="Str.Comp.Contactor.Title">Contactor (LC1D / MC)</sys:String>
     <sys:String x:Key="Str.Comp.Contactor.Sub">Coil 24V–380V • Phụ 1NO / 1NC</sys:String>
     <sys:String x:Key="Str.Comp.Vfd.Title">Biến tần (VFD / Inverter)</sys:String>
@@ -260,6 +266,7 @@
     <sys:String x:Key="Str.Menu.SwitchType">🎛 Loại công tắc</sys:String>
     <sys:String x:Key="Str.Menu.Sw1Way">Công tắc 1 chiều (1 - 2)</sys:String>
     <sys:String x:Key="Str.Menu.Sw2Way">Công tắc 2 chiều / cầu thang (COM - L1 - L2)</sys:String>
+    <sys:String x:Key="Str.Menu.Sw4Way">Công tắc trung gian 4 chân (1-3/2-4 ↔ 1-4/2-3)</sys:String>
     <sys:String x:Key="Str.Menu.SwRotary">Công tắc xoay 3 vị trí (1 - 0 - 2 Man/Off/Auto)</sys:String>
 
     <sys:String x:Key="Str.Menu.CoilVoltage">⚡ Điện áp định mức ({0})</sys:String>
@@ -277,6 +284,7 @@
     <sys:String x:Key="Str.Menu.ManualReset">Reset tay (Manual Reset)</sys:String>
     <sys:String x:Key="Str.Menu.AutoReset">Reset tự động (Auto Reset)</sys:String>
     <sys:String x:Key="Str.Menu.TestTrip">🔥 Giả lập Quá tải (Test Trip: Mở 95-96, Đóng 97-98)</sys:String>
+    <sys:String x:Key="Str.Menu.MccbTestTrip">⚡ Bấm nút TEST (Nhảy Trip bảo vệ)</sys:String>
     <sys:String x:Key="Str.Menu.DoReset">↺ Nhấn Reset phục hồi Rơ-le nhiệt</sys:String>
 
     <sys:String x:Key="Str.Menu.TimerMode">⏱ Chế độ hoạt động Timer</sys:String>
@@ -1018,5 +1026,74 @@
     <sys:String x:Key="Str.Plc.ImportTiaFail">Lỗi nhập tệp TIA Portal: {0}</sys:String>
     <sys:String x:Key="Str.Plc.ImportTiaWarnTitle">Cảnh báo khi nhập tệp TIA Portal (.xml / .xlsx)</sys:String>
     <sys:String x:Key="Str.Plc.ImportTiaWarnIntro">Đã nhập thành công {0} khối ({1} Network) và {2} Tag. Tuy nhiên có {3} mục cần lưu ý:</sys:String>
+
+    <!-- Mạch nguyên lý chuẩn IEC 60617 (Schematic Editor Window & Netlist Check) -->
+    <sys:String x:Key="Str.Toolbar.SchematicTip">Mở cửa sổ Mạch nguyên lý chuẩn IEC 60617 (Đồng bộ 2 chiều &amp; Kiểm tra đấu dây)</sys:String>
+    <sys:String x:Key="Str.Sch.WindowTitle">Mạch Nguyên Lý (IEC 60617) — Đồng bộ 2 chiều</sys:String>
+    <sys:String x:Key="Str.Sch.HideTip">Ẩn cửa sổ Mạch nguyên lý (giữ nguyên sơ đồ)</sys:String>
+    <sys:String x:Key="Str.Sch.PaletteHeader">KÝ HIỆU IEC 60617</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.Power">1. NGUỒN &amp; BẢO VỆ</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.Contacts">2. TIẾP ĐIỂM ĐIỀU KHIỂN</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.CoilsLoads">3. CUỘN HÚT &amp; TẢI</sys:String>
+    <sys:String x:Key="Str.Sch.BtnNetlistCheck">✓ Kiểm tra đấu dây</sys:String>
+    <sys:String x:Key="Str.Sch.QuickLinkLabel">🔗 Liên kết thiết bị:</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.LinkComponent">🔗 Liên kết thiết bị (Link Component)</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.NoCompatible">Chưa có thiết bị tương thích trên mạch đi dây</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.Unlink">Gỡ liên kết</sys:String>
+    <sys:String x:Key="Str.Sch.Status.Ready">Kéo ký hiệu IEC vào vùng vẽ, bấm chân A → B để nối dây, chuột phải để liên kết với thiết bị bên mạch đi dây.</sys:String>
+    <sys:String x:Key="Str.Sch.Status.Wiring">Đang nối dây nguyên lý — Click điểm trống để bẻ góc vuông, Click chân đích để hoàn tất (ESC/Chuột phải hủy).</sys:String>
+
+    <sys:String x:Key="Str.Sch.Sym.L1">Thanh nguồn L1</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.L2">Thanh nguồn L2</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.L3">Thanh nguồn L3</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.N">Thanh trung tính N</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PE">Tiếp địa PE</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.DcPlus">Nguồn DC (+24V)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.DcMinus">Nguồn DC (0V)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Fuse">Cầu chì (FU)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb1P">Aptomat 1 cực (QF)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb2P">Aptomat 1P+N (QF 2P)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb3P">Aptomat 3P (QF 3P)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Thermal3P">Phần tử nhiệt 3P (RN)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PbNo">Nút nhấn NO (SB)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PbNc">Nút nhấn NC (SB)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.EStop">Dừng khẩn cấp (E-Stop)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Sw1W">Công tắc 1 chiều</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Sw2W">Công tắc 2 chiều</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.LimitNo">Hành trình NO (SQ)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.LimitNc">Hành trình NC (SQ)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Km3P">Tiếp điểm động lực 3P</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.AuxNo">Tiếp điểm phụ NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.AuxNc">Tiếp điểm phụ NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TonNo">Tiếp điểm ON-Delay NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TonNc">Tiếp điểm ON-Delay NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.ToffNo">Tiếp điểm OFF-Delay NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.ToffNc">Tiếp điểm OFF-Delay NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.RnNc">Tiếp điểm nhiệt 95-96</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.RnNo">Tiếp điểm nhiệt 97-98</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.SensNo">Tiếp điểm cảm biến NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.SensNc">Tiếp điểm cảm biến NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Coil">Cuộn hút Contactor/Rơ-le</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TimerOn">Cuộn hút Timer ON-Delay</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TimerOff">Cuộn hút Timer OFF-Delay</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Pilot">Đèn báo pha (H)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Lamp">Bóng đèn chiếu sáng (EL)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Voltmeter">Đồng hồ Volt (PV)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor1P">Động cơ 1 Pha (M 1~)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor3P">Động cơ 3 Pha (3 đầu dây)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor6P">Động cơ 3 Pha (6 đầu dây)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Junction">Điểm rẽ nhánh chữ T</sys:String>
+
+    <sys:String x:Key="Str.Sch.Netlist.Empty">Sơ đồ nguyên lý đang trống — hãy đặt ký hiệu và nối dây trước khi kiểm tra.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.Passed">✓ ĐẠT CHUẨN 100%: Khớp hoàn toàn {0} nút đẳng thế ({1} liên kết dây) giữa Mạch nguyên lý và Mạch đi dây!</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.Failed">⚠ PHÁT HIỆN LỖI ĐẤU DÂY: {0} thiếu dây • {1} đấu thừa/sai dây • {2} ký hiệu chưa liên kết (bấm từng dòng để soi vị trí).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.AllMatchHint">Mọi dây dẫn vật lý trên mạch đi dây đều khớp 100% với bản vẽ nguyên lý IEC 60617.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeMissing">THIẾU DÂY</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeExtra">ĐẤU THỪA / SAI</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeUnlinked">CHƯA LIÊN KẾT</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescMissing">Thiếu dây nối giữa {0} ↔ {1} (có trên nguyên lý nhưng chưa đấu bên mạch đi dây).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescExtra">Đấu thừa / sai dây giữa {0} ↔ {1} (không tồn tại trên sơ đồ nguyên lý).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescUnlinked">Ký hiệu [{0}] ({1}) chưa được liên kết với thiết bị thực tế nào bên mạch đi dây.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescUnlinkedPin">Ký hiệu [{0}] có chân [{1}] chưa ánh xạ tới chân thiết bị thực tế.</sys:String>
 
 </ResourceDictionary>

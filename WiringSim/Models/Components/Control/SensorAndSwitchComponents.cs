@@ -53,12 +53,12 @@ public sealed class LimitSwitchComponent : ElectricalComponent
     public Terminal Nc21 => Nc1;
     public Terminal Nc22 => Nc2;
 
-    public LimitSwitchComponent() : base("SQ", 100, 120)
+    public LimitSwitchComponent() : base("SQ", 100, 140)
     {
-        Nc1 = AddTerminal("1", "1(NC)", 20, 0, TerminalSide.Top, "Tiếp điểm thường đóng NC (1)");
-        No3 = AddTerminal("3", "3(NO)", 80, 0, TerminalSide.Top, "Tiếp điểm thường mở NO (3)");
-        Nc2 = AddTerminal("2", "2(NC)", 20, 120, TerminalSide.Bottom, "Tiếp điểm thường đóng NC (2)");
-        No4 = AddTerminal("4", "4(NO)", 80, 120, TerminalSide.Bottom, "Tiếp điểm thường mở NO (4)");
+        Nc1 = AddTerminal("1", "1(NC)", 20, 140, TerminalSide.Bottom, "Tiếp điểm thường đóng NC (1)");
+        Nc2 = AddTerminal("2", "2(NC)", 40, 140, TerminalSide.Bottom, "Tiếp điểm thường đóng NC (2)");
+        No3 = AddTerminal("3", "3(NO)", 60, 140, TerminalSide.Bottom, "Tiếp điểm thường mở NO (3)");
+        No4 = AddTerminal("4", "4(NO)", 80, 140, TerminalSide.Bottom, "Tiếp điểm thường mở NO (4)");
     }
 
     public override IEnumerable<InternalConductivePath> GetInternalConductivePaths()
@@ -67,6 +67,62 @@ public sealed class LimitSwitchComponent : ElectricalComponent
             yield return new InternalConductivePath(No3, No4, $"{DisplayName} (3-4 NO)");
         else
             yield return new InternalConductivePath(Nc1, Nc2, $"{DisplayName} (1-2 NC)");
+    }
+
+    public override void ResetSimulationState()
+    {
+        base.ResetSimulationState();
+        if (ActionMode == PushButtonActionMode.Momentary)
+            IsActuated = false;
+    }
+
+    public override Dictionary<string, string> ExportProperties() => new()
+    {
+        ["ActionMode"] = ActionMode.ToString(),
+        ["IsActuated"] = (ActionMode == PushButtonActionMode.Latching && IsActuated).ToString()
+    };
+
+    public override void ImportProperties(IReadOnlyDictionary<string, string> props)
+    {
+        if (props.TryGetValue("ActionMode", out var mStr) && Enum.TryParse<PushButtonActionMode>(mStr, true, out var m))
+            ActionMode = m;
+        if (props.TryGetValue("IsActuated", out var aStr) && bool.TryParse(aStr, out bool act))
+            IsActuated = act;
+    }
+}
+
+/// <summary>
+/// Công tắc hành trình mini 3 chân kiểu Micro Switch (SS-5GL / V-156-1C25):
+/// - Thân nhựa đen nhám nhỏ gọn (5A 250VAC), cần lá thép mỏng gắn con lăn nhỏ phía trên.
+/// - 3 chân cắm lá đồng phẳng phía dưới: C (COM), NO (thường mở), NC (thường đóng).
+/// - Mặc định kiểu nhấn giữ tự nhả (Momentary), có thể chuyển sang nhấn khóa (Latching).
+/// </summary>
+public sealed class MicroSwitchComponent : ElectricalComponent
+{
+    public const string TypeId = "MICRO_SWITCH";
+    public override string TypeKey => TypeId;
+    public override ComponentCategory Category => ComponentCategory.SwitchingAndControl;
+
+    public PushButtonActionMode ActionMode { get; set; } = PushButtonActionMode.Momentary;
+    public bool IsActuated { get; set; }
+
+    public Terminal PinCom { get; }
+    public Terminal PinNo { get; }
+    public Terminal PinNc { get; }
+
+    public MicroSwitchComponent() : base("MS", 120, 80)
+    {
+        PinCom = AddTerminal("C", "C(COM)", 20, 80, TerminalSide.Bottom, "Chân chung C (COM)");
+        PinNo = AddTerminal("NO", "NO", 60, 80, TerminalSide.Bottom, "Tiếp điểm thường mở (NO)");
+        PinNc = AddTerminal("NC", "NC", 100, 80, TerminalSide.Bottom, "Tiếp điểm thường đóng (NC)");
+    }
+
+    public override IEnumerable<InternalConductivePath> GetInternalConductivePaths()
+    {
+        if (IsActuated)
+            yield return new InternalConductivePath(PinCom, PinNo, $"{DisplayName} (C-NO)");
+        else
+            yield return new InternalConductivePath(PinCom, PinNc, $"{DisplayName} (C-NC)");
     }
 
     public override void ResetSimulationState()

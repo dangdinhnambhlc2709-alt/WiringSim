@@ -110,10 +110,14 @@
     <sys:String x:Key="Str.Comp.Mcb1P.Sub">6A–63A • Curve B, C, D</sys:String>
     <sys:String x:Key="Str.Comp.Mcb3P.Title">3-Phase MCB Breaker</sys:String>
     <sys:String x:Key="Str.Comp.Mcb3P.Sub">6A–63A • 3-Pole Short Protection</sys:String>
+    <sys:String x:Key="Str.Comp.Mccb3P.Title">3-Phase MCCB Breaker</sys:String>
+    <sys:String x:Key="Str.Comp.Mccb3P.Sub">100A–630A • Molded Case &amp; TEST Button</sys:String>
     <sys:String x:Key="Str.Comp.Sw1W.Title">1-Way Switch (1-2)</sys:String>
     <sys:String x:Key="Str.Comp.Sw1W.Sub">Standard ON/OFF wall switch</sys:String>
     <sys:String x:Key="Str.Comp.Sw2W.Title">2-Way Staircase Switch</sys:String>
     <sys:String x:Key="Str.Comp.Sw2W.Sub">Changeover COM - L1 - L2</sys:String>
+    <sys:String x:Key="Str.Comp.Sw4W.Title">4-Way Intermediate Switch</sys:String>
+    <sys:String x:Key="Str.Comp.Sw4W.Sub">3-Location Staircase Crossover (1-2-3-4)</sys:String>
     <sys:String x:Key="Str.Comp.SwRot.Title">3-Position Rotary Switch</sys:String>
     <sys:String x:Key="Str.Comp.SwRot.Sub">1 - 0 - 2 (Man / Off / Auto)</sys:String>
     <sys:String x:Key="Str.Comp.PbNo.Title">LA38 Pushbutton (Green)</sys:String>
@@ -130,6 +134,8 @@
     <sys:String x:Key="Str.Comp.KnifeSw.Sub">1P (2-Pole) / 3P (3-Pole) / Changeover 1-0-2</sys:String>
     <sys:String x:Key="Str.Comp.LimitSw.Title">Limit Switch (ME-8104)</sys:String>
     <sys:String x:Key="Str.Comp.LimitSw.Sub">Roller Lever • NC(1-2) + NO(3-4)</sys:String>
+    <sys:String x:Key="Str.Comp.MicroSw.Title">Mini Micro Switch (3-Pin)</sys:String>
+    <sys:String x:Key="Str.Comp.MicroSw.Sub">SPDT C - NO - NC • 5A 250VAC</sys:String>
     <sys:String x:Key="Str.Comp.Contactor.Title">Contactor (LC1D / MC)</sys:String>
     <sys:String x:Key="Str.Comp.Contactor.Sub">24V–380V Coil • Aux 1NO / 1NC</sys:String>
     <sys:String x:Key="Str.Comp.Vfd.Title">VFD / Inverter Drive</sys:String>
@@ -260,6 +266,7 @@
     <sys:String x:Key="Str.Menu.SwitchType">🎛 Switch Type</sys:String>
     <sys:String x:Key="Str.Menu.Sw1Way">1-Way Switch (1 - 2)</sys:String>
     <sys:String x:Key="Str.Menu.Sw2Way">2-Way Staircase Switch (COM - L1 - L2)</sys:String>
+    <sys:String x:Key="Str.Menu.Sw4Way">4-Way Intermediate Switch (1-3/2-4 ↔ 1-4/2-3)</sys:String>
     <sys:String x:Key="Str.Menu.SwRotary">3-Position Rotary Switch (1 - 0 - 2 Man/Off/Auto)</sys:String>
 
     <sys:String x:Key="Str.Menu.CoilVoltage">⚡ Rated Voltage ({0})</sys:String>
@@ -277,6 +284,7 @@
     <sys:String x:Key="Str.Menu.ManualReset">Manual Reset</sys:String>
     <sys:String x:Key="Str.Menu.AutoReset">Automatic Reset</sys:String>
     <sys:String x:Key="Str.Menu.TestTrip">🔥 Simulate Overload (Test Trip: Open 95-96, Close 97-98)</sys:String>
+    <sys:String x:Key="Str.Menu.MccbTestTrip">⚡ Push TEST Button (Instant Trip)</sys:String>
     <sys:String x:Key="Str.Menu.DoReset">↺ Reset Overload Relay</sys:String>
 
     <sys:String x:Key="Str.Menu.TimerMode">⏱ Timer Operating Mode</sys:String>
@@ -1018,5 +1026,74 @@
     <sys:String x:Key="Str.Plc.ImportTiaFail">Failed to import TIA Portal file: {0}</sys:String>
     <sys:String x:Key="Str.Plc.ImportTiaWarnTitle">TIA Portal (.xml / .xlsx) Import Warnings</sys:String>
     <sys:String x:Key="Str.Plc.ImportTiaWarnIntro">Imported {0} block(s) ({1} networks) and {2} tag(s) with {3} warning(s):</sys:String>
+
+    <!-- IEC 60617 Schematic Editor Window & Netlist Check -->
+    <sys:String x:Key="Str.Toolbar.SchematicTip">Open IEC 60617 Schematic Editor Window (2-Way Sync &amp; Wiring Netlist Check)</sys:String>
+    <sys:String x:Key="Str.Sch.WindowTitle">Schematic Editor (IEC 60617) — 2-Way Live Sync</sys:String>
+    <sys:String x:Key="Str.Sch.HideTip">Hide Schematic Editor (preserves current schematic)</sys:String>
+    <sys:String x:Key="Str.Sch.PaletteHeader">IEC 60617 SYMBOLS</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.Power">1. POWER &amp; PROTECTION</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.Contacts">2. CONTROL CONTACTS</sys:String>
+    <sys:String x:Key="Str.Sch.Cat.CoilsLoads">3. COILS &amp; LOADS</sys:String>
+    <sys:String x:Key="Str.Sch.BtnNetlistCheck">✓ Netlist Check</sys:String>
+    <sys:String x:Key="Str.Sch.QuickLinkLabel">🔗 Link Device:</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.LinkComponent">🔗 Link Component</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.NoCompatible">No compatible device on wiring canvas</sys:String>
+    <sys:String x:Key="Str.Sch.Menu.Unlink">Unlink</sys:String>
+    <sys:String x:Key="Str.Sch.Status.Ready">Drag IEC symbols onto the canvas, click Pin A → B to wire, right-click to link with a physical wiring device.</sys:String>
+    <sys:String x:Key="Str.Sch.Status.Wiring">Routing schematic wire — Click empty space for 90° bend, click target pin to finish (ESC/Right-click to cancel).</sys:String>
+
+    <sys:String x:Key="Str.Sch.Sym.L1">Phase Rail L1</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.L2">Phase Rail L2</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.L3">Phase Rail L3</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.N">Neutral Rail N</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PE">Earth Ground PE</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.DcPlus">DC Supply (+24V)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.DcMinus">DC Return (0V)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Fuse">Fuse (FU)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb1P">1-Pole Breaker (QF)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb2P">1P+N Breaker (QF 2P)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Mcb3P">3-Pole Breaker (QF 3P)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Thermal3P">3P Thermal Heater (RN)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PbNo">Pushbutton NO (SB)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.PbNc">Pushbutton NC (SB)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.EStop">Emergency Stop (E-Stop)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Sw1W">1-Way Switch</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Sw2W">2-Way Switch</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.LimitNo">Limit Switch NO (SQ)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.LimitNc">Limit Switch NC (SQ)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Km3P">3P Power Contacts (KM)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.AuxNo">Auxiliary Contact NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.AuxNc">Auxiliary Contact NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TonNo">ON-Delay Contact NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TonNc">ON-Delay Contact NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.ToffNo">OFF-Delay Contact NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.ToffNc">OFF-Delay Contact NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.RnNc">Thermal Contact 95-96</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.RnNo">Thermal Contact 97-98</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.SensNo">Sensor Contact NO</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.SensNc">Sensor Contact NC</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Coil">Contactor / Relay Coil</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TimerOn">ON-Delay Timer Coil</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.TimerOff">OFF-Delay Timer Coil</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Pilot">Pilot Light (H)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Lamp">Lighting Lamp (EL)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Voltmeter">Voltmeter (PV)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor1P">1-Phase Motor (M 1~)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor3P">3-Phase Motor (3-Pin)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Motor6P">3-Phase Motor (6-Pin)</sys:String>
+    <sys:String x:Key="Str.Sch.Sym.Junction">T-Junction Dot</sys:String>
+
+    <sys:String x:Key="Str.Sch.Netlist.Empty">Schematic is empty — place IEC symbols and draw wires before running Netlist Check.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.Passed">✓ PASSED 100%: All {0} equipotential nets ({1} wire connections) match between Schematic and Wiring!</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.Failed">⚠ WIRING MISMATCH: {0} missing • {1} extra/wrong • {2} unlinked symbol(s) (click an item to highlight).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.AllMatchHint">Every physical wire on the wiring canvas matches the IEC 60617 schematic 100%.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeMissing">MISSING WIRE</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeExtra">EXTRA / WRONG</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.BadgeUnlinked">UNLINKED</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescMissing">Missing wire between {0} ↔ {1} (present on schematic but not wired physically).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescExtra">Extra or wrong wire between {0} ↔ {1} (not present on schematic).</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescUnlinked">Symbol [{0}] ({1}) is not linked to any physical device on the wiring canvas.</sys:String>
+    <sys:String x:Key="Str.Sch.Netlist.DescUnlinkedPin">Symbol [{0}] has pin [{1}] not mapped to a physical device terminal.</sys:String>
 
 </ResourceDictionary>

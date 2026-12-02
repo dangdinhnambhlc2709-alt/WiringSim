@@ -3,6 +3,7 @@ using WiringSim.Models.Components.Loads;
 using WiringSim.Models.Components.Sources;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
+using WiringSim.Models.Schematic;
 using WiringSim.UI.Services;
 
 namespace WiringSim.Models.Presets;
@@ -15,6 +16,13 @@ public sealed record PresetCircuitDefinition(
 {
     public string Name => LocalizationManager.Get(NameKey);
     public string GuideSummary => LocalizationManager.Get(GuideKey);
+
+    public (List<ElectricalComponent> Components, List<WireModel> Wires, List<SchematicSymbol> SchematicSymbols, List<SchematicWire> SchematicWires) BuildWithSchematic()
+    {
+        var (comps, wires) = Builder();
+        var (syms, sWires) = PresetSchematicBuilder.BuildForPreset(Key, comps);
+        return (comps, wires, syms, sWires);
+    }
 }
 
 /// <summary>

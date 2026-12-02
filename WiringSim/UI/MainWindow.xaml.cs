@@ -10,6 +10,7 @@ using WiringSim.Models.Components.Control;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
 using WiringSim.Models.Presets;
+using WiringSim.Models.Schematic;
 using WiringSim.Models.Serialization;
 using WiringSim.Simulation;
 using WiringSim.UI.Dialogs;
@@ -29,9 +30,11 @@ public partial class MainWindow : Window
 {
     private readonly CircuitSimulationEngine _simEngine = new();
     private readonly CircuitHistoryManager _history = new();
+    private readonly SchematicDocument _schematicDoc = new();
     private readonly UserSettingsModel _settings;
     private readonly Dictionary<string, VfdKeypadDialog> _openVfdDialogs = new();
     private PlcLadderWindow? _plcLadderWindow;
+    private SchematicWindow? _schematicWindow;
 
     private Point _paletteDragStart;
     private bool _isUiInitialized;
@@ -93,6 +96,7 @@ public partial class MainWindow : Window
         WiringCanvas.SelectionChanged += () =>
         {
             BtnDeleteSelected.IsEnabled = WiringCanvas.CurrentMode == AppMode.Design && WiringCanvas.HasSelection;
+            _schematicWindow?.SetCrossProbedComponent(WiringCanvas.SelectedComponent?.Id);
         };
 
         WiringCanvas.CircuitModified += () =>
@@ -111,7 +115,8 @@ public partial class MainWindow : Window
                 }
                 _isDirty = true;
                 UpdateProjectTitleDisplay();
-                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires);
+                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+                _schematicWindow?.RefreshVisuals();
             }
         };
 
@@ -128,6 +133,7 @@ public partial class MainWindow : Window
         WiringCanvas.UserInteractedInSimulation += () =>
         {
             _simEngine.StepSimulation(0.0);
+            _schematicWindow?.RefreshVisuals();
             if (_plcLadderWindow is { IsVisible: true })
                 _plcLadderWindow.LadderEditor.RefreshOnlineMonitoring();
         };
@@ -136,6 +142,7 @@ public partial class MainWindow : Window
         {
             WiringCanvas.SetFaultOverlay(_simEngine.ActiveFault);
             WiringCanvas.InvalidateVisual();
+            _schematicWindow?.RefreshVisuals();
             if (_plcLadderWindow is { IsVisible: true } && (++_plcMonitorTickDivider % 2 == 0))
             {
                 _plcLadderWindow.LadderEditor.RefreshOnlineMonitoring();
@@ -269,6 +276,12 @@ public partial class MainWindow : Window
             _plcLadderWindow = null;
         }
 
+        if (_schematicWindow is not null)
+        {
+            try { _schematicWindow.ForceClose(); } catch { }
+            _schematicWindow = null;
+        }
+
         base.OnClosing(e);
     }
 
@@ -330,6 +343,53 @@ public partial class MainWindow : Window
     {
         var plc = WiringCanvas.Components.OfType<PlcControllerComponent>().FirstOrDefault();
         OpenPlcLadderWindow(plc, openTagTable: false);
+    }
+
+    public SchematicWindow EnsureSchematicWindow()
+    {
+        if (_schematicWindow is not null)
+            return _schematicWindow;
+
+        _schematicWindow = new SchematicWindow();
+        _schematicWindow.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
+        _schematicWindow.SchematicModified += () =>
+        {
+            if (!_isApplyingHistory)
+            {
+                _isDirty = true;
+                UpdateProjectTitleDisplay();
+                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+            }
+        };
+        _schematicWindow.UserInteractedInSimulation += () =>
+        {
+            if (WiringCanvas.CurrentMode == AppMode.Simulation)
+            {
+                _simEngine.StepSimulation(0.0);
+                WiringCanvas.InvalidateVisual();
+                _schematicWindow?.RefreshVisuals();
+            }
+        };
+        _schematicWindow.CrossProbeComponentRequested += compId => WiringCanvas.SetCrossProbeHighlight(compId);
+        _schematicWindow.NetlistIssueSelected += issue => WiringCanvas.SetNetlistIssueHighlight(issue);
+        return _schematicWindow;
+    }
+
+    public void OpenSchematicWindow(bool fitView = true)
+    {
+        var win = EnsureSchematicWindow();
+        win.SetMode(WiringCanvas.CurrentMode);
+        win.PresentWindow(fitView);
+    }
+
+    private void OnToggleSchematicClick(object sender, RoutedEventArgs e)
+    {
+        if (_schematicWindow is { IsVisible: true })
+        {
+            _schematicWindow.Activate();
+            return;
+        }
+        OpenSchematicWindow(fitView: true);
     }
 
     private void OnMinimizeWindowClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -635,9 +695,12 @@ public partial class MainWindow : Window
         RbDesignMode.IsChecked = true;
         HideShortCircuitBanner();
 
-        var (comps, wires) = preset.Builder();
+        var (comps, wires, schSyms, schWires) = preset.BuildWithSchematic();
         _isApplyingHistory = true;
         WiringCanvas.LoadCircuit(comps, wires, autoFit: true, raiseModified: false);
+        _schematicDoc.ReplaceAll(schSyms, schWires);
+        WiringCanvas.SetCrossProbeHighlight(null);
+        WiringCanvas.SetNetlistIssueHighlight(null);
         _isApplyingHistory = false;
         CloseStaleVfdDialogs(closeAll: true);
 
@@ -645,8 +708,17 @@ public partial class MainWindow : Window
         _isDirty = false;
         UpdateProjectTitleDisplay();
         UpdateCircuitStats();
-        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires);
+        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
         _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
+
+        if (_schematicWindow is not null)
+        {
+            _schematicWindow.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
+            if (schSyms.Count == 0 && _schematicWindow.IsVisible)
+                _schematicWindow.Hide();
+            else if (_schematicWindow.IsVisible)
+                _schematicWindow.SchematicCanvas.ResetOrFitView();
+        }
 
         TxtGuideBanner.Text = $"📘 {preset.Name}: {preset.GuideSummary}";
         GuideBanner.Visibility = Visibility.Visible;
@@ -678,6 +750,9 @@ public partial class MainWindow : Window
 
         _isApplyingHistory = true;
         WiringCanvas.ClearAll(raiseModified: false);
+        _schematicDoc.Clear();
+        WiringCanvas.SetCrossProbeHighlight(null);
+        WiringCanvas.SetNetlistIssueHighlight(null);
         _isApplyingHistory = false;
         CloseStaleVfdDialogs(closeAll: true);
 
@@ -685,7 +760,8 @@ public partial class MainWindow : Window
         _isDirty = false;
         UpdateProjectTitleDisplay();
         UpdateCircuitStats();
-        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires);
+        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+        _schematicWindow?.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
         if (_plcLadderWindow is not null)
         {
             _plcLadderWindow.LadderEditor.BindPlc(null);
@@ -713,7 +789,7 @@ public partial class MainWindow : Window
             try
             {
                 string title = Path.GetFileNameWithoutExtension(dlg.FileName);
-                CircuitSerializer.SaveToFile(dlg.FileName, WiringCanvas.Components, WiringCanvas.Wires, title);
+                CircuitSerializer.SaveToFile(dlg.FileName, WiringCanvas.Components, WiringCanvas.Wires, title, _schematicDoc.Symbols, _schematicDoc.Wires);
                 _openedFileName = Path.GetFileName(dlg.FileName);
                 _isDirty = false;
                 UpdateProjectTitleDisplay();
@@ -745,9 +821,12 @@ public partial class MainWindow : Window
                 HideShortCircuitBanner();
                 GuideBanner.Visibility = Visibility.Collapsed;
 
-                var (comps, wires, title) = CircuitSerializer.LoadFromFile(dlg.FileName);
+                var (comps, wires, schSyms, schWires, title) = CircuitSerializer.LoadFullFromFile(dlg.FileName);
                 _isApplyingHistory = true;
                 WiringCanvas.LoadCircuit(comps, wires, autoFit: true, raiseModified: false);
+                _schematicDoc.ReplaceAll(schSyms, schWires);
+                WiringCanvas.SetCrossProbeHighlight(null);
+                WiringCanvas.SetNetlistIssueHighlight(null);
                 _isApplyingHistory = false;
                 CloseStaleVfdDialogs(closeAll: true);
 
@@ -755,8 +834,9 @@ public partial class MainWindow : Window
                 _isDirty = false;
                 UpdateProjectTitleDisplay();
                 UpdateCircuitStats();
-                _history.Reset(WiringCanvas.Components, WiringCanvas.Wires);
+                _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
                 _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
+                _schematicWindow?.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
 
                 var loadedPlc = WiringCanvas.Components.OfType<PlcControllerComponent>().FirstOrDefault();
                 if (loadedPlc is not null)
@@ -781,11 +861,12 @@ public partial class MainWindow : Window
     private void PerformUndo()
     {
         if (WiringCanvas.CurrentMode != AppMode.Design) return;
-        var prev = _history.Undo();
+        var prev = _history.UndoFull();
         if (prev is null) return;
 
         _isApplyingHistory = true;
         WiringCanvas.LoadCircuit(prev.Value.Components, prev.Value.Wires, autoFit: false, raiseModified: false);
+        _schematicDoc.ReplaceAll(prev.Value.SchematicSymbols, prev.Value.SchematicWires);
         _isApplyingHistory = false;
         ResyncFloatingWindowsAfterCircuitReplace();
         _isDirty = true;
@@ -797,11 +878,12 @@ public partial class MainWindow : Window
     private void PerformRedo()
     {
         if (WiringCanvas.CurrentMode != AppMode.Design) return;
-        var next = _history.Redo();
+        var next = _history.RedoFull();
         if (next is null) return;
 
         _isApplyingHistory = true;
         WiringCanvas.LoadCircuit(next.Value.Components, next.Value.Wires, autoFit: false, raiseModified: false);
+        _schematicDoc.ReplaceAll(next.Value.SchematicSymbols, next.Value.SchematicWires);
         _isApplyingHistory = false;
         ResyncFloatingWindowsAfterCircuitReplace();
         _isDirty = true;
@@ -839,6 +921,7 @@ public partial class MainWindow : Window
             _plcLadderWindow.LadderEditor.BindPlc(matched);
             _plcLadderWindow.UpdateWindowHeaderText();
         }
+        _schematicWindow?.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
     }
 
     // =========================================================================
@@ -863,6 +946,7 @@ public partial class MainWindow : Window
             BtnRedo.IsEnabled = false;
             BtnDeleteSelected.IsEnabled = false;
             _plcLadderWindow?.LadderEditor.SetSimulationMode(true);
+            _schematicWindow?.SetMode(AppMode.Simulation);
             TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.ModeSim");
         }
         else
@@ -879,6 +963,7 @@ public partial class MainWindow : Window
             BtnRedo.IsEnabled = _history.CanRedo;
             BtnDeleteSelected.IsEnabled = WiringCanvas.HasSelection;
             _plcLadderWindow?.LadderEditor.SetSimulationMode(false);
+            _schematicWindow?.SetMode(AppMode.Design);
             TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.ModeDesign");
         }
     }

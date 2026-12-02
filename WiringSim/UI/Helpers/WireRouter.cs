@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using WiringSim.Models;
 using WiringSim.Models.Enums;
+using WiringSim.Models.Schematic;
 
 namespace WiringSim.UI.Helpers;
 
@@ -979,5 +980,206 @@ public static class WireRouter
             clean.Add(pts[i]);
         }
         return clean;
+    }
+
+    // =========================================================================
+    // TÁI SỬ DỤNG ĐỊNH TUYẾN VUÔNG GÓC & CẦU NHẢY GIAO CẮT CHO MẠCH NGUYÊN LÝ IEC
+    // =========================================================================
+
+    public sealed class SchematicWireTopologyAnalysis
+    {
+        public Dictionary<SchematicWire, List<WireCrossingJump>> JumpsByWire { get; } = new();
+        public List<(Point Position, SchematicWire RefWire)> ImplicitJunctionDots { get; } = new();
+    }
+
+    public static void RouteAllSchematicWires(
+        IReadOnlyList<SchematicWire> wires,
+        IReadOnlyList<SchematicSymbol> symbols)
+    {
+        foreach (var wire in wires)
+        {
+            if (wire.HasManualWaypoints)
+            {
+                wire.SyncRoutedPointsFromWaypoints();
+                continue;
+            }
+
+            Point a = new(wire.PinA.CanvasX, wire.PinA.CanvasY);
+            Point b = new(wire.PinB.CanvasX, wire.PinB.CanvasY);
+
+            if (Math.Abs(a.X - b.X) < 0.8 || Math.Abs(a.Y - b.Y) < 0.8)
+            {
+                wire.RoutedPoints = [a, b];
+                continue;
+            }
+
+            // Tự động bẻ góc vuông sạch sẽ bám theo hướng thoát chân của ký hiệu IEC
+            var sideA = wire.PinA.EffectiveSide;
+            var sideB = wire.PinB.EffectiveSide;
+            bool aVert = sideA is TerminalSide.Top or TerminalSide.Bottom;
+            bool bVert = sideB is TerminalSide.Top or TerminalSide.Bottom;
+
+            List<Point> pts;
+            if (aVert && bVert)
+            {
+                double midY = Math.Round(((a.Y + b.Y) / 2.0) / 10.0) * 10.0;
+                pts = [a, new Point(a.X, midY), new Point(b.X, midY), b];
+            }
+            else if (!aVert && !bVert)
+            {
+                double midX = Math.Round(((a.X + b.X) / 2.0) / 10.0) * 10.0;
+                pts = [a, new Point(midX, a.Y), new Point(midX, b.Y), b];
+            }
+            else if (aVert)
+            {
+                pts = [a, new Point(a.X, b.Y), b];
+            }
+            else
+            {
+                pts = [a, new Point(b.X, a.Y), b];
+            }
+
+            wire.RoutedPoints = SimplifyCollinear(pts);
+        }
+    }
+
+    public static SchematicWireTopologyAnalysis AnalyzeSchematicTopology(
+        IReadOnlyList<SchematicWire> wires,
+        IReadOnlyList<SchematicSymbol> symbols)
+    {
+        var result = new SchematicWireTopologyAnalysis();
+        if (wires.Count < 2) return result;
+
+        // Gom nút điện nguyên lý bằng Union-Find trên SchematicPin
+        var parent = new Dictionary<SchematicPin, SchematicPin>();
+        SchematicPin Find(SchematicPin p)
+        {
+            if (!parent.TryGetValue(p, out var r) || r == p) { parent[p] = p; return p; }
+            return parent[p] = Find(r);
+        }
+        void Union(SchematicPin a, SchematicPin b)
+        {
+            var ra = Find(a); var rb = Find(b);
+            if (ra != rb) parent[ra] = rb;
+        }
+        foreach (var w in wires) Union(w.PinA, w.PinB);
+
+        var pinCoords = new List<Point>();
+        foreach (var sym in symbols)
+        {
+            foreach (var p in sym.Pins)
+                pinCoords.Add(new Point(p.CanvasX, p.CanvasY));
+        }
+
+        bool IsNearPin(Point pt)
+        {
+            for (int k = 0; k < pinCoords.Count; k++)
+            {
+                double dx = pt.X - pinCoords[k].X;
+                double dy = pt.Y - pinCoords[k].Y;
+                if (dx * dx + dy * dy <= 49.0) return true;
+            }
+            return false;
+        }
+
+        void AddJump(SchematicWire target, int segIdx, double t, Point hit, double radius)
+        {
+            if (!result.JumpsByWire.TryGetValue(target, out var list))
+            {
+                list = new List<WireCrossingJump>();
+                result.JumpsByWire[target] = list;
+            }
+            for (int k = 0; k < list.Count; k++)
+            {
+                if (list[k].SegmentIndex == segIdx && (list[k].Intersection - hit).Length < 4.0)
+                    return;
+            }
+            list.Add(new WireCrossingJump(segIdx, t, hit, radius));
+        }
+
+        void AddDot(Point pt, SchematicWire refWire)
+        {
+            if (IsNearPin(pt)) return;
+            for (int k = 0; k < result.ImplicitJunctionDots.Count; k++)
+            {
+                if ((result.ImplicitJunctionDots[k].Position - pt).Length < 5.0) return;
+            }
+            result.ImplicitJunctionDots.Add((pt, refWire));
+        }
+
+        for (int i = 0; i < wires.Count; i++)
+        {
+            var wA = wires[i];
+            var ptsA = wA.RoutedPoints;
+            if (ptsA.Count < 2) continue;
+            var netA = Find(wA.PinA);
+
+            for (int j = i + 1; j < wires.Count; j++)
+            {
+                var wB = wires[j];
+                var ptsB = wB.RoutedPoints;
+                if (ptsB.Count < 2) continue;
+                var netB = Find(wB.PinA);
+                bool sameNet = netA == netB;
+
+                for (int sa = 0; sa < ptsA.Count - 1; sa++)
+                {
+                    Point a1 = ptsA[sa], a2 = ptsA[sa + 1];
+                    Vector va = a2 - a1;
+                    double lenA = va.Length;
+                    if (lenA < 6.0) continue;
+
+                    for (int sb = 0; sb < ptsB.Count - 1; sb++)
+                    {
+                        Point b1 = ptsB[sb], b2 = ptsB[sb + 1];
+                        Vector vb = b2 - b1;
+                        double lenB = vb.Length;
+                        if (lenB < 6.0) continue;
+
+                        if (!TryIntersectSegments(a1, a2, b1, b2, out double tA, out double tB, out Point hit))
+                            continue;
+
+                        double distA = Math.Min(tA, 1.0 - tA) * lenA;
+                        double distB = Math.Min(tB, 1.0 - tB) * lenB;
+
+                        if (sameNet)
+                        {
+                            bool aAtEnd = distA < 3.0;
+                            bool bAtEnd = distB < 3.0;
+                            if (aAtEnd != bAtEnd && Math.Max(distA, distB) >= 5.0)
+                                AddDot(hit, wA);
+                            continue;
+                        }
+
+                        if (distA < 5.0 || distB < 5.0 || IsNearPin(hit))
+                            continue;
+
+                        bool aHoriz = Math.Abs(va.Y) <= 0.8 && Math.Abs(va.X) > 2.0;
+                        bool bVert = Math.Abs(vb.X) <= 0.8 && Math.Abs(vb.Y) > 2.0;
+                        bool bHoriz = Math.Abs(vb.Y) <= 0.8 && Math.Abs(vb.X) > 2.0;
+                        bool aVert = Math.Abs(va.X) <= 0.8 && Math.Abs(va.Y) > 2.0;
+
+                        if (aHoriz && bVert)
+                            AddJump(wA, sa, tA, hit, 5.5);
+                        else if (bHoriz && aVert)
+                            AddJump(wB, sb, tB, hit, 5.5);
+                        else
+                            AddJump(wB, sb, tB, hit, 5.5);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public static StreamGeometry BuildSchematicWireGeometry(
+        SchematicWire wire,
+        IReadOnlyList<WireCrossingJump>? crossingJumps = null)
+    {
+        var pts = wire.RoutedPoints.Count >= 2
+            ? wire.RoutedPoints
+            : [new Point(wire.PinA.CanvasX, wire.PinA.CanvasY), new Point(wire.PinB.CanvasX, wire.PinB.CanvasY)];
+        return BuildOrthogonalGeometry(pts, crossingJumps);
     }
 }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using WiringSim.Models.Enums;
+using WiringSim.Models.Schematic;
 
 namespace WiringSim.Models.Serialization;
 
@@ -14,6 +15,42 @@ public sealed class CircuitDocumentDto
     public DateTime SavedAt { get; set; } = DateTime.Now;
     public List<ComponentDto> Components { get; set; } = new();
     public List<WireDto> Wires { get; set; } = new();
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SchematicSymbolDto>? SchematicSymbols { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SchematicWireDto>? SchematicWires { get; set; }
+}
+
+public sealed class SchematicPinDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string? LinkedTerminalId { get; set; }
+}
+
+public sealed class SchematicSymbolDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string SymbolType { get; set; } = string.Empty;
+    public string CustomTag { get; set; } = string.Empty;
+    public string? LinkedComponentId { get; set; }
+    public double X { get; set; }
+    public double Y { get; set; }
+    public int RotationAngle { get; set; }
+    public List<SchematicPinDto>? Pins { get; set; }
+}
+
+public sealed class SchematicWireDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string FromSymbolId { get; set; } = string.Empty;
+    public string FromPinId { get; set; } = string.Empty;
+    public string ToSymbolId { get; set; } = string.Empty;
+    public string ToPinId { get; set; } = string.Empty;
+    public WireColorPreset ColorPreset { get; set; }
+    public double? StrokeWidth { get; set; }
+    public List<WaypointDto>? Waypoints { get; set; }
 }
 
 public sealed class ComponentDto
@@ -71,7 +108,9 @@ public static class CircuitSerializer
         IReadOnlyList<ElectricalComponent> components,
         IReadOnlyList<WireModel> wires,
         string title = "WiringSim",
-        bool indented = false)
+        bool indented = false,
+        IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
+        IReadOnlyList<SchematicWire>? schematicWires = null)
     {
         var doc = new CircuitDocumentDto
         {
@@ -112,10 +151,65 @@ public static class CircuitSerializer
             });
         }
 
+        if (schematicSymbols is { Count: > 0 })
+        {
+            doc.SchematicSymbols = new List<SchematicSymbolDto>(schematicSymbols.Count);
+            foreach (var sym in schematicSymbols)
+            {
+                doc.SchematicSymbols.Add(new SchematicSymbolDto
+                {
+                    Id = sym.Id,
+                    SymbolType = sym.SymbolType.ToString(),
+                    CustomTag = sym.CustomTag,
+                    LinkedComponentId = sym.LinkedComponentId,
+                    X = Math.Round(sym.X, 1),
+                    Y = Math.Round(sym.Y, 1),
+                    RotationAngle = sym.RotationAngle,
+                    Pins = sym.Pins.Select(p => new SchematicPinDto
+                    {
+                        Id = p.Id,
+                        LinkedTerminalId = p.LinkedTerminalId
+                    }).ToList()
+                });
+            }
+        }
+
+        if (schematicWires is { Count: > 0 })
+        {
+            doc.SchematicWires = new List<SchematicWireDto>(schematicWires.Count);
+            foreach (var sw in schematicWires)
+            {
+                doc.SchematicWires.Add(new SchematicWireDto
+                {
+                    Id = sw.Id,
+                    FromSymbolId = sw.PinA.Owner.Id,
+                    FromPinId = sw.PinA.Id,
+                    ToSymbolId = sw.PinB.Owner.Id,
+                    ToPinId = sw.PinB.Id,
+                    ColorPreset = sw.ColorPreset,
+                    StrokeWidth = Math.Round(sw.StrokeWidth, 2),
+                    Waypoints = sw.Waypoints.Count > 0
+                        ? sw.Waypoints.Select(p => new WaypointDto { X = Math.Round(p.X, 1), Y = Math.Round(p.Y, 1) }).ToList()
+                        : null
+                });
+            }
+        }
+
         return JsonSerializer.Serialize(doc, indented ? JsonOptions : CompactOptions);
     }
 
     public static (List<ElectricalComponent> Components, List<WireModel> Wires, string Title) DeserializeFromJsonString(string json)
+    {
+        var (comps, wires, _, _, title) = DeserializeFullFromJsonString(json);
+        return (comps, wires, title);
+    }
+
+    public static (
+        List<ElectricalComponent> Components,
+        List<WireModel> Wires,
+        List<SchematicSymbol> SchematicSymbols,
+        List<SchematicWire> SchematicWires,
+        string Title) DeserializeFullFromJsonString(string json)
     {
         var doc = JsonSerializer.Deserialize<CircuitDocumentDto>(json, JsonOptions)
                   ?? throw new InvalidDataException("Invalid JSON document.");
@@ -165,16 +259,73 @@ public static class CircuitSerializer
             wires.Add(new WireModel(termA, termB, wDto.ColorPreset, waypoints, strokeWidth));
         }
 
-        return (components, wires, doc.Title);
+        var schematicSymbols = new List<SchematicSymbol>();
+        var symById = new Dictionary<string, SchematicSymbol>(StringComparer.OrdinalIgnoreCase);
+        if (doc.SchematicSymbols is { Count: > 0 })
+        {
+            foreach (var sDto in doc.SchematicSymbols)
+            {
+                if (!Enum.TryParse<SchematicSymbolType>(sDto.SymbolType, true, out var symType))
+                    continue;
+
+                var sym = SchematicSymbolFactory.Create(symType, sDto.X, sDto.Y);
+                if (!string.IsNullOrWhiteSpace(sDto.Id))
+                    sym.Id = sDto.Id;
+                if (!string.IsNullOrWhiteSpace(sDto.CustomTag))
+                    sym.CustomTag = sDto.CustomTag;
+                sym.LinkedComponentId = sDto.LinkedComponentId;
+                sym.RotationAngle = sDto.RotationAngle;
+
+                if (sDto.Pins is not null)
+                {
+                    foreach (var pDto in sDto.Pins)
+                    {
+                        var pin = sym.GetPin(pDto.Id);
+                        if (pin is not null)
+                            pin.LinkedTerminalId = pDto.LinkedTerminalId;
+                    }
+                }
+
+                schematicSymbols.Add(sym);
+                symById[sym.Id] = sym;
+            }
+        }
+
+        var schematicWires = new List<SchematicWire>();
+        if (doc.SchematicWires is { Count: > 0 })
+        {
+            foreach (var swDto in doc.SchematicWires)
+            {
+                if (!symById.TryGetValue(swDto.FromSymbolId, out var symA) ||
+                    !symById.TryGetValue(swDto.ToSymbolId, out var symB))
+                    continue;
+
+                var pinA = symA.GetPin(swDto.FromPinId);
+                var pinB = symB.GetPin(swDto.ToPinId);
+                if (pinA is null || pinB is null || pinA == pinB)
+                    continue;
+
+                var wps = swDto.Waypoints?.Select(wp => new Point(wp.X, wp.Y));
+                double swWidth = swDto.StrokeWidth is > 0.5 and <= 6.0 ? swDto.StrokeWidth.Value : 2.0;
+                var wire = new SchematicWire(pinA, pinB, swDto.ColorPreset, wps, swWidth);
+                if (!string.IsNullOrWhiteSpace(swDto.Id))
+                    wire.Id = swDto.Id;
+                schematicWires.Add(wire);
+            }
+        }
+
+        return (components, wires, schematicSymbols, schematicWires, doc.Title);
     }
 
     public static void SaveToFile(
         string filePath,
         IReadOnlyList<ElectricalComponent> components,
         IReadOnlyList<WireModel> wires,
-        string title = "WiringSim")
+        string title = "WiringSim",
+        IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
+        IReadOnlyList<SchematicWire>? schematicWires = null)
     {
-        string json = SerializeToJsonString(components, wires, title, indented: true);
+        string json = SerializeToJsonString(components, wires, title, indented: true, schematicSymbols, schematicWires);
         File.WriteAllText(filePath, json);
     }
 
@@ -182,6 +333,17 @@ public static class CircuitSerializer
     {
         string json = File.ReadAllText(filePath);
         return DeserializeFromJsonString(json);
+    }
+
+    public static (
+        List<ElectricalComponent> Components,
+        List<WireModel> Wires,
+        List<SchematicSymbol> SchematicSymbols,
+        List<SchematicWire> SchematicWires,
+        string Title) LoadFullFromFile(string filePath)
+    {
+        string json = File.ReadAllText(filePath);
+        return DeserializeFullFromJsonString(json);
     }
 
     private static Terminal? ResolveTerminalCompatible(ElectricalComponent comp, string terminalId)
@@ -242,17 +404,25 @@ public sealed class CircuitHistoryManager
 
     public event Action? StateChanged;
 
-    public void Reset(IReadOnlyList<ElectricalComponent> components, IReadOnlyList<WireModel> wires)
+    public void Reset(
+        IReadOnlyList<ElectricalComponent> components,
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
+        IReadOnlyList<SchematicWire>? schematicWires = null)
     {
         _undoStack.Clear();
         _redoStack.Clear();
-        _currentSnapshot = CircuitSerializer.SerializeToJsonString(components, wires);
+        _currentSnapshot = CircuitSerializer.SerializeToJsonString(components, wires, schematicSymbols: schematicSymbols, schematicWires: schematicWires);
         StateChanged?.Invoke();
     }
 
-    public void RecordSnapshot(IReadOnlyList<ElectricalComponent> components, IReadOnlyList<WireModel> wires)
+    public void RecordSnapshot(
+        IReadOnlyList<ElectricalComponent> components,
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
+        IReadOnlyList<SchematicWire>? schematicWires = null)
     {
-        string next = CircuitSerializer.SerializeToJsonString(components, wires);
+        string next = CircuitSerializer.SerializeToJsonString(components, wires, schematicSymbols: schematicSymbols, schematicWires: schematicWires);
         if (next == _currentSnapshot) return;
 
         if (!string.IsNullOrEmpty(_currentSnapshot))
@@ -269,6 +439,12 @@ public sealed class CircuitHistoryManager
 
     public (List<ElectricalComponent> Components, List<WireModel> Wires)? Undo()
     {
+        var full = UndoFull();
+        return full is null ? null : (full.Value.Components, full.Value.Wires);
+    }
+
+    public (List<ElectricalComponent> Components, List<WireModel> Wires, List<SchematicSymbol> SchematicSymbols, List<SchematicWire> SchematicWires)? UndoFull()
+    {
         if (_undoStack.Count == 0) return null;
 
         _redoStack.Push(_currentSnapshot);
@@ -277,11 +453,17 @@ public sealed class CircuitHistoryManager
         _currentSnapshot = prev;
         StateChanged?.Invoke();
 
-        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(prev);
-        return (comps, wires);
+        var (comps, wires, syms, sWires, _) = CircuitSerializer.DeserializeFullFromJsonString(prev);
+        return (comps, wires, syms, sWires);
     }
 
     public (List<ElectricalComponent> Components, List<WireModel> Wires)? Redo()
+    {
+        var full = RedoFull();
+        return full is null ? null : (full.Value.Components, full.Value.Wires);
+    }
+
+    public (List<ElectricalComponent> Components, List<WireModel> Wires, List<SchematicSymbol> SchematicSymbols, List<SchematicWire> SchematicWires)? RedoFull()
     {
         if (_redoStack.Count == 0) return null;
 
@@ -290,7 +472,7 @@ public sealed class CircuitHistoryManager
         _currentSnapshot = next;
         StateChanged?.Invoke();
 
-        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(next);
-        return (comps, wires);
+        var (comps, wires, syms, sWires, _) = CircuitSerializer.DeserializeFullFromJsonString(next);
+        return (comps, wires, syms, sWires);
     }
 }

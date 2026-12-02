@@ -92,6 +92,7 @@ public enum SwitchKind
 {
     OneWay_1_2,
     TwoWay_Staircase,
+    Intermediate_4Way,
     Rotary3Pos_1_0_2
 }
 

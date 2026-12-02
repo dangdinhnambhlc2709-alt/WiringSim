@@ -38,16 +38,19 @@ public static class ComponentRegistry
         // 2. KHÍ CỤ ĐÓNG CẮT & CÔNG TẮC
         Register(new(Mcb1PhaseComponent.TypeId, "Str.Comp.Mcb1P.Title", "Str.Comp.Mcb1P.Sub", "MCB 1P", "QF", "#0EA5E9", ComponentCategory.SwitchingAndControl, () => new Mcb1PhaseComponent { DisplayName = "QF1" }));
         Register(new(Mcb3PhaseComponent.TypeId, "Str.Comp.Mcb3P.Title", "Str.Comp.Mcb3P.Sub", "MCB 3P", "QF", "#0284C7", ComponentCategory.SwitchingAndControl, () => new Mcb3PhaseComponent { DisplayName = "QF1" }));
+        Register(new(MccbComponent.TypeId, "Str.Comp.Mccb3P.Title", "Str.Comp.Mccb3P.Sub", "MCCB", "QF", "#0369A1", ComponentCategory.SwitchingAndControl, () => new MccbComponent { DisplayName = "QF1" }));
         Register(new(FuseComponent.TypeId, "Str.Comp.Fuse.Title", "Str.Comp.Fuse.Sub", "FUSE", "FU", "#F59E0B", ComponentCategory.SwitchingAndControl, () => new FuseComponent { DisplayName = "FU1" }));
         Register(new(KnifeSwitchComponent.TypeId, "Str.Comp.KnifeSw.Title", "Str.Comp.KnifeSw.Sub", "KNIFE", "CD", "#D97706", ComponentCategory.SwitchingAndControl, () => new KnifeSwitchComponent { DisplayName = "CD1" }));
         Register(new(SwitchComponent.TypeIdOneWay, "Str.Comp.Sw1W.Title", "Str.Comp.Sw1W.Sub", "SW 1W", "S", "#14B8A6", ComponentCategory.SwitchingAndControl, () => new SwitchComponent(SwitchKind.OneWay_1_2) { DisplayName = "S1" }));
         Register(new(SwitchComponent.TypeIdTwoWay, "Str.Comp.Sw2W.Title", "Str.Comp.Sw2W.Sub", "SW 2W", "S", "#0D9488", ComponentCategory.SwitchingAndControl, () => new SwitchComponent(SwitchKind.TwoWay_Staircase) { DisplayName = "S1" }));
+        Register(new(SwitchComponent.TypeIdFourWay, "Str.Comp.Sw4W.Title", "Str.Comp.Sw4W.Sub", "SW 4W", "S", "#0284C7", ComponentCategory.SwitchingAndControl, () => new SwitchComponent(SwitchKind.Intermediate_4Way) { DisplayName = "S1" }));
         Register(new(SwitchComponent.TypeIdRotary, "Str.Comp.SwRot.Title", "Str.Comp.SwRot.Sub", "1-0-2", "SA", "#0F766E", ComponentCategory.SwitchingAndControl, () => new SwitchComponent(SwitchKind.Rotary3Pos_1_0_2) { DisplayName = "SA1" }));
         Register(new(PushButtonComponent.TypeIdNO, "Str.Comp.PbNo.Title", "Str.Comp.PbNo.Sub", "LA38", "SB", "#22C55E", ComponentCategory.SwitchingAndControl, () => new PushButtonComponent(false) { DisplayName = "SB1" }));
         Register(new(PushButtonComponent.TypeIdNC, "Str.Comp.PbNc.Title", "Str.Comp.PbNc.Sub", "LA38", "SB", "#EF4444", ComponentCategory.SwitchingAndControl, () => new PushButtonComponent(true) { DisplayName = "SB1" }));
         Register(new(IlluminatedPushButtonComponent.TypeId, "Str.Comp.PbIllum.Title", "Str.Comp.PbIllum.Sub", "LED PB", "SB", "#10B981", ComponentCategory.SwitchingAndControl, () => new IlluminatedPushButtonComponent { DisplayName = "SB1" }));
         Register(new(EmergencyStopComponent.TypeId, "Str.Comp.EStop.Title", "Str.Comp.EStop.Sub", "E-STOP", "ES", "#DC2626", ComponentCategory.SwitchingAndControl, () => new EmergencyStopComponent { DisplayName = "ES1" }));
         Register(new(LimitSwitchComponent.TypeId, "Str.Comp.LimitSw.Title", "Str.Comp.LimitSw.Sub", "ME8104", "SQ", "#F97316", ComponentCategory.SwitchingAndControl, () => new LimitSwitchComponent { DisplayName = "SQ1" }));
+        Register(new(MicroSwitchComponent.TypeId, "Str.Comp.MicroSw.Title", "Str.Comp.MicroSw.Sub", "MICRO", "MS", "#475569", ComponentCategory.SwitchingAndControl, () => new MicroSwitchComponent { DisplayName = "MS1" }));
         Register(new(ContactorComponent.TypeId, "Str.Comp.Contactor.Title", "Str.Comp.Contactor.Sub", "KM", "KM", "#8B5CF6", ComponentCategory.SwitchingAndControl, () => new ContactorComponent { DisplayName = "KM1" }));
         Register(new(VfdComponent.TypeId, "Str.Comp.Vfd.Title", "Str.Comp.Vfd.Sub", "VFD", "VFD", "#EC4899", ComponentCategory.SwitchingAndControl, () => new VfdComponent { DisplayName = "VFD1" }));
 

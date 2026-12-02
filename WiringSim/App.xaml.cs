@@ -1,7 +1,6 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Components.Loads;
@@ -9,9 +8,11 @@ using WiringSim.Models.Components.Sources;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
 using WiringSim.Models.Presets;
+using WiringSim.Models.Schematic;
 using WiringSim.Models.Serialization;
 using WiringSim.Simulation;
 using WiringSim.UI;
+using WiringSim.UI.Controls;
 using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
 
@@ -60,12 +61,12 @@ public partial class App : Application
                 }
             }
 
-            // 2. Kiểm tra Metadata phiên bản v1.3.4_Release, nhận diện MSIX, LocalAppData & UpdateService
+            // 2. Kiểm tra Metadata phiên bản v1.4.0_Release, nhận diện MSIX, LocalAppData & UpdateService
             string infoVer = UpdateService.GetCurrentInformationalVersion();
-            Assert(string.Equals(infoVer, "v1.3.4_Release", StringComparison.Ordinal),
-                $"Suite 2: InformationalVersion phải là 'v1.3.4_Release' (thực tế: '{infoVer}').");
-            Assert(UpdateService.NormalizeVersion("v1.3.4_Release") == new Version(1, 3, 4),
-                "Suite 2: NormalizeVersion('v1.3.4_Release') phải trả về 1.3.4.");
+            Assert(string.Equals(infoVer, "v1.4.0_Release", StringComparison.Ordinal),
+                $"Suite 2: InformationalVersion phải là 'v1.4.0_Release' (thực tế: '{infoVer}').");
+            Assert(UpdateService.NormalizeVersion("v1.4.0_Release") == new Version(1, 4, 0),
+                "Suite 2: NormalizeVersion('v1.4.0_Release') phải trả về 1.4.0.");
             Assert(!UpdateService.IsRunningAsUwpOrMsix(),
                 "Suite 2: Khi chạy bản unpackaged --verify, IsRunningAsUwpOrMsix() phải trả về false.");
             Assert(string.Equals(UpdateService.StoreProductUrl, "ms-windows-store://pdp/?productid=9N57PSG4H02L", StringComparison.Ordinal),
@@ -640,20 +641,254 @@ public partial class App : Application
             Assert(!unassignedRes.Success && unassignedRes.ErrorCount >= 1,
                 "Suite 11D: Khối Timer có <???> chưa gán DB phải bị Compiler báo lỗi rõ ràng!");
 
-            int previewIdx = Array.FindIndex(Environment.GetCommandLineArgs(), a => a == "--save-preview-dir");
-            if (previewIdx >= 0 && previewIdx + 1 < Environment.GetCommandLineArgs().Length)
-            {
-                string outDir = Environment.GetCommandLineArgs()[previewIdx + 1];
-                Directory.CreateDirectory(outDir);
+            // 12. Kiểm tra toàn diện thiết bị mới MCCB 3 Pha (MCCB_3P): Đóng/cắt, nút TEST Trip, nhảy ngắn mạch & lưu/mở JSON
+            LocalizationManager.SetLanguage("vi");
+            var mccbCreated = ComponentRegistry.Create(MccbComponent.TypeId) as MccbComponent;
+            Assert(mccbCreated is not null, "Suite 12: ComponentRegistry.Create('MCCB_3P') phải trả về MccbComponent.");
+            Assert(MccbComponent.SupportedRatings.SequenceEqual([100, 160, 250, 400, 630]),
+                "Suite 12: Dải dòng định mức MCCB phải là 100A, 160A, 250A, 400A, 630A.");
+            Assert(mccbCreated!.Terminals.Count == 6 && mccbCreated.Terminals.All(t => (t.RelX % 20 == 0) && (t.RelY % 20 == 0)),
+                "Suite 12: Cả 6 chân đấu nối MCCB 3P phải căn đúng bội số lưới 20px.");
 
-                RenderV131MainShowcase(Path.Combine(outDir, "preview_v131_main_dark_vi.png"), 1280, 800, useLight: false, lang: "vi");
-                RenderV131MainShowcase(Path.Combine(outDir, "preview_v131_main_light_en.png"), 1160, 720, useLight: true, lang: "en");
-                RenderV131LadderShowcase(Path.Combine(outDir, "preview_v131_ladder_dark_vi.png"), 1020, 680, useLight: false, lang: "vi", openTags: false);
-                RenderV131LadderShowcase(Path.Combine(outDir, "preview_v131_tags_dark_vi.png"), 1060, 620, useLight: false, lang: "vi", openTags: true);
-                RenderCallOptionsShowcase(Path.Combine(outDir, "preview_v131_call_options_dark_vi.png"), useLight: false, lang: "vi");
+            var ac3Mccb = new Ac3PhaseSourceComponent { DisplayName = "3P_MCCB" };
+            var mccb = new MccbComponent { DisplayName = "QF_MCCB", RatedAmps = 400, IsOn = false };
+            var motorMccb = new Motor3Phase3PinComponent { DisplayName = "M_MCCB" };
+            var mccbWires = new List<WireModel>
+            {
+                new(ac3Mccb.L1Terminal, mccb.In1, WireColorPreset.Red_L1_DCPlus),
+                new(ac3Mccb.L2Terminal, mccb.In3, WireColorPreset.Yellow_L2),
+                new(ac3Mccb.L3Terminal, mccb.In5, WireColorPreset.Blue_L3),
+                new(mccb.Out2, motorMccb.U1, WireColorPreset.Red_L1_DCPlus),
+                new(mccb.Out4, motorMccb.V1, WireColorPreset.Yellow_L2),
+                new(mccb.Out6, motorMccb.W1, WireColorPreset.Blue_L3)
+            };
+            engine.BindCircuit([ac3Mccb, mccb, motorMccb], mccbWires);
+            engine.Start();
+            engine.StepSimulation(0.05);
+            Assert(motorMccb.RotationDirection == 0 && !mccb.Out2.IsEnergized, "Suite 12: Khi MCCB OFF, động cơ không được chạy.");
+
+            // Đóng MCCB -> 3 pha dẫn điện, động cơ chạy
+            mccb.ToggleManual();
+            engine.StepSimulation(0.05);
+            Assert(mccb.IsOn && !mccb.IsTripped && mccb.Out2.IsEnergized && motorMccb.RotationDirection != 0,
+                "Suite 12: Khi đóng MCCB ON, cả 3 cực phải thông mạch và động cơ 3 pha phải chạy.");
+
+            // Kiểm tra HitZone nút TEST & bấm nút TestTrip() -> nhảy TRIP tức thì, ngắt tải
+            var mccbZones = new List<WiringSim.UI.Controls.ComponentHitZone>();
+            var mccbVis = new DrawingVisual();
+            using (var mdc = mccbVis.RenderOpen())
+            {
+                WiringSim.UI.Controls.ComponentRenderer.DrawComponent(mdc, mccb, false, false, null, null, true, 1.0, mccbZones);
+            }
+            Assert(mccbZones.Any(z => z.ActionId == "MCCB_TEST_TRIP") && mccbZones.Any(z => z.ActionId == "MCB_TOGGLE"),
+                "Suite 12: MCCB phải cung cấp cả 2 vùng bấm MCCB_TEST_TRIP và MCB_TOGGLE.");
+
+            mccb.TestTrip();
+            engine.StepSimulation(0.05);
+            Assert(mccb.IsTripped && !mccb.IsOn && !mccb.Out2.IsEnergized && motorMccb.RotationDirection == 0,
+                "Suite 12: Sau khi bấm nút TEST, MCCB phải nhảy sang TRIP và ngắt hoàn toàn điện 3 pha.");
+            engine.Stop();
+
+            // Kiểm tra ngắn mạch 3 pha sau MCCB -> MCCB phải tự động nhảy TRIP bảo vệ
+            var mccbSc = new MccbComponent { DisplayName = "QF_SC", RatedAmps = 250, IsOn = true };
+            var scWires = new List<WireModel>
+            {
+                new(ac3Mccb.L1Terminal, mccbSc.In1, WireColorPreset.Red_L1_DCPlus),
+                new(ac3Mccb.L2Terminal, mccbSc.In3, WireColorPreset.Yellow_L2),
+                new(mccbSc.Out2, mccbSc.Out4, WireColorPreset.Red_L1_DCPlus) // Chập pha L1-L2 phía sau MCCB
+            };
+            engine.BindCircuit([ac3Mccb, mccbSc], scWires);
+            engine.Start();
+            engine.StepSimulation(0.05);
+            Assert(mccbSc.IsTripped && !mccbSc.IsOn,
+                "Suite 12: Khi xảy ra ngắn mạch phía sau MCCB 3P, MCCB phải tự động nhảy TRIP cắt nguồn!");
+            engine.Stop();
+
+            // Kiểm tra lưu / mở JSON cho MCCB 3P
+            mccb.RatedAmps = 630;
+            mccb.IsOn = true;
+            mccb.IsTripped = false;
+            string mccbJson = CircuitSerializer.SerializeToJsonString([ac3Mccb, mccb, motorMccb], mccbWires, "MCCB_Verify");
+            var (loadedMccbComps, loadedMccbWires, _) = CircuitSerializer.DeserializeFromJsonString(mccbJson);
+            var restoredMccb = loadedMccbComps.OfType<MccbComponent>().SingleOrDefault();
+            Assert(restoredMccb is not null && restoredMccb.RatedAmps == 630 && restoredMccb.IsOn && loadedMccbWires.Count == 6,
+                "Suite 12: Lưu/mở JSON cho MCCB 3P phải giữ nguyên RatedAmps=630A, trạng thái IsOn và đủ 6 dây nối.");
+
+            // 13. Kiểm thử Công tắc trung gian 4 chân (SWITCH_4WAY), Công tắc hành trình mini (MICRO_SWITCH) & Cầu dao 1P (2 cực)
+            var knife1P = new KnifeSwitchComponent(KnifeSwitchKind.SinglePhase2Pole) { DisplayName = "CD_1P" };
+            Assert(knife1P.TopInputs.Count == 2 && knife1P.BottomTerminals.Count == 2,
+                "Suite 13: Cầu dao 1P (SinglePhase2Pole) phải có đúng 2 cực trên và 2 cực dưới.");
+
+            var sw4Reg = ComponentRegistry.Create(SwitchComponent.TypeIdFourWay) as SwitchComponent;
+            Assert(sw4Reg is not null && sw4Reg.SwitchKind == SwitchKind.Intermediate_4Way && sw4Reg.Terminals.Count == 4,
+                "Suite 13: SWITCH_4WAY tạo từ ComponentRegistry phải có đúng 4 chân (1, 2, 3, 4).");
+
+            // Mạch cầu thang 3 vị trí: AC 1P -> S1 (2-way) -> S2 (4-way) -> S3 (2-way) -> Bóng đèn E27
+            var acStair = new Ac1PhaseSourceComponent { DisplayName = "AC_STAIR" };
+            var sw2A = new SwitchComponent(SwitchKind.TwoWay_Staircase) { DisplayName = "S1", Position = 1 }; // COM->L1
+            var sw4Mid = new SwitchComponent(SwitchKind.Intermediate_4Way) { DisplayName = "S2", Position = 0 }; // 1-3 & 2-4
+            var sw2B = new SwitchComponent(SwitchKind.TwoWay_Staircase) { DisplayName = "S3", Position = 1 }; // COM->L1
+            var lampStair = new ResidentialLampComponent { DisplayName = "EL_STAIR" };
+            List<WireModel> stairWires =
+            [
+                new(acStair.LineTerminal, sw2A.ComOrInTerminal!, WireColorPreset.Red_L1_DCPlus),
+                new(sw2A.Out1Terminal!, sw4Mid.ComOrInTerminal!, WireColorPreset.Red_L1_DCPlus),   // L1 -> 1
+                new(sw2A.Out2Terminal!, sw4Mid.Out1Terminal!, WireColorPreset.Yellow_L2),          // L2 -> 2
+                new(sw4Mid.Out2Terminal!, sw2B.Out1Terminal!, WireColorPreset.Red_L1_DCPlus),      // 3 -> L1
+                new(sw4Mid.Out3Terminal!, sw2B.Out2Terminal!, WireColorPreset.Yellow_L2),          // 4 -> L2
+                new(sw2B.ComOrInTerminal!, lampStair.LineTerminal, WireColorPreset.Red_L1_DCPlus),
+                new(acStair.NeutralTerminal, lampStair.NeutralTerminal, WireColorPreset.Black_N_DCMinus)
+            ];
+            engine.BindCircuit([acStair, sw2A, sw4Mid, sw2B, lampStair], stairWires);
+            engine.Start();
+            engine.StepSimulation(0.05);
+            Assert(lampStair.IsLit, "Suite 13: Mạch cầu thang 3 vị trí ở trạng thái song song (1-3 & 2-4) phải sáng đèn.");
+            sw4Mid.ToggleOrStep(); // Đảo chéo (1-4 & 2-3) -> ngắt mạch
+            engine.StepSimulation(0.05);
+            Assert(!lampStair.IsLit, "Suite 13: Bật công tắc 4 chân sang đảo chéo (1-4 & 2-3) phải tắt đèn.");
+            sw2B.ToggleOrStep(); // Bật S3 sang L2 -> kín mạch qua 1-4 -> đèn sáng lại
+            engine.StepSimulation(0.05);
+            Assert(lampStair.IsLit, "Suite 13: Chuyển S3 sang nhánh L2 khi S2 đang đảo chéo phải làm đèn sáng trở lại.");
+            engine.Stop();
+
+            string sw4Json = CircuitSerializer.SerializeToJsonString([acStair, sw2A, sw4Mid, sw2B, lampStair], stairWires, "Staircase_4Way");
+            var (loadedSw4Comps, loadedSw4Wires, _) = CircuitSerializer.DeserializeFromJsonString(sw4Json);
+            var restoredSw4 = loadedSw4Comps.OfType<SwitchComponent>().SingleOrDefault(s => s.SwitchKind == SwitchKind.Intermediate_4Way);
+            Assert(restoredSw4 is not null && restoredSw4.Position == 1 && restoredSw4.Terminals.Count == 4 && loadedSw4Wires.Count == 7,
+                "Suite 13: Lưu/mở JSON cho SWITCH_4WAY phải giữ nguyên Position=1, đủ 4 chân và 7 dây nối.");
+
+            // Kiểm thử MicroSwitchComponent (MICRO_SWITCH: 3 chân C, NO, NC)
+            var microReg = ComponentRegistry.Create(MicroSwitchComponent.TypeId) as MicroSwitchComponent;
+            Assert(microReg is not null && microReg.Terminals.Count == 3 && microReg.ActionMode == PushButtonActionMode.Momentary,
+                "Suite 13: MICRO_SWITCH phải có đúng 3 chân (C, NO, NC) và mặc định chế độ Momentary.");
+
+            var dcMicro = new DcSourceComponent { DisplayName = "DC_MS" };
+            var lampNc = new PilotLightComponent(PilotLightColor.Red) { DisplayName = "H_NC", VoltageRating = CoilVoltageRating.DC_24V };
+            var lampNo = new PilotLightComponent(PilotLightColor.Green) { DisplayName = "H_NO", VoltageRating = CoilVoltageRating.DC_24V };
+            List<WireModel> microWires =
+            [
+                new(dcMicro.PlusTerminal, microReg!.PinCom, WireColorPreset.Red_L1_DCPlus),
+                new(microReg.PinNc, lampNc.X1, WireColorPreset.Yellow_L2),
+                new(microReg.PinNo, lampNo.X1, WireColorPreset.Blue_L3),
+                new(dcMicro.MinusTerminal, lampNc.X2, WireColorPreset.Black_N_DCMinus),
+                new(dcMicro.MinusTerminal, lampNo.X2, WireColorPreset.Black_N_DCMinus)
+            ];
+            engine.BindCircuit([dcMicro, microReg, lampNc, lampNo], microWires);
+            engine.Start();
+            engine.StepSimulation(0.05);
+            Assert(lampNc.IsLit && !lampNo.IsLit, "Suite 13: Micro Switch chưa tác động phải thông C-NC và hở C-NO.");
+            microReg.IsActuated = true;
+            engine.StepSimulation(0.05);
+            Assert(!lampNc.IsLit && lampNo.IsLit, "Suite 13: Micro Switch khi tác động phải thông C-NO và ngắt C-NC.");
+            engine.Stop();
+
+            microReg.ActionMode = PushButtonActionMode.Latching;
+            microReg.IsActuated = true;
+            string microJson = CircuitSerializer.SerializeToJsonString([dcMicro, microReg, lampNc, lampNo], microWires, "MicroSwitch_Verify");
+            var (loadedMsComps, loadedMsWires, _) = CircuitSerializer.DeserializeFromJsonString(microJson);
+            var restoredMs = loadedMsComps.OfType<MicroSwitchComponent>().SingleOrDefault();
+            Assert(restoredMs is not null && restoredMs.ActionMode == PushButtonActionMode.Latching && restoredMs.IsActuated && loadedMsWires.Count == 5,
+                "Suite 13: Lưu/mở JSON cho MICRO_SWITCH phải giữ nguyên ActionMode=Latching, IsActuated=true và đủ 5 dây nối.");
+
+            // Kiểm thử ME-8104 LimitSwitchComponent dạng dọc (100x140) có 4 chân 1, 2, 3, 4 thẳng hàng đáy cách đều 20px
+            var lsCheck = new LimitSwitchComponent { DisplayName = "SQ_CHECK" };
+            Assert(lsCheck.Width == 100 && lsCheck.Height == 140 && lsCheck.Terminals.Count == 4,
+                "Suite 13: ME-8104 phải có kích thước 100x140 và đúng 4 chân đấu nối.");
+            Assert(lsCheck.Terminals.All(t => t.Side == TerminalSide.Bottom && t.RelY == 140),
+                "Suite 13: Toàn bộ 4 chân của ME-8104 phải nằm ở hàng đáy (TerminalSide.Bottom, RelY=140).");
+            Assert(lsCheck.Nc1.RelX == 20 && lsCheck.Nc2.RelX == 40 && lsCheck.No3.RelX == 60 && lsCheck.No4.RelX == 80,
+                "Suite 13: 4 chân đáy của ME-8104 phải xếp thẳng hàng cách đều 20px theo thứ tự 1(20), 2(40), 3(60), 4(80).");
+            Assert(lsCheck.GetInternalConductivePaths().Any(p => p.TerminalA == lsCheck.Nc1 && p.TerminalB == lsCheck.Nc2),
+                "Suite 13: ME-8104 ở trạng thái chờ phải thông mạch NC (1-2).");
+            lsCheck.IsActuated = true;
+            Assert(lsCheck.GetInternalConductivePaths().Any(p => p.TerminalA == lsCheck.No3 && p.TerminalB == lsCheck.No4),
+                "Suite 13: ME-8104 ở trạng thái tác động phải thông mạch NO (3-4).");
+
+            // 14. Kiểm thử toàn diện Mạch nguyên lý IEC 60617, đồng bộ 2 chiều, JSON & WiringNetlistChecker
+            LocalizationManager.SetLanguage("vi");
+            string[] nonPlcPresetKeys = ["PRESET_LAMP", "PRESET_DOL", "PRESET_STAR_DELTA", "PRESET_2WIRE_AC_RELAY"];
+            foreach (string key in nonPlcPresetKeys)
+            {
+                var def = PresetCircuitFactory.Presets.Single(p => p.Key == key);
+                var (pComps, pWires, pSyms, pSchWires) = def.BuildWithSchematic();
+                Assert(pSyms.Count >= 4 && pSchWires.Count >= 4,
+                    $"Suite 14 ({key}): Mạch mẫu phải có sẵn sơ đồ nguyên lý IEC đầy đủ.");
+
+                var checkOk = WiringNetlistChecker.Check(pSyms, pSchWires, pComps, pWires);
+                Assert(checkOk.IsPassed,
+                    $"Suite 14 ({key}): Mạch mẫu chuẩn phải đạt 100% Netlist Check, nhưng báo: {checkOk.SummaryText} | {string.Join("; ", checkOk.Issues.Select(i => i.Description))}");
             }
 
-            Console.WriteLine("SELF_VERIFY_PASSED: All v1.3.4_Release suites passed!");
+            // Xác nhận tách biệt hoàn toàn khỏi PLC
+            var plcDummy = new PlcControllerComponent { DisplayName = "PLC_EXCL" };
+            foreach (SchematicSymbolType st in Enum.GetValues<SchematicSymbolType>())
+            {
+                Assert(SchematicComponentLinkHelper.GetPinMappingPresets(st, plcDummy).Count == 0,
+                    $"Suite 14: Ký hiệu nguyên lý {st} KHÔNG được phép liên kết vào PLC!");
+            }
+
+            // Kiểm thử đồng bộ 2 chiều + JSON Round-trip + Tương thích ngược JSON cũ (không có Schematic) trên PRESET_DOL
+            var dolDef = PresetCircuitFactory.Presets.Single(p => p.Key == "PRESET_DOL");
+            var (dolComps, dolWires, dolSyms, dolSchWires) = dolDef.BuildWithSchematic();
+
+            string dolJsonWithSch = CircuitSerializer.SerializeToJsonString(dolComps, dolWires, "DOL_Sch", indented: false, dolSyms, dolSchWires);
+            var (rtSchComps, rtSchWires, rtSyms, rtSchLines, _) = CircuitSerializer.DeserializeFullFromJsonString(dolJsonWithSch);
+            Assert(rtSyms.Count == dolSyms.Count && rtSchLines.Count == dolSchWires.Count,
+                "Suite 14: Lưu/mở JSON có SchematicSymbols & SchematicWires phải giữ nguyên 100% số ký hiệu & dây.");
+            Assert(WiringNetlistChecker.Check(rtSyms, rtSchLines, rtSchComps, rtSchWires).IsPassed,
+                "Suite 14: Sau khi nạp lại từ JSON, DOL phải vẫn đạt 100% Netlist Check.");
+
+            string legacyJsonNoSch = CircuitSerializer.SerializeToJsonString(dolComps, dolWires, "Legacy_NoSch");
+            var (legComps, legWires, legSyms, legSchWires, _) = CircuitSerializer.DeserializeFullFromJsonString(legacyJsonNoSch);
+            Assert(legComps.Count == dolComps.Count && legWires.Count == dolWires.Count && legSyms.Count == 0 && legSchWires.Count == 0,
+                "Suite 14: File JSON cũ không chứa SchematicSymbols/SchematicWires phải nạp bình thường không lỗi.");
+
+            // Đồng bộ mô phỏng 2 chiều trên DOL: nhấn nút START -> cuộn hút KM1 có điện & tiếp điểm động lực đóng
+            var dolStart = dolComps.OfType<PushButtonComponent>().Single(b => b.DisplayName == "START");
+            var dolKm = dolComps.OfType<ContactorComponent>().Single(c => c.DisplayName == "KM1");
+            var symKmCoil = dolSyms.Single(s => s.SymbolType == SchematicSymbolType.ContactorCoil);
+            var symKmPow = dolSyms.Single(s => s.SymbolType == SchematicSymbolType.PowerContact3P);
+
+            engine.BindCircuit(dolComps, dolWires);
+            engine.Start();
+            engine.StepSimulation(0.05);
+            Assert(!SchematicComponentLinkHelper.IsCoilOrLoadActive(symKmCoil, dolKm) && !SchematicComponentLinkHelper.IsContactClosed(symKmPow, dolKm),
+                "Suite 14: Trước khi nhấn START, cuộn hút KM1 và tiếp điểm động lực trên nguyên lý phải ở trạng thái nhả.");
+            dolStart.IsPressed = true;
+            engine.StepSimulation(0.05);
+            dolStart.IsPressed = false;
+            engine.StepSimulation(0.05);
+            Assert(SchematicComponentLinkHelper.IsCoilOrLoadActive(symKmCoil, dolKm) && SchematicComponentLinkHelper.IsContactClosed(symKmPow, dolKm),
+                "Suite 14: Sau khi nhấn START, cuộn hút KM1 phải tô sáng và tiếp điểm động lực tự giữ đóng trên sơ đồ nguyên lý.");
+            var liveWireStates = SchematicRenderer.EvaluateWireStates(dolSchWires, dolComps, isSimulating: true);
+            Assert(liveWireStates.Values.Any(v => v.IsEnergized),
+                "Suite 14: Dây nguyên lý phải tự động cập nhật trạng thái mang điện (IsEnergized) từ thiết bị gốc.");
+            engine.Stop();
+
+            // Kiểm thử Netlist Checker phát hiện Thiếu dây, Đấu thừa/Sai dây & Ký hiệu chưa liên kết
+            var badWires = dolWires.ToList();
+            // Tháo dây tự giữ STOP(12) <-> KM1(13)
+            var removed = badWires.RemoveAll(w =>
+                (w.TerminalA.Owner.DisplayName == "STOP" && w.TerminalB.Owner.DisplayName == "KM1" && w.TerminalB.Id == "13") ||
+                (w.TerminalB.Owner.DisplayName == "STOP" && w.TerminalA.Owner.DisplayName == "KM1" && w.TerminalA.Id == "13"));
+            Assert(removed == 1, "Suite 14: Phải tháo đúng 1 dây tự giữ mẫu.");
+            // Đấu sai thêm 1 dây nối KM1(14) <-> H2(X1)
+            var dolLampTrip = dolComps.OfType<PilotLightComponent>().Single(p => p.DisplayName.Contains("TRIP"));
+            badWires.Add(new WireModel(dolKm.No14!, dolLampTrip.X1, WireColorPreset.Red_L1_DCPlus));
+            // Thêm 1 ký hiệu chưa liên kết
+            var badSyms = dolSyms.ToList();
+            badSyms.Add(SchematicSymbolFactory.Create(SchematicSymbolType.AuxContactNO, 760, 200));
+
+            var faultCheck = WiringNetlistChecker.Check(badSyms, dolSchWires, dolComps, badWires);
+            Assert(!faultCheck.IsPassed, "Suite 14: Netlist Checker phải báo lỗi khi có dây thiếu, dây sai và ký hiệu chưa liên kết.");
+            Assert(faultCheck.Issues.Any(i => i.Kind == NetlistIssueKind.MissingConnection),
+                "Suite 14: Netlist Checker phải phát hiện đúng lỗi THIẾU DÂY (MissingConnection).");
+            Assert(faultCheck.Issues.Any(i => i.Kind == NetlistIssueKind.ExtraConnection),
+                "Suite 14: Netlist Checker phải phát hiện đúng lỗi ĐẤU THỪA / SAI DÂY (ExtraConnection).");
+            Assert(faultCheck.Issues.Any(i => i.Kind == NetlistIssueKind.UnlinkedSymbol),
+                "Suite 14: Netlist Checker phải phát hiện đúng lỗi KÝ HIỆU CHƯA LIÊN KẾT (UnlinkedSymbol).");
+
+            Console.WriteLine("SELF_VERIFY_PASSED: All v1.4.0_Release suites passed!");
             return 0;
         }
         catch (Exception ex)
@@ -661,120 +896,6 @@ public partial class App : Application
             Console.Error.WriteLine($"SELF_VERIFY_FAILED: {ex}");
             return 1;
         }
-    }
-
-    private static void RenderV131MainShowcase(string pngPath, int width, int height, bool useLight, string lang)
-    {
-        var win = new MainWindow { Width = width, Height = height };
-        LocalizationManager.SetLanguage(lang);
-        ThemeManager.ApplyTheme(useLight ? AppThemePreference.Light : AppThemePreference.Dark);
-
-        var (p5Comps, p5Wires) = PresetCircuitFactory.Presets.Single(p => p.Key == "PRESET_PLC_SEQ").Builder();
-        var btnStart = p5Comps.OfType<PushButtonComponent>().Single(b => b.DisplayName == "START");
-
-        var sim = new CircuitSimulationEngine();
-        sim.BindCircuit(p5Comps, p5Wires);
-        sim.Start();
-        btnStart.IsPressed = true;
-        sim.StepSimulation(0.05);
-        btnStart.IsPressed = false;
-        for (int i = 0; i < 28; i++) sim.StepSimulation(0.05);
-
-        win.WiringCanvas.LoadCircuit(p5Comps, p5Wires, autoFit: false, raiseModified: false);
-        win.WiringCanvas.SetMode(AppMode.Simulation);
-
-        var root = (FrameworkElement)win.Content;
-        win.Content = null;
-        root.Width = width;
-        root.Height = height;
-        root.Measure(new Size(width, height));
-        root.Arrange(new Rect(0, 0, width, height));
-        root.UpdateLayout();
-
-        win.WiringCanvas.ResetOrFitView();
-        root.UpdateLayout();
-
-        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(root);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(rtb));
-        using var fs = File.Create(pngPath);
-        encoder.Save(fs);
-        win.Close();
-    }
-
-    private static void RenderV131LadderShowcase(string pngPath, int width, int height, bool useLight, string lang, bool openTags)
-    {
-        LocalizationManager.SetLanguage(lang);
-        ThemeManager.ApplyTheme(useLight ? AppThemePreference.Light : AppThemePreference.Dark);
-
-        var (p5Comps, p5Wires) = PresetCircuitFactory.Presets.Single(p => p.Key == "PRESET_PLC_SEQ").Builder();
-        var plc = p5Comps.OfType<PlcControllerComponent>().Single();
-        var btnStart = p5Comps.OfType<PushButtonComponent>().Single(b => b.DisplayName == "START");
-
-        var sim = new CircuitSimulationEngine();
-        sim.BindCircuit(p5Comps, p5Wires);
-        sim.Start();
-        btnStart.IsPressed = true;
-        sim.StepSimulation(0.05);
-        btnStart.IsPressed = false;
-        for (int i = 0; i < 28; i++) sim.StepSimulation(0.05);
-
-        var ladderWin = new WiringSim.UI.Dialogs.PlcLadderWindow { Width = width, Height = height };
-        ladderWin.LadderEditor.BindPlc(plc, openTagTable: openTags);
-        ladderWin.LadderEditor.SetSimulationMode(true);
-        ladderWin.LadderEditor.CompileCurrentProgram();
-        ladderWin.LadderEditor.RefreshOnlineMonitoring();
-        ladderWin.UpdateWindowHeaderText();
-
-        var root = (FrameworkElement)ladderWin.Content;
-        ladderWin.Content = null;
-        root.Width = width;
-        root.Height = height;
-        root.Measure(new Size(width, height));
-        root.Arrange(new Rect(0, 0, width, height));
-        root.UpdateLayout();
-
-        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(root);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(rtb));
-        using var fs = File.Create(pngPath);
-        encoder.Save(fs);
-        ladderWin.ForceClose();
-    }
-
-    private static void RenderCallOptionsShowcase(string pngPath, bool useLight, string lang)
-    {
-        LocalizationManager.SetLanguage(lang);
-        ThemeManager.ApplyTheme(useLight ? AppThemePreference.Light : AppThemePreference.Dark);
-
-        var dlg = new WiringSim.UI.Dialogs.PlcCallOptionsDialog("TON", "IEC_Timer_0_DB", 2);
-        int width = 520, height = 340;
-        var root = (FrameworkElement)dlg.Content;
-        dlg.Content = null;
-
-        var host = new System.Windows.Controls.Border
-        {
-            Width = width,
-            Height = height,
-            Child = root
-        };
-        host.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "AppBgBrush");
-        host.Measure(new Size(width, height));
-        host.Arrange(new Rect(0, 0, width, height));
-        host.UpdateLayout();
-
-        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(host);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(rtb));
-        using var fs = File.Create(pngPath);
-        encoder.Save(fs);
-        dlg.Close();
     }
 
     private static void Assert(bool condition, string message)

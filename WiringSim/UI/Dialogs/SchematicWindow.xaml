@@ -1,0 +1,308 @@
+<Window x:Class="WiringSim.UI.Dialogs.SchematicWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:WiringSim.UI.Controls"
+        Title="{DynamicResource Str.Sch.WindowTitle}"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="1180"
+        Height="760"
+        MinWidth="700"
+        MinHeight="480"
+        WindowStartupLocation="Manual"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        ShowInTaskbar="True"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="38"
+                      CornerRadius="8"
+                      GlassFrameThickness="0"
+                      ResizeBorderThickness="6"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Border x:Name="OuterWindowBorder"
+            Background="{DynamicResource AppBgBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 0. Custom Title Bar -->
+            <Border x:Name="TitleBarBorder"
+                    Grid.Row="0"
+                    Background="{DynamicResource TitleBarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="7,7,0,0">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{StaticResource CaptionButtonStyle}"
+                                Content="─"
+                                Click="OnMinimizeClick"
+                                ToolTip="{DynamicResource Str.TitleBar.Minimize}" />
+                        <Button x:Name="BtnMaximizeRestore"
+                                Style="{StaticResource CaptionButtonStyle}"
+                                Content="☐"
+                                Click="OnMaximizeRestoreClick"
+                                ToolTip="{DynamicResource Str.TitleBar.Maximize}" />
+                        <Button Style="{StaticResource CloseCaptionButtonStyle}"
+                                Content="✕"
+                                Click="OnCloseClick"
+                                ToolTip="{DynamicResource Str.Sch.HideTip}" />
+                    </StackPanel>
+
+                    <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="12,0,8,0">
+                        <Border DockPanel.Dock="Left" Background="#0284C7" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="IEC 60617" FontSize="10" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <TextBlock x:Name="TxtWindowHeader"
+                                   Text="{DynamicResource Str.Sch.WindowTitle}"
+                                   FontSize="12.5"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- 1. Toolbar của Mạch nguyên lý -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource ToolbarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,5">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="ModeBadge"
+                                Background="{DynamicResource AccentBlueBrush}"
+                                CornerRadius="5"
+                                Padding="8,3"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtModeBadge"
+                                       Text="{DynamicResource Str.Badge.Design}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       Foreground="White" />
+                        </Border>
+
+                        <Button x:Name="BtnRotateCw"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Content="↻ 90°"
+                                Padding="8,4"
+                                Margin="0,0,4,0"
+                                Click="OnRotateCwClick"
+                                ToolTip="{DynamicResource Str.Menu.RotateCW}" />
+                        <Button x:Name="BtnDelete"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Content="✕"
+                                Foreground="#EF4444"
+                                Padding="8,4"
+                                Margin="0,0,4,0"
+                                Click="OnDeleteClick"
+                                ToolTip="{DynamicResource Str.Toolbar.DeleteTip}" />
+                        <Button x:Name="BtnFitView"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Content="⊞"
+                                Padding="8,4"
+                                Margin="0,0,8,0"
+                                Click="OnFitViewClick"
+                                ToolTip="{DynamicResource Str.Canvas.ZoomFitTip}" />
+
+                        <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="0,0,8,0" />
+
+                        <!-- Màu dây nguyên lý -->
+                        <RadioButton x:Name="RbSchRed" GroupName="SchWireColor" Style="{StaticResource WireSwatchRadioStyle}" IsChecked="True" Checked="OnWireColorChecked" Content="L1">
+                            <RadioButton.Tag><SolidColorBrush Color="#EF4444" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbSchYellow" GroupName="SchWireColor" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" Content="L2">
+                            <RadioButton.Tag><SolidColorBrush Color="#EAB308" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbSchBlue" GroupName="SchWireColor" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" Content="L3">
+                            <RadioButton.Tag><SolidColorBrush Color="#3B82F6" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbSchBlack" GroupName="SchWireColor" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" Content="N">
+                            <RadioButton.Tag><SolidColorBrush Color="#475569" /></RadioButton.Tag>
+                        </RadioButton>
+                        <RadioButton x:Name="RbSchGreen" GroupName="SchWireColor" Style="{StaticResource WireSwatchRadioStyle}" Checked="OnWireColorChecked" Content="PE">
+                            <RadioButton.Tag><SolidColorBrush Color="#22C55E" /></RadioButton.Tag>
+                        </RadioButton>
+                    </StackPanel>
+
+                    <!-- Nút Kiểm tra đấu dây (Netlist Check) nổi bật bên phải -->
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnNetlistCheck"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                BorderBrush="#10B981"
+                                Padding="12,4"
+                                FontWeight="Bold"
+                                Foreground="{DynamicResource TextPrimaryBrush}"
+                                Click="OnNetlistCheckClick"
+                                Content="{DynamicResource Str.Sch.BtnNetlistCheck}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- 2. Workspace: Palette IEC bên trái + Canvas + Thanh Liên kết nhanh -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="PaletteCol" Width="236" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Thanh thư viện ký hiệu IEC 60617 -->
+                <Border Grid.Column="0"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="0,0,1,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Padding="10,8" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+                            <DockPanel>
+                                <Button x:Name="BtnTogglePalette"
+                                        DockPanel.Dock="Right"
+                                        Style="{StaticResource ToolbarButtonStyle}"
+                                        Content="◀"
+                                        Width="24" Height="24" Padding="0"
+                                        Click="OnTogglePaletteClick" />
+                                <TextBlock x:Name="TxtPaletteHeader"
+                                           Text="{DynamicResource Str.Sch.PaletteHeader}"
+                                           FontSize="11.2"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentCyanBrush}"
+                                           VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+
+                        <ScrollViewer x:Name="PaletteScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="7,6">
+                            <StackPanel x:Name="PaletteContainer" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Vùng vẽ Canvas + Thanh Liên kết nhanh + Bảng Kết quả Netlist Check -->
+                <Grid Grid.Column="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Thanh Liên kết thiết bị nhanh (Quick Link Bar) khi chọn ký hiệu ở chế độ Thiết kế -->
+                    <Border x:Name="QuickLinkBar"
+                            Grid.Row="0"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource SubtleSurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="10,6">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{DynamicResource Str.Sch.QuickLinkLabel}"
+                                       FontSize="11.2" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentCyanBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox x:Name="CboLinkComponent"
+                                      Width="190" Height="26"
+                                      VerticalContentAlignment="Center"
+                                      Margin="0,0,8,0"
+                                      SelectionChanged="OnQuickLinkComponentChanged" />
+                            <ComboBox x:Name="CboLinkPins"
+                                      Width="185" Height="26"
+                                      VerticalContentAlignment="Center"
+                                      Margin="0,0,8,0"
+                                      SelectionChanged="OnQuickLinkPinsChanged" />
+                            <Button Style="{StaticResource ToolbarButtonStyle}"
+                                    Content="{DynamicResource Str.Sch.Menu.Unlink}"
+                                    Padding="8,3"
+                                    Click="OnQuickUnlinkClick" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Canvas Mạch nguyên lý IEC 60617 -->
+                    <controls:SchematicCanvasControl x:Name="SchematicCanvas" Grid.Row="1" />
+
+                    <!-- Bảng kết quả Kiểm tra đấu dây (Netlist Check) -->
+                    <Border x:Name="NetlistResultPanel"
+                            Grid.Row="2"
+                            Visibility="Collapsed"
+                            MaxHeight="210"
+                            Background="{DynamicResource SurfaceBgBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border x:Name="NetlistBanner" Grid.Row="0" Padding="10,6" Background="#1E293B">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource ToolbarButtonStyle}"
+                                            Content="✕"
+                                            Width="22" Height="22" Padding="0"
+                                            Click="OnCloseNetlistPanelClick" />
+                                    <TextBlock x:Name="TxtNetlistSummary"
+                                               FontSize="11.8"
+                                               FontWeight="Bold"
+                                               Foreground="White"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+
+                            <ListBox x:Name="LstNetlistIssues"
+                                     Grid.Row="1"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Padding="6,4"
+                                     SelectionChanged="OnNetlistIssueSelectionChanged" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- 3. Status Bar gọn -->
+            <Border x:Name="StatusBarBorder"
+                    Grid.Row="3"
+                    Background="{DynamicResource TitleBarBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,7,7"
+                    Padding="10,4">
+                <DockPanel>
+                    <TextBlock x:Name="TxtZoomInfo"
+                               DockPanel.Dock="Right"
+                               Text="100%"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtStatusInfo"
+                               Text="{DynamicResource Str.Sch.Status.Ready}"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

@@ -75,6 +75,7 @@ public sealed class WiringCanvasControl : FrameworkElement
     private PushButtonComponent? _heldPushButton;
     private IlluminatedPushButtonComponent? _heldIllumPushButton;
     private LimitSwitchComponent? _heldLimitSwitch;
+    private MicroSwitchComponent? _heldMicroSwitch;
     private IndustrialSensorComponent? _heldSensor;
     private CylinderReedSwitchComponent? _heldReedSwitch;
     private RotaryTimerAh3Component? _draggingAh3Dial;
@@ -98,7 +99,26 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     public IReadOnlyList<ElectricalComponent> Components => _components;
     public IReadOnlyList<WireModel> Wires => _wires;
+    public ElectricalComponent? SelectedComponent => _selectedComponent;
     public bool HasSelection => _selectedComponent is not null || _selectedWire is not null;
+
+    // Trạng thái Soi chéo (Cross-Probing) và Highlight lỗi Netlist Check từ cửa sổ Mạch nguyên lý
+    private string? _crossProbedComponentId;
+    private NetlistIssueItem? _highlightedNetlistIssue;
+
+    public void SetCrossProbeHighlight(string? componentId)
+    {
+        if (string.Equals(_crossProbedComponentId, componentId, StringComparison.OrdinalIgnoreCase))
+            return;
+        _crossProbedComponentId = componentId;
+        InvalidateVisual();
+    }
+
+    public void SetNetlistIssueHighlight(NetlistIssueItem? issue)
+    {
+        _highlightedNetlistIssue = issue;
+        InvalidateVisual();
+    }
 
     private static readonly Typeface TooltipTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
     private static readonly Typeface PlusTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -721,6 +741,20 @@ public sealed class WiringCanvasControl : FrameworkElement
                 InvalidateVisual();
                 return;
             }
+            if (comp is MicroSwitchComponent ms)
+            {
+                if (ms.ActionMode == PushButtonActionMode.Latching)
+                    ms.IsActuated = !ms.IsActuated;
+                else
+                {
+                    _heldMicroSwitch = ms;
+                    ms.IsActuated = true;
+                    CaptureMouse();
+                }
+                UserInteractedInSimulation?.Invoke();
+                InvalidateVisual();
+                return;
+            }
             if (comp is IndustrialSensorComponent sens)
             {
                 if (sens.TriggerMode == PushButtonActionMode.Latching)
@@ -1110,6 +1144,9 @@ public sealed class WiringCanvasControl : FrameworkElement
             case "MCB_TOGGLE" when zone.Component is ICircuitBreaker cb:
                 cb.ToggleManual();
                 break;
+            case "MCCB_TEST_TRIP" when zone.Component is MccbComponent mccb:
+                mccb.TestTrip();
+                break;
             case "SW_STEP" when zone.Component is SwitchComponent sw:
                 sw.ToggleOrStep();
                 break;
@@ -1136,6 +1173,14 @@ public sealed class WiringCanvasControl : FrameworkElement
             case "LIMIT_HOLD" when zone.Component is LimitSwitchComponent ls:
                 _heldLimitSwitch = ls;
                 ls.IsActuated = true;
+                CaptureMouse();
+                break;
+            case "MICRO_SW_TOGGLE" when zone.Component is MicroSwitchComponent ms:
+                ms.IsActuated = !ms.IsActuated;
+                break;
+            case "MICRO_SW_HOLD" when zone.Component is MicroSwitchComponent ms:
+                _heldMicroSwitch = ms;
+                ms.IsActuated = true;
                 CaptureMouse();
                 break;
             case "SENSOR_TOGGLE" when zone.Component is IndustrialSensorComponent sens:
@@ -1369,7 +1414,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                 InvalidateVisual();
             }
 
-            if (_heldPushButton is not null || _heldIllumPushButton is not null || _heldLimitSwitch is not null || _heldSensor is not null || _heldReedSwitch is not null)
+            if (_heldPushButton is not null || _heldIllumPushButton is not null || _heldLimitSwitch is not null || _heldMicroSwitch is not null || _heldSensor is not null || _heldReedSwitch is not null)
             {
                 ReleaseHeldControls();
                 ReleaseMouseCapture();
@@ -1483,6 +1528,15 @@ public sealed class WiringCanvasControl : FrameworkElement
             }
             _heldLimitSwitch = null;
         }
+        if (_heldMicroSwitch is not null)
+        {
+            if (_heldMicroSwitch.ActionMode == PushButtonActionMode.Momentary)
+            {
+                _heldMicroSwitch.IsActuated = false;
+                changed = true;
+            }
+            _heldMicroSwitch = null;
+        }
         if (_heldSensor is not null)
         {
             if (_heldSensor.TriggerMode == PushButtonActionMode.Momentary)
@@ -1550,7 +1604,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             Cursor = Cursors.Hand;
             return;
         }
-        if (CurrentMode == AppMode.Simulation && _hoveredComponent is ICircuitBreaker or SwitchComponent or PushButtonComponent or IlluminatedPushButtonComponent or EmergencyStopComponent or KnifeSwitchComponent or CamSwitchComponent or RotaryTimerAh3Component or LimitSwitchComponent or IndustrialSensorComponent or CylinderReedSwitchComponent or ThermalSwitchComponent or FloatSwitchComponent)
+        if (CurrentMode == AppMode.Simulation && _hoveredComponent is ICircuitBreaker or SwitchComponent or PushButtonComponent or IlluminatedPushButtonComponent or EmergencyStopComponent or KnifeSwitchComponent or CamSwitchComponent or RotaryTimerAh3Component or LimitSwitchComponent or MicroSwitchComponent or IndustrialSensorComponent or CylinderReedSwitchComponent or ThermalSwitchComponent or FloatSwitchComponent)
         {
             Cursor = Cursors.Hand;
             return;
@@ -1663,11 +1717,68 @@ public sealed class WiringCanvasControl : FrameworkElement
             DrawShortCircuitMarker(dc, _activeFault, dpiScale);
         }
 
+        // Vẽ khung sáng Soi chéo (Cross-Probing) khi người dùng chọn ký hiệu trên cửa sổ Mạch nguyên lý
+        if (!string.IsNullOrWhiteSpace(_crossProbedComponentId))
+        {
+            var cpComp = _components.FirstOrDefault(c => string.Equals(c.Id, _crossProbedComponentId, StringComparison.OrdinalIgnoreCase));
+            if (cpComp is not null)
+            {
+                Rect vb = cpComp.GetVisualBounds();
+                Rect ring = new(vb.X - 6, vb.Y - 6, vb.Width + 12, vb.Height + 12);
+                dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#2238BDF8"), ComponentRenderer.CreatePen("#38BDF8", 2.4), ring, 10, 10);
+            }
+        }
+
+        // Vẽ vòng nổi bật chân/dây lỗi từ bảng kết quả Kiểm tra đấu dây (Netlist Check)
+        if (_highlightedNetlistIssue is not null)
+        {
+            DrawNetlistIssueOverlay(dc, _highlightedNetlistIssue);
+        }
+
         dc.Pop();
 
         if (_hoveredTerminal is not null)
         {
             DrawTerminalTooltipOverlay(dc, _hoveredTerminal, theme, dpiScale);
+        }
+    }
+
+    private void DrawNetlistIssueOverlay(DrawingContext dc, NetlistIssueItem issue)
+    {
+        Terminal? FindTerm(string? compId, string? termId)
+        {
+            if (string.IsNullOrWhiteSpace(compId) || string.IsNullOrWhiteSpace(termId)) return null;
+            var c = _components.FirstOrDefault(x => string.Equals(x.Id, compId, StringComparison.OrdinalIgnoreCase));
+            return c?.GetTerminal(termId);
+        }
+
+        var tA = FindTerm(issue.FromComponentId, issue.FromTerminalId);
+        var tB = FindTerm(issue.ToComponentId, issue.ToTerminalId);
+
+        if (issue.Kind == NetlistIssueKind.ExtraConnection && !string.IsNullOrWhiteSpace(issue.WiringWireId))
+        {
+            var badWire = _wires.FirstOrDefault(w => string.Equals(w.Id, issue.WiringWireId, StringComparison.OrdinalIgnoreCase));
+            if (badWire is not null)
+            {
+                var geom = WireRouter.BuildWireGeometry(badWire, RoutingStyle);
+                dc.DrawGeometry(null, ComponentRenderer.CreatePen("#CCF59E0B", badWire.StrokeWidth + 6.0), geom);
+            }
+        }
+
+        if (tA is not null && tB is not null && issue.Kind == NetlistIssueKind.MissingConnection)
+        {
+            var dashPen = new Pen(ComponentRenderer.CreateSolid("#EF4444"), 2.4) { DashStyle = DashStyles.Dash };
+            dashPen.Freeze();
+            dc.DrawLine(dashPen, new Point(tA.CanvasX, tA.CanvasY), new Point(tB.CanvasX, tB.CanvasY));
+        }
+
+        string ringHex = issue.Kind == NetlistIssueKind.ExtraConnection ? "#F59E0B" : "#EF4444";
+        foreach (var t in new[] { tA, tB })
+        {
+            if (t is null) continue;
+            Point pt = new(t.CanvasX, t.CanvasY);
+            dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(issue.Kind == NetlistIssueKind.ExtraConnection ? "#AAF59E0B" : "#AAEF4444", "#00000000"), null, pt, 16, 16);
+            dc.DrawEllipse(null, ComponentRenderer.CreatePen(ringHex, 2.4), pt, 9.0, 9.0);
         }
     }
 
