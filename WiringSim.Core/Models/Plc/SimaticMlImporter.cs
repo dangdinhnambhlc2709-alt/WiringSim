@@ -381,7 +381,7 @@ public static partial class SimaticMlImporter
             .Where(e => e.Name.LocalName is "SW.Blocks.OB" or "SW.Blocks.FC" or "SW.Blocks.FB")
             .ToList();
 
-        int synthBitCounter = 0;
+        target.SchemaVersion = LadderGraphMigration.CurrentSchemaVersion;
 
         foreach (var blkEl in blockElements)
         {
@@ -407,7 +407,7 @@ public static partial class SimaticMlImporter
                 _ => blockNum == 100 ? PlcBlockKind.OB100_Startup : PlcBlockKind.OB1_Main
             };
 
-            // Trích xuất từng CompileUnit -> LadderNetwork
+            // Trích xuất từng CompileUnit -> LadderNetwork (Graph v2.0 trực tiếp, MainBranch rỗng)
             var networks = new List<LadderNetwork>();
             var compileUnits = blkEl.Descendants().Where(e => e.Name.LocalName == "SW.Blocks.CompileUnit").ToList();
             int nwIdx = 0;
@@ -430,7 +430,7 @@ public static partial class SimaticMlImporter
                     continue;
                 }
 
-                var net = ParseFlgNetToNetwork(flgNet, blockName, nwIdx, title, target, result.Warnings, ref synthBitCounter);
+                var net = ParseFlgNetToNetwork(flgNet, blockName, nwIdx, title, target, result.Warnings);
                 networks.Add(net);
             }
 
@@ -445,11 +445,15 @@ public static partial class SimaticMlImporter
             }
             else
             {
+                int resolvedNumber = blockNum > 0
+                    ? blockNum
+                    : (blkKind == PlcBlockKind.OB100_Startup ? 100 : target.AdditionalBlocks.Count + 1);
+
                 string canonicalName = blkKind switch
                 {
                     PlcBlockKind.OB100_Startup => "OB100",
-                    PlcBlockKind.FC => blockName.StartsWith("FC", StringComparison.OrdinalIgnoreCase) ? blockName : $"FC{(blockNum > 0 ? blockNum : target.AdditionalBlocks.Count + 1)}",
-                    PlcBlockKind.FB => blockName.StartsWith("FB", StringComparison.OrdinalIgnoreCase) ? blockName : $"FB{(blockNum > 0 ? blockNum : target.AdditionalBlocks.Count + 1)}",
+                    PlcBlockKind.FC => blockName.StartsWith("FC", StringComparison.OrdinalIgnoreCase) ? blockName : $"FC{resolvedNumber}",
+                    PlcBlockKind.FB => blockName.StartsWith("FB", StringComparison.OrdinalIgnoreCase) ? blockName : $"FB{resolvedNumber}",
                     _ => blockName
                 };
                 target.AdditionalBlocks.RemoveAll(b => b.Name.Equals(canonicalName, StringComparison.OrdinalIgnoreCase));
@@ -457,6 +461,7 @@ public static partial class SimaticMlImporter
                 {
                     Name = canonicalName,
                     Kind = blkKind,
+                    Number = resolvedNumber,
                     Comment = blockName
                 };
                 newBlk.Networks.AddRange(networks);
@@ -491,10 +496,13 @@ public static partial class SimaticMlImporter
         int networkNumber,
         string title,
         PlcProgramModel program,
-        List<string> warnings,
-        ref int synthBitCounter)
+        List<string> warnings)
     {
-        var net = new LadderNetwork { Title = title };
+        var net = new LadderNetwork
+        {
+            Title = title,
+            Graph = new LadderNetworkGraph()
+        };
 
         // 1. Đọc toàn bộ <Access UId="..."> -> biểu thức toán hạng (%I0.0, "START", "T1".ET, T#5s, 100...)
         var accessMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -510,13 +518,18 @@ public static partial class SimaticMlImporter
                 accessMap[uid] = expr;
         }
 
-        // 2. Đọc toàn bộ <Part Name="..." UId="...">
+        // 2. Đọc toàn bộ <Part Name="..." UId="..."> và <Call UId="..."><CallInfo Name="..."> (TIA Openness V15+)
         var parts = new Dictionary<string, SimaticPartInfo>(StringComparer.OrdinalIgnoreCase);
         var partOrder = new List<string>();
-        foreach (var pEl in partsContainer.Elements().Where(e => e.Name.LocalName == "Part"))
+        foreach (var pEl in partsContainer.Elements().Where(e => e.Name.LocalName is "Part" or "Call"))
         {
             string uid = pEl.Attribute("UId")?.Value ?? string.Empty;
-            string pName = pEl.Attribute("Name")?.Value ?? string.Empty;
+            XElement? callInfo = pEl.Name.LocalName == "Call"
+                ? pEl.Elements().FirstOrDefault(e => e.Name.LocalName == "CallInfo")
+                : null;
+            string pName = callInfo?.Attribute("Name")?.Value
+                ?? pEl.Attribute("Name")?.Value
+                ?? string.Empty;
             if (string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(pName)) continue;
 
             var info = new SimaticPartInfo { UId = uid, Name = pName };
@@ -524,23 +537,28 @@ public static partial class SimaticMlImporter
             if (string.Equals(pEl.Attribute("Negated")?.Value, "true", StringComparison.OrdinalIgnoreCase))
                 info.NegatedPins.Add("operand");
 
-            foreach (var neg in pEl.Elements().Where(e => e.Name.LocalName == "Negated"))
+            IEnumerable<XElement> metaOwners = callInfo is not null ? [pEl, callInfo] : [pEl];
+            foreach (var owner in metaOwners)
             {
-                string pin = neg.Attribute("Name")?.Value ?? "operand";
-                info.NegatedPins.Add(pin);
-            }
+                foreach (var neg in owner.Elements().Where(e => e.Name.LocalName == "Negated"))
+                {
+                    string pin = neg.Attribute("Name")?.Value ?? "operand";
+                    info.NegatedPins.Add(pin);
+                }
 
-            foreach (var tv in pEl.Elements().Where(e => e.Name.LocalName == "TemplateValue"))
-            {
-                string tvName = tv.Attribute("Name")?.Value ?? string.Empty;
-                if (!string.IsNullOrEmpty(tvName))
-                    info.TemplateValues[tvName] = tv.Value.Trim();
-            }
+                foreach (var tv in owner.Elements().Where(e => e.Name.LocalName == "TemplateValue"))
+                {
+                    string tvName = tv.Attribute("Name")?.Value ?? string.Empty;
+                    if (!string.IsNullOrEmpty(tvName))
+                        info.TemplateValues[tvName] = tv.Value.Trim();
+                }
 
-            var inst = pEl.Elements().FirstOrDefault(e => e.Name.LocalName == "Instance");
-            if (inst is not null)
-            {
-                info.InstanceName = ExtractComponentChain(inst);
+                if (string.IsNullOrEmpty(info.InstanceName))
+                {
+                    var inst = owner.Elements().FirstOrDefault(e => e.Name.LocalName == "Instance");
+                    if (inst is not null)
+                        info.InstanceName = ExtractComponentChain(inst);
+                }
             }
 
             parts[uid] = info;
@@ -550,7 +568,6 @@ public static partial class SimaticMlImporter
         // 3. Đọc toàn bộ <Wires> -> liên kết toán hạng (IdentCon) & liên kết dòng logic (Powerrail / NameCon)
         var powerRailPins = new HashSet<(string PartUId, string Pin)>();
         var incomingEdges = new Dictionary<(string PartUId, string Pin), List<FlowEdge>>();
-        var outgoingEdges = new Dictionary<string, List<FlowEdge>>(StringComparer.OrdinalIgnoreCase);
 
         var wiresContainer = flgNet.Elements().FirstOrDefault(e => e.Name.LocalName == "Wires");
         if (wiresContainer is not null)
@@ -617,423 +634,288 @@ public static partial class SimaticMlImporter
                                 incomingEdges[key] = inList;
                             }
                             inList.Add(edge);
-
-                            if (!outgoingEdges.TryGetValue(srcUid, out var outList))
-                            {
-                                outList = new List<FlowEdge>();
-                                outgoingEdges[srcUid] = outList;
-                            }
-                            outList.Add(edge);
                         }
                     }
                 }
             }
         }
 
-        // 4. Tạo nút LadderNode theo 2 lượt (Lượt 1: mọi lệnh thường; Lượt 2: RS/SR để luôn tìm thấy nhánh logic đầu vào s1/r1 dù thứ tự Part trong XML ra sao)
-        var synthHelperBranches = new List<LadderBranch>();
-        var convertedNodes = new Dictionary<string, LadderNode?>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (string uid in partOrder)
-        {
-            var p = parts[uid];
-            if (p.Name.Equals("O", StringComparison.OrdinalIgnoreCase) ||
-                p.Name.Equals("RS", StringComparison.OrdinalIgnoreCase) ||
-                p.Name.Equals("SR", StringComparison.OrdinalIgnoreCase) ||
-                p.Name.Equals("ResetSet", StringComparison.OrdinalIgnoreCase) ||
-                p.Name.Equals("SetReset", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            var node = ConvertPartToLadderNode(
-                p, blockName, networkNumber, program, warnings,
-                powerRailPins, incomingEdges, parts, convertedNodes, synthHelperBranches, ref synthBitCounter);
-            convertedNodes[uid] = node;
-        }
-
-        foreach (string uid in partOrder)
-        {
-            var p = parts[uid];
-            if (!(p.Name.Equals("RS", StringComparison.OrdinalIgnoreCase) ||
-                  p.Name.Equals("SR", StringComparison.OrdinalIgnoreCase) ||
-                  p.Name.Equals("ResetSet", StringComparison.OrdinalIgnoreCase) ||
-                  p.Name.Equals("SetReset", StringComparison.OrdinalIgnoreCase)))
-                continue;
-
-            var node = ConvertPartToLadderNode(
-                p, blockName, networkNumber, program, warnings,
-                powerRailPins, incomingEdges, parts, convertedNodes, synthHelperBranches, ref synthBitCounter);
-            convertedNodes[uid] = node;
-        }
-
-        // 5. Xác định các nút cuối chuỗi (Sink parts: không có cạnh dòng logic đi ra tới Part khác)
-        var usedAsSecondaryTrigger = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Nếu 1 Part chỉ cấp tín hiệu vào chân phụ (như s1 của RS / r1 của SR) thì nó đã được dựng thành nhánh phụ helper rồi!
-        foreach (var kv in incomingEdges)
-        {
-            string dstUid = kv.Key.PartUId;
-            string dstPin = kv.Key.Pin;
-            if (!parts.TryGetValue(dstUid, out var dstPart)) continue;
-            if ((dstPart.Name.Equals("RS", StringComparison.OrdinalIgnoreCase) && dstPin is "s1" or "s") ||
-                (dstPart.Name.Equals("SR", StringComparison.OrdinalIgnoreCase) && dstPin is "r1" or "r"))
-            {
-                foreach (var e in kv.Value)
-                    MarkUpstreamSubgraph(e.SrcPartUId, incomingEdges, parts, usedAsSecondaryTrigger);
-            }
-        }
-
-        var sinkPartUIds = new List<string>();
-        foreach (string uid in partOrder)
-        {
-            var p = parts[uid];
-            if (p.Name.Equals("O", StringComparison.OrdinalIgnoreCase)) continue;
-            if (usedAsSecondaryTrigger.Contains(uid)) continue;
-
-            bool hasDownstreamFlow = outgoingEdges.TryGetValue(uid, out var outs) &&
-                outs.Any(e => !IsSecondaryTriggerPin(parts.GetValueOrDefault(e.DstPartUId), e.DstPin));
-
-            if (!hasDownstreamFlow && convertedNodes.TryGetValue(uid, out var n) && n is not null)
-                sinkPartUIds.Add(uid);
-        }
-
-        // Nếu toàn bộ các phần tử tạo thành chuỗi có nhánh song song / đơn chuỗi, dựng cây từ các sink
-        var builtChains = new List<List<LadderNode>>();
-        foreach (var helper in synthHelperBranches)
-        {
-            if (helper.Nodes.Count > 0)
-                builtChains.Add(helper.Nodes);
-        }
-
-        foreach (string sinkUid in sinkPartUIds)
-        {
-            var chain = BuildChainToPart(sinkUid, parts, convertedNodes, powerRailPins, incomingEdges, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            if (chain.Count > 0)
-                builtChains.Add(chain);
-        }
-
-        if (builtChains.Count == 1)
-        {
-            net.MainBranch.Nodes.AddRange(builtChains[0]);
-        }
-        else if (builtChains.Count > 1)
-        {
-            // Gom chung tiền tố nếu nhiều nhánh đầu ra dùng chung điều kiện đầu vào (VD: Fault -> %M10.5 || %Q0.3)
-            var merged = MergeParallelChainsWithCommonPrefix(builtChains);
-            net.MainBranch.Nodes.AddRange(merged);
-        }
-
+        // 4. Dựng trực tiếp đồ thị có hướng chuẩn TIA Portal (LadderNetworkGraph v2.0) làm nguồn chính; MainBranch giữ rỗng sạch sẽ
+        net.Graph = BuildDirectGraphFromFlgNet(parts, partOrder, powerRailPins, incomingEdges, blockName, networkNumber, program, warnings);
         return net;
     }
 
-    private static bool IsSecondaryTriggerPin(SimaticPartInfo? dstPart, string dstPin)
+    private static LadderNetworkGraph BuildDirectGraphFromFlgNet(
+        Dictionary<string, SimaticPartInfo> parts,
+        List<string> partOrder,
+        HashSet<(string PartUId, string Pin)> powerRailPins,
+        Dictionary<(string PartUId, string Pin), List<FlowEdge>> incomingEdges,
+        string blockName,
+        int networkNumber,
+        PlcProgramModel program,
+        List<string> warnings)
     {
-        if (dstPart is null) return false;
-        if (dstPart.Name.Equals("RS", StringComparison.OrdinalIgnoreCase) && dstPin is "s1" or "s") return true;
-        if (dstPart.Name.Equals("SR", StringComparison.OrdinalIgnoreCase) && dstPin is "r1" or "r") return true;
+        var graph = new LadderNetworkGraph();
+        var uidToNode = new Dictionary<string, LadderGraphNode>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string uid in partOrder)
+        {
+            var part = parts[uid];
+            var gNode = ConvertPartToDirectGraphNode(part, blockName, networkNumber, program, warnings);
+            if (gNode is null) continue;
+            uidToNode[uid] = gNode;
+            graph.Nodes.Add(gNode);
+        }
+
+        // Kết nối các cạnh trực tiếp từ PowerRail
+        foreach (var (dstUid, rawPin) in powerRailPins)
+        {
+            if (!uidToNode.TryGetValue(dstUid, out var dstNode)) continue;
+            if (TryMapSimaticBooleanInputPin(dstNode.Kind, rawPin, out string mappedInPin) ||
+                PlcPinSchema.IsBooleanFlowInputPin(dstNode.Kind, mappedInPin = MapSimaticInputPin(dstNode.Kind, rawPin)))
+                graph.AddConnection(LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out, dstNode.Id, mappedInPin);
+        }
+
+        // Kết nối toàn bộ cạnh giữa các Part (<NameCon> -> <NameCon>)
+        foreach (var kv in incomingEdges)
+        {
+            if (!uidToNode.TryGetValue(kv.Key.PartUId, out var dstNode)) continue;
+            if (!TryMapSimaticBooleanInputPin(dstNode.Kind, kv.Key.Pin, out string mappedInPin))
+            {
+                mappedInPin = MapSimaticInputPin(dstNode.Kind, kv.Key.Pin);
+                if (!PlcPinSchema.IsBooleanFlowInputPin(dstNode.Kind, mappedInPin)) continue;
+            }
+
+            foreach (var edge in kv.Value)
+            {
+                if (!uidToNode.TryGetValue(edge.SrcPartUId, out var srcNode)) continue;
+                string mappedOutPin = MapSimaticOutputPin(srcNode.Kind, edge.SrcPin);
+                if (!PlcPinSchema.IsBooleanFlowOutputPin(srcNode.Kind, mappedOutPin)) continue;
+
+                graph.AddConnection(srcNode.Id, mappedOutPin, dstNode.Id, mappedInPin);
+            }
+        }
+
+        // Tính bố cục cột/hàng theo độ sâu topo
+        if (graph.TryTopologicalSort(out var sorted, out _))
+        {
+            var colById = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var rowCounterByCol = new Dictionary<int, int>();
+            foreach (var node in sorted)
+            {
+                int col = 0;
+                foreach (var inc in graph.GetIncomingConnections(node.Id))
+                {
+                    if (!inc.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase) &&
+                        colById.TryGetValue(inc.FromNodeId, out int srcCol))
+                    {
+                        col = Math.Max(col, srcCol + 1);
+                    }
+                }
+                colById[node.Id] = col;
+                int row = rowCounterByCol.GetValueOrDefault(col);
+                rowCounterByCol[col] = row + 1;
+                node.LayoutColumn = col;
+                node.LayoutRow = row;
+            }
+        }
+
+        return graph;
+    }
+
+    private static bool TryMapSimaticBooleanInputPin(LadderElementKind kind, string rawPin, out string mappedPin)
+    {
+        mappedPin = string.Empty;
+        string p = (rawPin ?? string.Empty).Trim().ToLowerInvariant();
+        if (kind == LadderElementKind.BranchJunction)
+        {
+            mappedPin = PlcPinNames.In;
+            return true;
+        }
+
+        string candidate = p switch
+        {
+            "en" or "pre" => PlcPinNames.En,
+            "in" => PlcPinSchema.IsBooleanFlowInputPin(kind, PlcPinNames.In) ? PlcPinNames.In : string.Empty,
+            "r" => kind == LadderElementKind.FlipFlopSR ? PlcPinNames.R1 : PlcPinNames.R,
+            "r1" => PlcPinNames.R1,
+            "s" => kind == LadderElementKind.FlipFlopRS ? PlcPinNames.S1 : PlcPinNames.S,
+            "s1" => PlcPinNames.S1,
+            "cu" => PlcPinNames.Cu,
+            "cd" => PlcPinNames.Cd,
+            "ld" => PlcPinNames.Ld,
+            "clk" => PlcPinNames.Clk,
+            "enable" => PlcPinNames.Enable,
+            "g" => PlcPinNames.G,
+            _ => string.Empty
+        };
+
+        if (!string.IsNullOrEmpty(candidate) && PlcPinSchema.IsBooleanFlowInputPin(kind, candidate))
+        {
+            mappedPin = candidate;
+            return true;
+        }
         return false;
     }
 
-    private static void MarkUpstreamSubgraph(
-        string uid,
-        Dictionary<(string PartUId, string Pin), List<FlowEdge>> incomingEdges,
-        Dictionary<string, SimaticPartInfo> parts,
-        HashSet<string> visited)
+    private static void ApplyDirectBooleanBindingsAndNegations(LadderGraphNode node, SimaticPartInfo part, PlcProgramModel program)
     {
-        if (!visited.Add(uid)) return;
-        foreach (var kv in incomingEdges)
+        if (node.Kind == LadderElementKind.BranchJunction) return;
+
+        // 1. Đọc các IdentCon gắn trực tiếp vào chân BooleanFlow (IN, CU, CD, R, LD, S, S1, R1, CLK, EN...)
+        foreach (var kv in part.BoundOperands)
         {
-            if (!kv.Key.PartUId.Equals(uid, StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var e in kv.Value)
-                MarkUpstreamSubgraph(e.SrcPartUId, incomingEdges, parts, visited);
+            if (kv.Key.Equals("operand", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!TryMapSimaticBooleanInputPin(node.Kind, kv.Key, out string mappedPin)) continue;
+            if (!string.IsNullOrWhiteSpace(node.GetPinExpression(mappedPin))) continue;
+
+            string resolved = ResolveOperandToAddressOrSymbol(kv.Value, program);
+            if (!string.IsNullOrWhiteSpace(resolved))
+                node.SetPin(mappedPin, resolved);
+        }
+
+        // 2. Ánh xạ toàn bộ <Negated Name="..."/> (ngoài operand) sang thuộc tính Negated = true trên chân tương ứng
+        foreach (string rawNegPin in part.NegatedPins)
+        {
+            if (rawNegPin.Equals("operand", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!TryMapSimaticBooleanInputPin(node.Kind, rawNegPin, out string mappedPin)) continue;
+
+            var existing = node.GetPinBinding(mappedPin);
+            node.SetPin(mappedPin, existing?.Expression ?? string.Empty, existing?.SymbolName ?? string.Empty, negated: true);
         }
     }
 
-    private static List<LadderNode> BuildChainToPart(
-        string partUid,
-        Dictionary<string, SimaticPartInfo> parts,
-        Dictionary<string, LadderNode?> convertedNodes,
-        HashSet<(string PartUId, string Pin)> powerRailPins,
-        Dictionary<(string PartUId, string Pin), List<FlowEdge>> incomingEdges,
-        HashSet<string> recursionGuard)
+    private static string MapSimaticInputPin(LadderElementKind kind, string rawPin)
     {
-        if (!recursionGuard.Add(partUid) || !parts.TryGetValue(partUid, out var part))
-            return [];
-
-        try
+        string p = (rawPin ?? string.Empty).Trim().ToLowerInvariant();
+        if (kind == LadderElementKind.BranchJunction) return PlcPinNames.In;
+        return p switch
         {
-            // 1. Cổng ghép nhánh song song "O" (OR-branch trong SimaticML)
-            if (part.Name.Equals("O", StringComparison.OrdinalIgnoreCase))
-            {
-                var branchInputs = incomingEdges
-                    .Where(kv => kv.Key.PartUId.Equals(partUid, StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(kv => kv.Key.Pin, StringComparer.OrdinalIgnoreCase)
-                    .SelectMany(kv => kv.Value)
-                    .ToList();
-
-                var subChains = new List<List<LadderNode>>();
-                foreach (var edge in branchInputs)
-                {
-                    var sub = BuildChainToPart(edge.SrcPartUId, parts, convertedNodes, powerRailPins, incomingEdges, new HashSet<string>(recursionGuard, StringComparer.OrdinalIgnoreCase));
-                    if (sub.Count > 0)
-                        subChains.Add(sub);
-                }
-
-                if (subChains.Count == 0) return [];
-                if (subChains.Count == 1) return subChains[0];
-                return MergeParallelChainsWithCommonPrefix(subChains);
-            }
-
-            // 2. Xác định chân cấp nguồn logic chính của Part (in / en / r / s / cu / cd / pre)
-            string primaryPin = GetPrimaryPowerInPin(part);
-            var prefix = new List<LadderNode>();
-
-            if (!powerRailPins.Contains((partUid, primaryPin)))
-            {
-                if (incomingEdges.TryGetValue((partUid, primaryPin), out var edges) && edges.Count > 0)
-                {
-                    if (edges.Count == 1)
-                    {
-                        prefix = BuildChainToPart(edges[0].SrcPartUId, parts, convertedNodes, powerRailPins, incomingEdges, recursionGuard);
-                    }
-                    else
-                    {
-                        var subChains = edges
-                            .Select(e => BuildChainToPart(e.SrcPartUId, parts, convertedNodes, powerRailPins, incomingEdges, new HashSet<string>(recursionGuard, StringComparer.OrdinalIgnoreCase)))
-                            .Where(c => c.Count > 0)
-                            .ToList();
-                        if (subChains.Count > 0)
-                            prefix = MergeParallelChainsWithCommonPrefix(subChains);
-                    }
-                }
-            }
-
-            if (convertedNodes.TryGetValue(partUid, out var currentNode) && currentNode is not null)
-            {
-                // Clone nhẹ nếu cùng 1 nút được chia sẻ qua nhiều nhánh rẽ fan-out để tránh trùng Id trên Visual Tree
-                var nodeCopy = currentNode.Clone();
-                nodeCopy.Id = Guid.NewGuid().ToString("N")[..10];
-                prefix.Add(nodeCopy);
-            }
-
-            return prefix;
-        }
-        finally
-        {
-            recursionGuard.Remove(partUid);
-        }
-    }
-
-    private static List<LadderNode> MergeParallelChainsWithCommonPrefix(List<List<LadderNode>> chains)
-    {
-        if (chains.Count == 0) return [];
-        if (chains.Count == 1) return chains[0];
-
-        // Tìm tiền tố chung giống hệt nhau giữa tất cả các nhánh (theo Kind + Address + Param1 + Param2)
-        int minLen = chains.Min(c => c.Count);
-        int commonLen = 0;
-        while (commonLen < minLen)
-        {
-            var refNode = chains[0][commonLen];
-            bool allMatch = true;
-            for (int k = 1; k < chains.Count; k++)
-            {
-                if (!AreStructurallyEquivalent(refNode, chains[k][commonLen]))
-                {
-                    allMatch = false;
-                    break;
-                }
-            }
-            if (!allMatch) break;
-            commonLen++;
-        }
-
-        var result = new List<LadderNode>();
-        for (int i = 0; i < commonLen; i++)
-            result.Add(chains[0][i]);
-
-        var branches = new List<LadderBranch>();
-        foreach (var ch in chains)
-        {
-            var tail = ch.Skip(commonLen).ToList();
-            if (tail.Count > 0)
-                branches.Add(new LadderBranch { Nodes = tail });
-        }
-
-        if (branches.Count == 1)
-        {
-            result.AddRange(branches[0].Nodes);
-        }
-        else if (branches.Count > 1)
-        {
-            result.Add(new LadderNode
-            {
-                Kind = LadderElementKind.ParallelBlock,
-                Branches = branches
-            });
-        }
-
-        return result;
-    }
-
-    private static bool AreStructurallyEquivalent(LadderNode a, LadderNode b)
-    {
-        if (a.Kind != b.Kind ||
-            a.Address != b.Address ||
-            a.Param1 != b.Param1 ||
-            a.Param2 != b.Param2 ||
-            a.ExtraParam != b.ExtraParam ||
-            a.OutputAddress != b.OutputAddress ||
-            a.DataType != b.DataType)
-            return false;
-
-        if (a.Kind == LadderElementKind.ParallelBlock)
-        {
-            if ((a.Branches?.Count ?? 0) != (b.Branches?.Count ?? 0)) return false;
-            for (int i = 0; i < (a.Branches?.Count ?? 0); i++)
-            {
-                var ba = a.Branches![i].Nodes;
-                var bb = b.Branches![i].Nodes;
-                if (ba.Count != bb.Count) return false;
-                for (int j = 0; j < ba.Count; j++)
-                    if (!AreStructurallyEquivalent(ba[j], bb[j])) return false;
-            }
-        }
-        return true;
-    }
-
-    private static string GetPrimaryPowerInPin(SimaticPartInfo part)
-    {
-        string n = part.Name.ToUpperInvariant();
-        return n switch
-        {
-            "RS" or "RESETSET" => "r",
-            "SR" or "SETRESET" => "s",
-            "CTU" or "CTUD" => "cu",
-            "CTD" => "cd",
-            "MOVE" or "ADD" or "SUB" or "MUL" or "DIV" or "MOD" or "INC" or "DEC" or "ABS" or "MIN" or "MAX" or "LIMIT" or "NORM_X" or "NORMALIZE" or "SCALE_X" or "SCALE" or "CONVERT" => "en",
-            "EQ" or "NE" or "GE" or "LE" or "GT" or "LT" or "INRANGE" or "OUTRANGE" => "pre",
-            _ => "in"
+            "en" or "pre" => PlcPinNames.En,
+            "in" => PlcPinSchema.GetPrimaryFlowInputPin(kind),
+            "r" => kind == LadderElementKind.FlipFlopSR ? PlcPinNames.R1 : PlcPinNames.R,
+            "r1" => PlcPinNames.R1,
+            "s" => kind == LadderElementKind.FlipFlopRS ? PlcPinNames.S1 : PlcPinNames.S,
+            "s1" => PlcPinNames.S1,
+            "cu" => PlcPinNames.Cu,
+            "cd" => PlcPinNames.Cd,
+            "ld" => PlcPinNames.Ld,
+            "clk" => PlcPinNames.Clk,
+            _ => PlcPinSchema.GetPrimaryFlowInputPin(kind)
         };
     }
 
-    private static LadderNode? ConvertPartToLadderNode(
+    private static string MapSimaticOutputPin(LadderElementKind kind, string rawPin)
+    {
+        string p = (rawPin ?? string.Empty).Trim().ToLowerInvariant();
+        if (kind == LadderElementKind.BranchJunction) return PlcPinNames.Out;
+        return p switch
+        {
+            "eno" => PlcPinNames.Eno,
+            "q" => PlcPinNames.Q,
+            "qu" => PlcPinNames.Qu,
+            "qd" => PlcPinNames.Qd,
+            "out" => PlcPinSchema.GetPrimaryFlowOutputPin(kind),
+            _ => PlcPinSchema.GetPrimaryFlowOutputPin(kind)
+        };
+    }
+
+    private static LadderGraphNode? ConvertPartToDirectGraphNode(
         SimaticPartInfo part,
         string blockName,
         int networkNumber,
         PlcProgramModel program,
-        List<string> warnings,
-        HashSet<(string PartUId, string Pin)> powerRailPins,
-        Dictionary<(string PartUId, string Pin), List<FlowEdge>> incomingEdges,
-        Dictionary<string, SimaticPartInfo> allParts,
-        Dictionary<string, LadderNode?> convertedNodes,
-        List<LadderBranch> synthHelperBranches,
-        ref int synthBitCounter)
+        List<string> warnings)
     {
-        string pName = part.Name;
-        string pUp = pName.ToUpperInvariant();
+        string pUp = part.Name.ToUpperInvariant();
+        if (pUp == "O")
+            return new LadderGraphNode { Kind = LadderElementKind.BranchJunction };
+
         string operand = ResolveOperandToAddressOrSymbol(GetBound(part, "operand"), program);
         bool negatedOperand = part.NegatedPins.Contains("operand");
 
+        LadderGraphNode? node = null;
         switch (pUp)
         {
             case "CONTACT":
-                return new LadderNode
+                node = new LadderGraphNode
                 {
                     Kind = negatedOperand ? LadderElementKind.ContactNC : LadderElementKind.ContactNO,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
+                    Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand
                 };
-
+                break;
             case "NOT":
-                return new LadderNode { Kind = LadderElementKind.InvertRLO };
-
+                node = new LadderGraphNode { Kind = LadderElementKind.InvertRLO };
+                break;
             case "COIL":
-                return new LadderNode
+                node = new LadderGraphNode
                 {
                     Kind = negatedOperand ? LadderElementKind.CoilNegate : LadderElementKind.CoilOut,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
+                    Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand
                 };
-
+                break;
             case "SCOIL" or "S":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.CoilSet,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
-                };
-
+                node = new LadderGraphNode { Kind = LadderElementKind.CoilSet, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                break;
             case "RCOIL" or "R":
-                return new LadderNode
+                node = new LadderGraphNode { Kind = LadderElementKind.CoilReset, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                break;
+            case "PCONTACT" or "NCONTACT":
+            {
+                var n = new LadderGraphNode
                 {
-                    Kind = LadderElementKind.CoilReset,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
+                    Kind = pUp == "PCONTACT" ? LadderElementKind.EdgePositive : LadderElementKind.EdgeNegative,
+                    Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand
                 };
-
-            case "PCONTACT":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.EdgePositive,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand,
-                    Param1 = ResolveOperandToAddressOrSymbol(GetBound(part, "bit"), program)
-                };
-
-            case "NCONTACT":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.EdgeNegative,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand,
-                    Param1 = ResolveOperandToAddressOrSymbol(GetBound(part, "bit"), program)
-                };
-
+                string bit = ResolveOperandToAddressOrSymbol(GetBound(part, "bit"), program);
+                if (!string.IsNullOrEmpty(bit)) n.SetPin(PlcPinNames.MBit, bit);
+                node = n;
+                break;
+            }
             case "PBOX" or "P_TRIG":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.PTrig,
-                    Address = ResolveOperandToAddressOrSymbol(GetBound(part, "bit", "operand"), program)
-                };
-
+                node = new LadderGraphNode { Kind = LadderElementKind.PTrig, Operand = ResolveOperandToAddressOrSymbol(GetBound(part, "bit", "operand"), program) };
+                break;
             case "NBOX" or "N_TRIG":
-                return new LadderNode
+                node = new LadderGraphNode { Kind = LadderElementKind.NTrig, Operand = ResolveOperandToAddressOrSymbol(GetBound(part, "bit", "operand"), program) };
+                break;
+            case "R_TRIG" or "F_TRIG":
+            {
+                string instName = string.IsNullOrWhiteSpace(part.InstanceName) ? $"{pUp}_{program.Tags.Count + 1}_DB" : part.InstanceName;
+                string dbAddr = EnsureInstanceDbTag(program, instName, pUp);
+                node = new LadderGraphNode
                 {
-                    Kind = LadderElementKind.NTrig,
-                    Address = ResolveOperandToAddressOrSymbol(GetBound(part, "bit", "operand"), program)
+                    Kind = pUp == "R_TRIG" ? LadderElementKind.RTrig : LadderElementKind.FTrig,
+                    Operand = dbAddr,
+                    SymbolName = instName
                 };
-
+                break;
+            }
             case "PCOIL":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.CoilEdgePositive,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
-                };
-
+                node = new LadderGraphNode { Kind = LadderElementKind.CoilEdgePositive, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                break;
             case "NCOIL":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.CoilEdgeNegative,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand
-                };
-
+                node = new LadderGraphNode { Kind = LadderElementKind.CoilEdgeNegative, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                break;
             case "RS" or "RESETSET":
             {
-                string s1Operand = ResolveSecondaryFlipFlopPin(
-                    part, "s1", "s", program, powerRailPins, incomingEdges, allParts, convertedNodes, synthHelperBranches, ref synthBitCounter);
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.FlipFlopRS,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand,
-                    Param1 = s1Operand
-                };
+                var n = new LadderGraphNode { Kind = LadderElementKind.FlipFlopRS, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                string rOp = ResolveOperandToAddressOrSymbol(GetBound(part, "r"), program);
+                string s1Op = ResolveOperandToAddressOrSymbol(GetBound(part, "s1", "s"), program);
+                if (!string.IsNullOrEmpty(rOp)) n.SetPin(PlcPinNames.R, rOp);
+                if (!string.IsNullOrEmpty(s1Op)) n.SetPin(PlcPinNames.S1, s1Op);
+                node = n;
+                break;
             }
-
             case "SR" or "SETRESET":
             {
-                string r1Operand = ResolveSecondaryFlipFlopPin(
-                    part, "r1", "r", program, powerRailPins, incomingEdges, allParts, convertedNodes, synthHelperBranches, ref synthBitCounter);
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.FlipFlopSR,
-                    Address = string.IsNullOrEmpty(operand) ? "<???>" : operand,
-                    Param1 = r1Operand
-                };
+                var n = new LadderGraphNode { Kind = LadderElementKind.FlipFlopSR, Operand = string.IsNullOrEmpty(operand) ? "<???>" : operand };
+                string sOp = ResolveOperandToAddressOrSymbol(GetBound(part, "s"), program);
+                string r1Op = ResolveOperandToAddressOrSymbol(GetBound(part, "r1", "r"), program);
+                if (!string.IsNullOrEmpty(sOp)) n.SetPin(PlcPinNames.S, sOp);
+                if (!string.IsNullOrEmpty(r1Op)) n.SetPin(PlcPinNames.R1, r1Op);
+                node = n;
+                break;
             }
-
             case "TON" or "TOF" or "TP" or "TONR":
             {
                 var kind = pUp switch
@@ -1045,20 +927,17 @@ public static partial class SimaticMlImporter
                 };
                 string instName = string.IsNullOrWhiteSpace(part.InstanceName) ? $"IEC_Timer_{program.Tags.Count + 1}_DB" : part.InstanceName;
                 string dbAddr = EnsureInstanceDbTag(program, instName, "IEC_Timer");
-                string ptRaw = GetBound(part, "pt");
-                string ptNorm = NormalizeTimeLiteral(ptRaw, fallback: "T#1s");
+                string ptNorm = NormalizeTimeLiteral(GetBound(part, "pt"), fallback: "T#1s");
                 string etOut = ResolveOperandToAddressOrSymbol(GetBound(part, "et"), program);
+                string rPin = ResolveOperandToAddressOrSymbol(GetBound(part, "r"), program);
 
-                return new LadderNode
-                {
-                    Kind = kind,
-                    Address = dbAddr,
-                    SymbolName = instName,
-                    Param1 = ptNorm,
-                    OutputAddress = etOut
-                };
+                var n = new LadderGraphNode { Kind = kind, Operand = dbAddr, SymbolName = instName };
+                n.SetPin(PlcPinNames.Pt, ptNorm);
+                if (!string.IsNullOrEmpty(etOut)) n.SetPin(PlcPinNames.Et, etOut);
+                if (kind == LadderElementKind.TimerTONR && !string.IsNullOrEmpty(rPin)) n.SetPin(PlcPinNames.R, rPin);
+                node = n;
+                break;
             }
-
             case "CTU" or "CTD" or "CTUD":
             {
                 var kind = pUp switch
@@ -1070,21 +949,26 @@ public static partial class SimaticMlImporter
                 string instName = string.IsNullOrWhiteSpace(part.InstanceName) ? $"IEC_Counter_{program.Tags.Count + 1}_DB" : part.InstanceName;
                 string dbAddr = EnsureInstanceDbTag(program, instName, "IEC_Counter");
                 string pvRaw = ResolveOperandToAddressOrSymbol(GetBound(part, "pv"), program);
-                string resetPin = ResolveOperandToAddressOrSymbol(GetBound(part, "r", "ld"), program);
                 string cvOut = ResolveOperandToAddressOrSymbol(GetBound(part, "cv"), program);
+                string rPin = ResolveOperandToAddressOrSymbol(GetBound(part, "r"), program);
+                string ldPin = ResolveOperandToAddressOrSymbol(GetBound(part, "ld"), program);
+                string cdPin = ResolveOperandToAddressOrSymbol(GetBound(part, "cd"), program);
 
-                return new LadderNode
+                var n = new LadderGraphNode
                 {
                     Kind = kind,
-                    Address = dbAddr,
+                    Operand = dbAddr,
                     SymbolName = instName,
-                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int")),
-                    Param1 = string.IsNullOrEmpty(pvRaw) ? "5" : pvRaw,
-                    Param2 = resetPin,
-                    OutputAddress = cvOut
+                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int"))
                 };
+                n.SetPin(PlcPinNames.Pv, string.IsNullOrEmpty(pvRaw) ? "5" : pvRaw);
+                if (!string.IsNullOrEmpty(cvOut)) n.SetPin(PlcPinNames.Cv, cvOut);
+                if (!string.IsNullOrEmpty(rPin)) n.SetPin(PlcPinNames.R, rPin);
+                if (!string.IsNullOrEmpty(ldPin)) n.SetPin(PlcPinNames.Ld, ldPin);
+                if (kind == LadderElementKind.CounterCTUD && !string.IsNullOrEmpty(cdPin)) n.SetPin(PlcPinNames.Cd, cdPin);
+                node = n;
+                break;
             }
-
             case "EQ" or "NE" or "GE" or "LE" or "GT" or "LT":
             {
                 var kind = pUp switch
@@ -1098,55 +982,45 @@ public static partial class SimaticMlImporter
                 };
                 string p1 = NormalizeComparatorOperand(GetBound(part, "in1"), program);
                 string p2 = NormalizeComparatorOperand(GetBound(part, "in2"), program);
-                string dt = InferComparisonDataType(part, p1, p2);
-                return new LadderNode
-                {
-                    Kind = kind,
-                    DataType = dt,
-                    Param1 = p1,
-                    Param2 = p2
-                };
+                var n = new LadderGraphNode { Kind = kind, DataType = InferComparisonDataType(part, p1, p2) };
+                n.SetPin(PlcPinNames.In1, p1);
+                n.SetPin(PlcPinNames.In2, p2);
+                node = n;
+                break;
             }
-
             case "INRANGE" or "OUTRANGE":
             {
                 string vVal = NormalizeComparatorOperand(GetBound(part, "val"), program);
                 string vMin = NormalizeComparatorOperand(GetBound(part, "min"), program);
                 string vMax = NormalizeComparatorOperand(GetBound(part, "max"), program);
-                string dt = InferComparisonDataType(part, vVal, vMin, vMax);
-                return new LadderNode
+                var n = new LadderGraphNode
                 {
                     Kind = pUp == "INRANGE" ? LadderElementKind.InRange : LadderElementKind.OutRange,
-                    DataType = dt,
-                    Param1 = vVal,
-                    Param2 = vMin,
-                    ExtraParam = vMax
+                    DataType = InferComparisonDataType(part, vVal, vMin, vMax)
                 };
+                n.SetPin(PlcPinNames.Val, vVal);
+                n.SetPin(PlcPinNames.Min, vMin);
+                n.SetPin(PlcPinNames.Max, vMax);
+                node = n;
+                break;
             }
-
             case "MOVE":
             {
-                string inOp = NormalizeComparatorOperand(GetBound(part, "in"), program);
-                string out1 = ResolveOperandToAddressOrSymbol(GetBound(part, "out1", "out"), program);
-                var node = new LadderNode
+                var n = new LadderGraphNode
                 {
                     Kind = LadderElementKind.Move,
-                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int")),
-                    Param1 = inOp,
-                    OutputAddress = out1
+                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int"))
                 };
+                n.SetPin(PlcPinNames.In, NormalizeComparatorOperand(GetBound(part, "in"), program));
+                n.SetPin(PlcPinNames.Out1, ResolveOperandToAddressOrSymbol(GetBound(part, "out1", "out"), program));
                 for (int k = 2; k <= 8; k++)
                 {
-                    string extraOut = ResolveOperandToAddressOrSymbol(GetBound(part, $"out{k}"), program);
-                    if (!string.IsNullOrEmpty(extraOut))
-                    {
-                        node.ExtraOutputs ??= new List<string>();
-                        node.ExtraOutputs.Add(extraOut);
-                    }
+                    string exOut = ResolveOperandToAddressOrSymbol(GetBound(part, $"out{k}"), program);
+                    if (!string.IsNullOrEmpty(exOut)) n.SetPin($"OUT{k}", exOut);
                 }
-                return node;
+                node = n;
+                break;
             }
-
             case "ADD" or "SUB" or "MUL" or "DIV" or "MOD":
             {
                 var kind = pUp switch
@@ -1157,98 +1031,45 @@ public static partial class SimaticMlImporter
                     "MOD" => LadderElementKind.MathMod,
                     _ => LadderElementKind.MathAdd
                 };
-                string in1 = NormalizeComparatorOperand(GetBound(part, "in1"), program);
-                string in2 = NormalizeComparatorOperand(GetBound(part, "in2"), program);
-                string outOp = ResolveOperandToAddressOrSymbol(GetBound(part, "out"), program);
-                return new LadderNode
+                var n = new LadderGraphNode
                 {
                     Kind = kind,
-                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int")),
-                    Param1 = in1,
-                    Param2 = in2,
-                    OutputAddress = outOp
+                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int"))
                 };
+                n.SetPin(PlcPinNames.In1, NormalizeComparatorOperand(GetBound(part, "in1"), program));
+                n.SetPin(PlcPinNames.In2, NormalizeComparatorOperand(GetBound(part, "in2"), program));
+                for (int k = 3; k <= 8; k++)
+                {
+                    string exIn = NormalizeComparatorOperand(GetBound(part, $"in{k}"), program);
+                    if (!string.IsNullOrEmpty(exIn)) n.SetPin($"IN{k}", exIn);
+                }
+                n.SetPin(PlcPinNames.Out, ResolveOperandToAddressOrSymbol(GetBound(part, "out"), program));
+                node = n;
+                break;
             }
-
-            case "NORM_X" or "NORMALIZE":
-                return new LadderNode
+            case "NORM_X" or "NORMALIZE" or "SCALE_X" or "SCALE":
+            {
+                bool isScale = pUp is "SCALE_X" or "SCALE";
+                var n = new LadderGraphNode
                 {
-                    Kind = LadderElementKind.NormX,
-                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Int")),
-                    Param1 = NormalizeComparatorOperand(GetBound(part, "value", "val"), program),
-                    Param2 = NormalizeComparatorOperand(GetBound(part, "min"), program),
-                    ExtraParam = NormalizeComparatorOperand(GetBound(part, "max"), program),
-                    OutputAddress = ResolveOperandToAddressOrSymbol(GetBound(part, "out"), program)
+                    Kind = isScale ? LadderElementKind.ScaleX : LadderElementKind.NormX,
+                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", isScale ? "Real" : "Int"))
                 };
-
-            case "SCALE_X" or "SCALE":
-                return new LadderNode
-                {
-                    Kind = LadderElementKind.ScaleX,
-                    DataType = NormalizeSimaticDataType(part.TemplateValues.GetValueOrDefault("SrcType", "Real")),
-                    Param1 = NormalizeComparatorOperand(GetBound(part, "value", "val"), program),
-                    Param2 = NormalizeComparatorOperand(GetBound(part, "min"), program),
-                    ExtraParam = NormalizeComparatorOperand(GetBound(part, "max"), program),
-                    OutputAddress = ResolveOperandToAddressOrSymbol(GetBound(part, "out"), program)
-                };
-
+                n.SetPin(PlcPinNames.Value, NormalizeComparatorOperand(GetBound(part, "value", "val"), program));
+                n.SetPin(PlcPinNames.Min, NormalizeComparatorOperand(GetBound(part, "min"), program));
+                n.SetPin(PlcPinNames.Max, NormalizeComparatorOperand(GetBound(part, "max"), program));
+                n.SetPin(PlcPinNames.Out, ResolveOperandToAddressOrSymbol(GetBound(part, "out"), program));
+                node = n;
+                break;
+            }
             default:
-                warnings.Add($"{blockName} / Network {networkNumber}: Lệnh '{pName}' chưa được hỗ trợ — đã bỏ qua an toàn.");
+                warnings.Add($"{blockName} / Network {networkNumber}: Lệnh '{part.Name}' chưa được hỗ trợ — đã bỏ qua an toàn.");
                 return null;
         }
-    }
 
-    private static string ResolveSecondaryFlipFlopPin(
-        SimaticPartInfo ffPart,
-        string pin1,
-        string pin2,
-        PlcProgramModel program,
-        HashSet<(string PartUId, string Pin)> powerRailPins,
-        Dictionary<(string PartUId, string Pin), List<FlowEdge>> incomingEdges,
-        Dictionary<string, SimaticPartInfo> allParts,
-        Dictionary<string, LadderNode?> convertedNodes,
-        List<LadderBranch> synthHelperBranches,
-        ref int synthBitCounter)
-    {
-        // Trường hợp 1: chân s1 / r1 gắn trực tiếp toán hạng (IdentCon)
-        string direct = ResolveOperandToAddressOrSymbol(GetBound(ffPart, pin1, pin2), program);
-        if (!string.IsNullOrEmpty(direct))
-            return direct;
-
-        // Trường hợp 2: chân s1 / r1 được lái bởi cả 1 nhánh logic (tiếp điểm/so sánh/OR...)
-        List<FlowEdge>? edges = null;
-        if (!incomingEdges.TryGetValue((ffPart.UId, pin1), out edges))
-            incomingEdges.TryGetValue((ffPart.UId, pin2), out edges);
-
-        if (edges is null || edges.Count == 0)
-            return string.Empty;
-
-        // Nếu chỉ có đúng 1 tiếp điểm thường mở đơn trực tiếp từ Powerrail -> lấy thẳng toán hạng cho gọn đẹp!
-        if (edges.Count == 1 &&
-            allParts.TryGetValue(edges[0].SrcPartUId, out var srcPart) &&
-            srcPart.Name.Equals("Contact", StringComparison.OrdinalIgnoreCase) &&
-            !srcPart.NegatedPins.Contains("operand") &&
-            powerRailPins.Contains((srcPart.UId, "in")))
-        {
-            return ResolveOperandToAddressOrSymbol(GetBound(srcPart, "operand"), program);
-        }
-
-        // Chuỗi phức tạp -> tổng hợp 1 bit trung gian %M200.x trong nhánh phụ ngay trên khối RS/SR
-        int bitIdx = synthBitCounter++;
-        string helperAddr = $"%M{200 + bitIdx / 8}.{bitIdx % 8}";
-        var subChains = edges
-            .Select(e => BuildChainToPart(e.SrcPartUId, allParts, convertedNodes, powerRailPins, incomingEdges, new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
-            .Where(c => c.Count > 0)
-            .ToList();
-
-        if (subChains.Count > 0)
-        {
-            var merged = MergeParallelChainsWithCommonPrefix(subChains);
-            merged.Add(new LadderNode { Kind = LadderElementKind.CoilOut, Address = helperAddr });
-            synthHelperBranches.Add(new LadderBranch { Nodes = merged });
-        }
-
-        return helperAddr;
+        if (node is not null)
+            ApplyDirectBooleanBindingsAndNegations(node, part, program);
+        return node;
     }
 
     // =========================================================================

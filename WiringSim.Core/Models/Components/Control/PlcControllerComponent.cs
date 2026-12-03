@@ -1,5 +1,3 @@
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
 
@@ -17,13 +15,6 @@ public sealed class PlcControllerComponent : ElectricalComponent
     public const string TypeId = "PLC_CONTROLLER";
     public override string TypeKey => TypeId;
     public override ComponentCategory Category => ComponentCategory.ProgrammableControl;
-
-    private static readonly JsonSerializerOptions ProgramJsonOptions = new()
-    {
-        WriteIndented = false,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNameCaseInsensitive = true
-    };
 
     public PlcProgramModel DraftProgram { get; set; } = CreateDefaultProgram();
     public PlcProgramModel LoadedProgram { get; private set; } = CreateDefaultProgram();
@@ -225,7 +216,22 @@ public sealed class PlcControllerComponent : ElectricalComponent
         // 3. Nếu CPU đang ở chế độ RUN (và không đang nạp/lỗi), thực thi vòng quét Ladder OB1!
         if (CpuState == PlcCpuState.Run && !IsDownloading && !HasOutputShortFault)
         {
-            Runtime.ExecuteScanCycle(LoadedProgram, deltaSeconds);
+            // Kẹp/chia nhỏ bước thời gian thực theo MaxCycleTimeMs của chương trình (giữ ExecuteScanCycle linh hoạt cho Unit Tests)
+            double maxCycleSec = Math.Clamp(LoadedProgram.MaxCycleTimeMs, 1, 6000) / 1000.0;
+            double remaining = Math.Max(0.0, deltaSeconds);
+            if (remaining <= maxCycleSec)
+            {
+                Runtime.ExecuteScanCycle(LoadedProgram, remaining);
+            }
+            else
+            {
+                while (remaining > 1e-9 && CpuState == PlcCpuState.Run && !Runtime.CpuStopRequested)
+                {
+                    double step = Math.Min(remaining, maxCycleSec);
+                    Runtime.ExecuteScanCycle(LoadedProgram, step);
+                    remaining -= step;
+                }
+            }
             if (Runtime.CpuStopRequested)
             {
                 SetStopMode();
@@ -266,8 +272,8 @@ public sealed class PlcControllerComponent : ElectricalComponent
     public override Dictionary<string, string> ExportProperties() => new()
     {
         ["CpuState"] = (CpuState == PlcCpuState.Downloading ? PlcCpuState.Run : CpuState).ToString(),
-        ["DraftProgramJson"] = JsonSerializer.Serialize(DraftProgram, ProgramJsonOptions),
-        ["LoadedProgramJson"] = JsonSerializer.Serialize(LoadedProgram, ProgramJsonOptions)
+        ["DraftProgramJson"] = PlcProgramSerializer.Serialize(DraftProgram, indented: false, includeLegacyMainBranch: false),
+        ["LoadedProgramJson"] = PlcProgramSerializer.Serialize(LoadedProgram, indented: false, includeLegacyMainBranch: false)
     };
 
     public override void ImportProperties(IReadOnlyDictionary<string, string> props)
@@ -277,13 +283,11 @@ public sealed class PlcControllerComponent : ElectricalComponent
 
         if (props.TryGetValue("DraftProgramJson", out var dJson) && !string.IsNullOrWhiteSpace(dJson))
         {
-            var parsed = JsonSerializer.Deserialize<PlcProgramModel>(dJson, ProgramJsonOptions);
-            if (parsed is not null) DraftProgram = parsed;
+            DraftProgram = PlcProgramSerializer.Deserialize(dJson);
         }
         if (props.TryGetValue("LoadedProgramJson", out var lJson) && !string.IsNullOrWhiteSpace(lJson))
         {
-            var parsed = JsonSerializer.Deserialize<PlcProgramModel>(lJson, ProgramJsonOptions);
-            if (parsed is not null) LoadedProgram = parsed;
+            LoadedProgram = PlcProgramSerializer.Deserialize(lJson);
             HasPendingDownload = props.TryGetValue("DraftProgramJson", out var dj) && !string.Equals(dj, lJson, StringComparison.Ordinal);
         }
         else

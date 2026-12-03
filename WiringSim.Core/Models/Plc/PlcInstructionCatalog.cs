@@ -637,7 +637,7 @@ public static class PlcInstructionCatalog
             case LadderElementKind.GetErrId:
                 return new LadderNode { Kind = kind, OutputAddress = "%MW20" };
             case LadderElementKind.RuntimeMeasure:
-                return new LadderNode { Kind = kind, Param1 = "%MD30", OutputAddress = "%MD34" };
+                return new LadderNode { Kind = kind, Param1 = "%MD30", OutputAddress = "%MD38" };
 
             // Nhóm 9: Word logic
             case LadderElementKind.WordAnd:

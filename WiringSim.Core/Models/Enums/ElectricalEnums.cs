@@ -264,9 +264,10 @@ public enum PlcCpuState
 
 public enum LadderElementKind
 {
-    // Cấu trúc nhánh song song & khối trống
+    // Cấu trúc nhánh song song, nút nối đồ thị & khối trống
     ParallelBlock = 0,
     EmptyBox = 1,
+    BranchJunction = 2,
 
     // Nhóm 1: Bit logic operations
     ContactNO = 10,

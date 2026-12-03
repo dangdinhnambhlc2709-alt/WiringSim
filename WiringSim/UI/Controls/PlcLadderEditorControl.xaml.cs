@@ -122,6 +122,7 @@ public partial class PlcLadderEditorControl : UserControl
         InitializeComponent();
         BuildInstructionsTree(string.Empty);
         UpdateDisplayModeButtonText();
+        UpdatePlcThemeButtonLabel();
 
         LocalizationManager.LanguageChanged += () =>
         {
@@ -130,7 +131,11 @@ public partial class PlcLadderEditorControl : UserControl
             RenderFavoritesBar();
             RefreshAllViews();
         };
-        ThemeManager.ThemeChanged += RefreshAllViews;
+        ThemeManager.ThemeChanged += () =>
+        {
+            UpdatePlcThemeButtonLabel();
+            RefreshAllViews();
+        };
         SizeChanged += (_, _) =>
         {
             if (_isInstructionsVisible && InstructionsColumn is not null)
@@ -149,6 +154,9 @@ public partial class PlcLadderEditorControl : UserControl
         _selectedNetworkIndex = 0;
         _selectedNode = null;
         _selectedBranch = plc?.DraftProgram.Networks.FirstOrDefault()?.MainBranch;
+        ClearGraphSubSelection();
+        var firstNet = plc?.DraftProgram.Networks.FirstOrDefault();
+        _selectedGraphNode = firstNet is not null ? firstNet.ResolveEffectiveGraph().Nodes.FirstOrDefault() : null;
         _selectedTag = null;
         _selectedWatch = null;
         _selectedForceEntry = null;
@@ -395,11 +403,14 @@ public partial class PlcLadderEditorControl : UserControl
             _selectedNetworkIndex = 0;
             _selectedBranch = null;
             _selectedNode = null;
+            ClearGraphSubSelection();
             return;
         }
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
         _selectedBranch = nets[_selectedNetworkIndex].MainBranch;
         _selectedNode = _selectedBranch.Nodes.FirstOrDefault();
+        ClearGraphSubSelection();
+        _selectedGraphNode = nets[_selectedNetworkIndex].ResolveEffectiveGraph().Nodes.FirstOrDefault();
     }
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => PerformUndo();
@@ -409,15 +420,24 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
         var nets = GetActiveNetworks();
-        if (_selectedNode is not null)
+        if (_selectedGraphNode is not null && _selectedGraphNode.Kind != LadderElementKind.BranchJunction)
+        {
+            _clipboardGraphNode = _selectedGraphNode.Clone(regenerateIds: true);
+            _clipboardNode = null;
+            _clipboardNetwork = null;
+            StatusMessageChanged?.Invoke(LocalizationManager.Get("Str.Plc.StatusCopiedNode"));
+        }
+        else if (_selectedNode is not null)
         {
             _clipboardNode = _selectedNode.Clone(regenerateIds: true);
+            _clipboardGraphNode = null;
             _clipboardNetwork = null;
             StatusMessageChanged?.Invoke(LocalizationManager.Get("Str.Plc.StatusCopiedNode"));
         }
         else if (_selectedNetworkIndex >= 0 && _selectedNetworkIndex < nets.Count)
         {
             _clipboardNetwork = nets[_selectedNetworkIndex].Clone(regenerateIds: true);
+            _clipboardGraphNode = null;
             _clipboardNode = null;
             StatusMessageChanged?.Invoke(LocalizationManager.Get("Str.Plc.StatusCopiedNet"));
         }
@@ -433,6 +453,49 @@ public partial class PlcLadderEditorControl : UserControl
     private void PasteSelection()
     {
         if (_plc is null) return;
+        if (_clipboardGraphNode is not null)
+        {
+            PushUndoSnapshot();
+            var nets = GetActiveNetworks();
+            if (nets.Count == 0)
+            {
+                nets.Add(new LadderNetwork { Title = "Network 1" });
+                _selectedNetworkIndex = 0;
+            }
+            _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
+            var net = nets[_selectedNetworkIndex];
+            var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+            var pasted = _clipboardGraphNode.Clone(regenerateIds: true);
+
+            // Tạo node mới qua EditorService rồi sao chép thuộc tính/binding từ clipboard
+            if (pasted.RequiresInstanceDb)
+            {
+                int dbNum = _plc.DraftProgram.AllocateNextDbNumber();
+                pasted.Operand = $"%DB{dbNum}";
+                pasted.SymbolName = $"DB_{dbNum}";
+            }
+
+            string fromId = _selectedGraphNode?.Id ?? LadderNetworkGraph.PowerRailNodeId;
+            string fromPin = _selectedGraphNode is not null
+                ? PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind)
+                : PlcPinNames.Out;
+            graph.Nodes.Add(pasted);
+            graph.Connections.Add(new LadderConnection
+            {
+                FromNodeId = fromId,
+                FromPin = fromPin,
+                ToNodeId = pasted.Id,
+                ToPin = PlcPinSchema.GetPrimaryFlowInputPin(pasted.Kind)
+            });
+
+            ClearGraphSubSelection();
+            _selectedGraphNode = pasted;
+            NotifyProgramChanged();
+            RenderNetworks();
+            UpdatePropertyBarForSelectedNode();
+            StatusMessageChanged?.Invoke(LocalizationManager.Get("Str.Plc.StatusPasted"));
+            return;
+        }
         if (_clipboardNode is not null)
         {
             PushUndoSnapshot();
@@ -475,6 +538,11 @@ public partial class PlcLadderEditorControl : UserControl
     }
 
     private void DeleteSelection()
+    {
+        DeleteSelectionGraph();
+    }
+
+    private void DeleteSelectionLegacy()
     {
         if (_plc is null) return;
         var nets = GetActiveNetworks();
@@ -552,6 +620,15 @@ public partial class PlcLadderEditorControl : UserControl
             if (meta is null) continue;
 
             var capturedKind = kind;
+            string shortcutBadge = kind switch
+            {
+                LadderElementKind.ContactNO => " [Shift+F2]  (Đổi nhanh: Space / Ctrl+T)",
+                LadderElementKind.ContactNC => " [Shift+F3]  (Đổi nhanh: Space / Ctrl+T)",
+                LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative => " (Đổi nhanh: Space / Ctrl+T)",
+                LadderElementKind.CoilOut => " [F7 / Shift+F7]",
+                LadderElementKind.EmptyBox => " [Shift+F5]",
+                _ => string.Empty
+            };
             var btn = new Button
             {
                 Content = meta.Symbol,
@@ -561,7 +638,7 @@ public partial class PlcLadderEditorControl : UserControl
                 Foreground = CreateBrush(meta.AccentHex),
                 Padding = new Thickness(7, 3, 7, 3),
                 Margin = new Thickness(0, 0, 4, 0),
-                ToolTip = $"{meta.Symbol} — {PlcInstructionCatalog.GetDescription(meta)}\n({LocalizationManager.Get("Str.Plc.FavRightClickUnpin")})"
+                ToolTip = $"{meta.Symbol}{shortcutBadge} — {PlcInstructionCatalog.GetDescription(meta)}\n({LocalizationManager.Get("Str.Plc.FavRightClickUnpin")})"
             };
             btn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
             btn.Click += (_, _) => InsertInstruction(capturedKind);
@@ -812,6 +889,11 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void InsertInstruction(LadderElementKind kind)
     {
+        InsertInstructionGraph(kind);
+    }
+
+    private void InsertInstructionLegacy(LadderElementKind kind)
+    {
         if (_plc is null) return;
         if (RbTabLadder.IsChecked != true) RbTabLadder.IsChecked = true;
         CancelInlineEdit(rerender: false);
@@ -927,9 +1009,24 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
 
-        // Esc luôn đóng popup hoặc hủy Inline Edit
+        // Esc luôn đóng popup, hủy chế độ đóng nhánh, đóng in-place overlay hoặc hủy Inline Edit
         if (e.Key == Key.Escape)
         {
+            if (_inPlaceSwitcherNodeId is not null || _inPlaceParamEditorTarget is not null)
+            {
+                _inPlaceSwitcherNodeId = null;
+                _inPlaceParamEditorTarget = null;
+                RenderNetworks();
+                e.Handled = true;
+                return;
+            }
+            if (_closingBranchSource is not null)
+            {
+                _closingBranchSource = null;
+                RenderNetworks();
+                e.Handled = true;
+                return;
+            }
             if (AnyPopupOpen())
             {
                 CloseAllPopups();
@@ -959,12 +1056,14 @@ public partial class PlcLadderEditorControl : UserControl
         if (RbTabLadder.IsChecked != true) return;
         if (focusInTextBox) return;
 
-        // Cut / Copy / Paste / Delete
+        // Cut / Copy / Paste / Add Network / Cycle Contact
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (e.Key == Key.C) { CopySelection(); e.Handled = true; return; }
             if (e.Key == Key.X) { CutSelection(); e.Handled = true; return; }
             if (e.Key == Key.V) { PasteSelection(); e.Handled = true; return; }
+            if (e.Key == Key.R) { InsertNetworkBelowCurrent(); e.Handled = true; return; }
+            if (e.Key == Key.T) { CycleSelectedContactKindGraph(); e.Handled = true; return; }
         }
 
         // Alt + Shift + D (Define tag) | Alt + Shift + N (Rename tag)
@@ -985,14 +1084,26 @@ public partial class PlcLadderEditorControl : UserControl
             }
         }
 
-        // Phím tắt chèn nhanh phần tử
+        // Phím tắt không Modifier (chuẩn Siemens TIA Portal)
         if (Keyboard.Modifiers == ModifierKeys.None)
         {
             switch (e.Key)
             {
-                case Key.F8:
-                    InsertInstruction(LadderElementKind.EmptyBox);
+                case Key.F7:
+                    InsertInstruction(LadderElementKind.CoilOut);
                     e.Handled = true;
+                    return;
+                case Key.F8:
+                    OnOpenParallelBranchClick(sender, e);
+                    e.Handled = true;
+                    return;
+                case Key.F9:
+                    OnCloseParallelBranchClick(sender, e);
+                    e.Handled = true;
+                    return;
+                case Key.Space:
+                    if (CycleSelectedContactKindGraph())
+                        e.Handled = true;
                     return;
                 case Key.Delete:
                     DeleteSelection();
@@ -1000,6 +1111,11 @@ public partial class PlcLadderEditorControl : UserControl
                     return;
                 case Key.Enter:
                 case Key.F2:
+                    if (OpenQuickEditForSelectedGraphTarget())
+                    {
+                        e.Handled = true;
+                        return;
+                    }
                     if (_selectedNode is not null)
                     {
                         if (_selectedNode.Kind == LadderElementKind.EmptyBox)
@@ -1015,19 +1131,19 @@ public partial class PlcLadderEditorControl : UserControl
                     }
                     return;
                 case Key.Left:
-                    NavigateHorizontal(-1);
+                    NavigateGraphHorizontal(-1);
                     e.Handled = true;
                     return;
                 case Key.Right:
-                    NavigateHorizontal(+1);
+                    NavigateGraphHorizontal(+1);
                     e.Handled = true;
                     return;
                 case Key.Up:
-                    NavigateVertical(-1);
+                    NavigateGraphVertical(-1);
                     e.Handled = true;
                     return;
                 case Key.Down:
-                    NavigateVertical(+1);
+                    NavigateGraphVertical(+1);
                     e.Handled = true;
                     return;
             }
@@ -1037,7 +1153,15 @@ public partial class PlcLadderEditorControl : UserControl
             switch (e.Key)
             {
                 case Key.F2:
-                    InsertNetworkBelowCurrent();
+                    InsertInstruction(LadderElementKind.ContactNO);
+                    e.Handled = true;
+                    return;
+                case Key.F3:
+                    InsertInstruction(LadderElementKind.ContactNC);
+                    e.Handled = true;
+                    return;
+                case Key.F5:
+                    InsertInstruction(LadderElementKind.EmptyBox);
                     e.Handled = true;
                     return;
                 case Key.F7:
@@ -1552,6 +1676,8 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void TransformEmptyBoxTo(LadderElementKind resolvedKind)
     {
+        if (TryTransformEmptyBoxGraphNode(resolvedKind))
+            return;
         if (_plc is null || _emptyBoxTargetNode is null) return;
         EmptyBoxPopup.IsOpen = false;
 
@@ -1683,14 +1809,28 @@ public partial class PlcLadderEditorControl : UserControl
         return Math.Max(500, (vw - 28) / zoom);
     }
 
+    private double _lastViewportWidth;
+
     private void OnLadderScrollViewerSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        double vw = LadderScrollViewer?.ViewportWidth ?? 0;
+        if (vw > 100 && Math.Abs(vw - _lastViewportWidth) > 24 && _plc is not null && RbTabLadder.IsChecked == true)
+        {
+            _lastViewportWidth = vw;
+            RenderNetworks();
+            return;
+        }
         double minW = ComputePreferredCardMinWidth();
         foreach (var card in _networkCardBorders.Values)
             card.MinWidth = minW;
     }
 
     private void RenderNetworks()
+    {
+        RenderNetworksGraph();
+    }
+
+    private void RenderNetworksLegacy()
     {
         NetworksContainer.Children.Clear();
         _renderedNodeVisuals.Clear();
@@ -3422,8 +3562,26 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void OnOpenAutocompleteFromPropClick(object sender, RoutedEventArgs e)
     {
-        if (_plc is null || _selectedNode is null || sender is not Button btn) return;
+        if (_plc is null || sender is not Button btn) return;
         string field = btn.Tag as string ?? "Address";
+        if (_selectedGraphNode is not null)
+        {
+            string? pinName = field switch
+            {
+                "Address" => "__OPERAND__",
+                "Param1" => TbPropParam1.Tag as string,
+                "Param2" => TbPropParam2.Tag as string,
+                "ExtraParam" => TbPropExtra.Tag as string,
+                "Out" => TbPropOut.Tag as string,
+                _ => "__OPERAND__"
+            };
+            if (!string.IsNullOrWhiteSpace(pinName) && pinName != "__EXPR__")
+            {
+                OpenGraphAutocompletePopup(btn, _selectedGraphNode, pinName);
+                return;
+            }
+        }
+        if (_selectedNode is null) return;
         OpenTagAutocompletePopup(btn, _selectedNode, field);
     }
 
@@ -3855,6 +4013,9 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
 
+        if (TryApplyAutocompleteToGraphNode(value, symbol))
+            return;
+
         if (_autoTargetWatch is not null)
         {
             _autoTargetWatch.Expression = !string.IsNullOrWhiteSpace(symbol) && !symbol.Contains('.') ? $"\"{symbol}\"" : value;
@@ -3891,11 +4052,13 @@ public partial class PlcLadderEditorControl : UserControl
         PushUndoSnapshot();
         var nets = GetActiveNetworks();
         int insertIdx = nets.Count == 0 ? 0 : Math.Clamp(_selectedNetworkIndex + 1, 0, nets.Count);
-        var net = new LadderNetwork { Title = $"Network {insertIdx + 1}" };
+        var net = new LadderNetwork { Title = string.Empty };
+        LadderGraphEditorService.EnsureEditableGraph(net);
         nets.Insert(insertIdx, net);
         _selectedNetworkIndex = insertIdx;
         _selectedBranch = net.MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
         NotifyProgramChanged();
         RenderNetworks();
         UpdatePropertyBarForSelectedNode();

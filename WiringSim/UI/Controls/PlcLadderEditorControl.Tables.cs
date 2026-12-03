@@ -25,6 +25,11 @@ public partial class PlcLadderEditorControl
 
     private void UpdatePropertyBarForSelectedNode()
     {
+        UpdatePropertyBarForGraphNode();
+    }
+
+    private void UpdatePropertyBarForSelectedNodeLegacy()
+    {
         PanelPropDataType.Visibility = Visibility.Collapsed;
         PanelPropAddress.Visibility = Visibility.Collapsed;
         PanelPropSymbol.Visibility = Visibility.Collapsed;
@@ -121,7 +126,16 @@ public partial class PlcLadderEditorControl
 
     private void OnPropDataTypeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_updatingPropDataType || _plc is null || _selectedNode is null) return;
+        if (_updatingPropDataType || _plc is null) return;
+        if (_selectedGraphNode is not null && CbPropDataType.SelectedItem is string gdt && !gdt.Equals(_selectedGraphNode.DataType, StringComparison.Ordinal))
+        {
+            PushUndoSnapshot();
+            _selectedGraphNode.DataType = gdt;
+            NotifyProgramChanged();
+            RenderNetworks();
+            return;
+        }
+        if (_selectedNode is null) return;
         if (CbPropDataType.SelectedItem is string dt && !dt.Equals(_selectedNode.DataType, StringComparison.Ordinal))
         {
             PushUndoSnapshot();
@@ -133,18 +147,39 @@ public partial class PlcLadderEditorControl
 
     private void OnEditEquationClick(object sender, RoutedEventArgs e)
     {
+        if (_selectedGraphNode is { Kind: LadderElementKind.Calculate })
+        {
+            OpenCalculateDialogForGraphNode(_selectedGraphNode);
+            return;
+        }
         if (_selectedNode is { Kind: LadderElementKind.Calculate })
             OpenCalculateEquationDialog(_selectedNode);
     }
 
     private void OnInsertBoxInputPinClick(object sender, RoutedEventArgs e)
     {
+        if (_selectedGraphNode is not null && PlcInstructionCatalog.SupportsMultiInput(_selectedGraphNode.Kind))
+        {
+            PushUndoSnapshot();
+            LadderGraphEditorService.AddExtraInputPin(_selectedGraphNode);
+            NotifyProgramChanged();
+            RenderNetworks();
+            return;
+        }
         if (_selectedNode is not null && PlcInstructionCatalog.SupportsMultiInput(_selectedNode.Kind))
             InsertExtraInputOnNode(_selectedNode);
     }
 
     private void OnInsertBoxOutputPinClick(object sender, RoutedEventArgs e)
     {
+        if (_selectedGraphNode is not null && PlcInstructionCatalog.SupportsMultiOutput(_selectedGraphNode.Kind))
+        {
+            PushUndoSnapshot();
+            LadderGraphEditorService.AddExtraOutputPin(_selectedGraphNode);
+            NotifyProgramChanged();
+            RenderNetworks();
+            return;
+        }
         if (_selectedNode is not null && PlcInstructionCatalog.SupportsMultiOutput(_selectedNode.Kind))
             InsertExtraOutputOnNode(_selectedNode);
     }
@@ -161,6 +196,11 @@ public partial class PlcLadderEditorControl
     private void OnApplyNodePropsClick(object sender, RoutedEventArgs e) => ApplyNodeProperties();
 
     private void ApplyNodeProperties()
+    {
+        ApplyGraphNodeProperties();
+    }
+
+    private void ApplyNodePropertiesLegacy()
     {
         if (_plc is null || _selectedNode is null) return;
 
@@ -1193,6 +1233,22 @@ public partial class PlcLadderEditorControl
         {
             for (int i = 0; i < _plc.DraftProgram.Networks.Count; i++)
             {
+                var gNode = _plc.DraftProgram.Networks[i].ResolveEffectiveGraph().FindNode(diag.NodeId);
+                if (gNode is not null)
+                {
+                    _activeBlock = null;
+                    RebuildBlockSelectorCombo();
+                    RbTabLadder.IsChecked = true;
+                    _selectedNetworkIndex = i;
+                    _plc.DraftProgram.Networks[i].IsCollapsed = false;
+                    ClearGraphSubSelection();
+                    _selectedGraphNode = gNode;
+                    RenderNetworks();
+                    UpdatePropertyBarForSelectedNode();
+                    if (_renderedNodeVisuals.TryGetValue(gNode.Id, out var vis))
+                        vis.BringIntoView();
+                    return;
+                }
                 if (TryFindNodeById(_plc.DraftProgram.Networks[i].MainBranch, diag.NodeId, out var fb, out var fn))
                 {
                     _activeBlock = null;
@@ -1210,6 +1266,22 @@ public partial class PlcLadderEditorControl
             {
                 for (int i = 0; i < blk.Networks.Count; i++)
                 {
+                    var gNode = blk.Networks[i].ResolveEffectiveGraph().FindNode(diag.NodeId);
+                    if (gNode is not null)
+                    {
+                        _activeBlock = blk;
+                        RebuildBlockSelectorCombo();
+                        RbTabLadder.IsChecked = true;
+                        _selectedNetworkIndex = i;
+                        blk.Networks[i].IsCollapsed = false;
+                        ClearGraphSubSelection();
+                        _selectedGraphNode = gNode;
+                        RenderNetworks();
+                        UpdatePropertyBarForSelectedNode();
+                        if (_renderedNodeVisuals.TryGetValue(gNode.Id, out var vis))
+                            vis.BringIntoView();
+                        return;
+                    }
                     if (TryFindNodeById(blk.Networks[i].MainBranch, diag.NodeId, out var fb, out var fn))
                     {
                         _activeBlock = blk;
@@ -1318,6 +1390,16 @@ public partial class PlcLadderEditorControl
 
     private void OnOpenParallelBranchClick(object sender, RoutedEventArgs e)
     {
+        OpenParallelBranchGraph();
+    }
+
+    private void OnCloseParallelBranchClick(object sender, RoutedEventArgs e)
+    {
+        CloseParallelBranchGraph();
+    }
+
+    private void OnOpenParallelBranchClickLegacy(object sender, RoutedEventArgs e)
+    {
         if (_plc is null) return;
         var nets = GetActiveNetworks();
         if (nets.Count == 0) return;
@@ -1362,7 +1444,7 @@ public partial class PlcLadderEditorControl
         UpdatePropertyBarForSelectedNode();
     }
 
-    private void OnCloseParallelBranchClick(object sender, RoutedEventArgs e)
+    private void OnCloseParallelBranchClickLegacy(object sender, RoutedEventArgs e)
     {
         if (_plc is null) return;
         var nets = GetActiveNetworks();

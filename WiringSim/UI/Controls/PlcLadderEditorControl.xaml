@@ -211,7 +211,7 @@
 
                         <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="8,0" />
 
-                        <!-- Cụm 4: Kiểu hiển thị địa chỉ + System/Clock + Xuất / Nhập Text -->
+                        <!-- Cụm 4: Kiểu hiển thị địa chỉ + Chuyển Sáng/Tối TIA Portal + System/Clock + Xuất / Nhập Text -->
                         <Button x:Name="BtnDisplayMode"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
@@ -219,6 +219,15 @@
                                 ToolTip="{DynamicResource Str.Plc.DisplayModeTip}">
                             <Path Data="{StaticResource Icon.DisplayMode}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentCyanBrush}" />
                         </Button>
+                        <Button x:Name="BtnTogglePlcTheme"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Padding="7,2"
+                                Margin="0,0,4,0"
+                                FontSize="10.2"
+                                FontWeight="SemiBold"
+                                Content="Light TIA"
+                                ToolTip="Chuyển giao diện Sáng (TIA Portal) / Tối (Dark)"
+                                Click="OnTogglePlcThemeClick" />
                         <Button x:Name="BtnPlcMemConfig"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
@@ -268,39 +277,39 @@
                         Style="{StaticResource DangerIconToolbarButtonStyle}"
                         Margin="8,0,0,2"
                         VerticalAlignment="Center"
-                        ToolTip="{DynamicResource Str.Plc.DelNode}"
+                        ToolTip="Xóa phần tử / nhánh đang chọn (Delete)"
                         Click="OnDeleteSelectedNodeClick">
                     <Path Data="{StaticResource Icon.Delete}" Style="{StaticResource ToolbarIconPathStyle}" />
                 </Button>
 
                 <local:HorizontalScrollToolbar>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,2">
-                        <!-- Lệnh cấu trúc Ladder (Icon-only + Tooltip phím tắt) -->
+                        <!-- Lệnh cấu trúc Ladder (Icon-only + Tooltip phím tắt chuẩn TIA Portal) -->
                         <Button x:Name="BtnAddNetwork"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
-                                ToolTip="Insert Network (Shift+F2)"
+                                ToolTip="Insert Network (Ctrl+R)"
                                 Click="OnAddNetworkClick">
                             <Path Data="{StaticResource Icon.AddNetwork}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
                         <Button x:Name="BtnOpenBranch"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
-                                ToolTip="Open Parallel Branch (Shift+F8)"
+                                ToolTip="Open Parallel Branch (F8 / Shift+F8)"
                                 Click="OnOpenParallelBranchClick">
                             <Path Data="{StaticResource Icon.OpenBranch}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
                         <Button x:Name="BtnCloseBranch"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
-                                ToolTip="Close Parallel Branch (Shift+F9)"
+                                ToolTip="Close Parallel Branch (F9 / Shift+F9)"
                                 Click="OnCloseParallelBranchClick">
                             <Path Data="{StaticResource Icon.CloseBranch}" Style="{StaticResource ToolbarIconPathStyle}" />
                         </Button>
                         <Button x:Name="BtnEmptyBox"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 BorderBrush="#38BDF8"
-                                ToolTip="Insert Empty Box [F8]"
+                                ToolTip="Insert Empty Box [??] (Shift+F5)"
                                 Click="OnInsertEmptyBoxClick">
                             <Path Data="{StaticResource Icon.EmptyBox}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#38BDF8" />
                         </Button>
@@ -465,8 +474,8 @@
                                   Background="{DynamicResource AppBgBrush}"
                                   PreviewMouseWheel="OnLadderPreviewMouseWheel"
                                   SizeChanged="OnLadderScrollViewerSizeChanged"
-                                  Padding="10">
-                        <StackPanel x:Name="NetworksContainer" HorizontalAlignment="Left">
+                                  Padding="0,6,0,12">
+                        <StackPanel x:Name="NetworksContainer" HorizontalAlignment="Stretch">
                             <StackPanel.LayoutTransform>
                                 <ScaleTransform x:Name="LadderZoomTransform" ScaleX="1.0" ScaleY="1.0" />
                             </StackPanel.LayoutTransform>

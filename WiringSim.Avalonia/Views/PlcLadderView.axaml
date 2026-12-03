@@ -6,10 +6,10 @@
 
     <UserControl.Styles>
         <Style Selector="Button.PlcBtn">
-            <Setter Property="Height" Value="38" />
-            <Setter Property="MinWidth" Value="38" />
-            <Setter Property="Padding" Value="11,0" />
-            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -35,8 +35,9 @@
             <Setter Property="BorderBrush" Value="#F87171" />
         </Style>
         <Style Selector="Button.InstrBtn">
-            <Setter Property="Height" Value="34" />
-            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinWidth" Value="38" />
+            <Setter Property="Padding" Value="7,0" />
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="Bold" />
@@ -45,6 +46,34 @@
             <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
             <Setter Property="Background" Value="#162032" />
             <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.BranchBtn">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="#1E3A8A" />
+            <Setter Property="Foreground" Value="#DBEAFE" />
+            <Setter Property="BorderBrush" Value="#3B82F6" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.BlockPickBtn">
+            <Setter Property="Height" Value="42" />
+            <Setter Property="MinWidth" Value="88" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+            <Setter Property="Background" Value="#1E293B" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
             <Setter Property="BorderBrush" Value="#334155" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
@@ -65,9 +94,9 @@
     <Grid x:Name="PlcRootGrid" RowDefinitions="Auto,*,Auto">
 
         <!-- Thanh điều khiển trên cùng (100% Vector AppIcon) -->
-        <Border x:Name="PlcHeaderBorder" Grid.Row="0" Background="#111827" BorderBrush="#1F2D42" BorderThickness="0,0,0,1" Padding="10,7">
+        <Border x:Name="PlcHeaderBorder" Grid.Row="0" Background="#111827" BorderBrush="#1F2D42" BorderThickness="0,0,0,1" Padding="10,6">
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Button x:Name="BtnBack" Classes="PlcBtn PlcBtnActive" Click="OnBackClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Back}" Width="15" Height="15" />
@@ -109,7 +138,7 @@
 
                     <Border Width="1" Height="22" Background="#273449" Margin="2,0" />
 
-                    <!-- Compile / Download / Online / RUN-STOP -->
+                    <!-- Compile / Download / Online / RUN-STOP / Theme -->
                     <Button x:Name="BtnCompile" Classes="PlcBtn" Click="OnCompileClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" />
@@ -140,6 +169,12 @@
                             <TextBlock Text="STOP" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="BtnThemeToggle" Classes="PlcBtn" Click="OnToggleThemeClick">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <controls:AppIcon x:Name="IconPlcTheme" Data="{StaticResource Icon.ThemeLight}" Width="15" Height="15" />
+                            <TextBlock x:Name="TxtPlcTheme" Text="Sáng TIA" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </ScrollViewer>
         </Border>
@@ -147,24 +182,102 @@
         <!-- Nội dung chính theo Tab -->
         <Grid Grid.Row="1">
 
-            <!-- TAB 1: LADDER OB1 -->
-            <Grid x:Name="TabLadderPanel" RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,0,1" Padding="10,6">
+            <!-- TAB 1: LADDER OB1 (Canvas Đồ thị 2D chuẩn TIA Portal + Thanh công cụ lập trình đầy đủ ở đáy) -->
+            <Grid x:Name="TabLadderPanel" RowDefinitions="Auto,*,Auto">
+
+                <!-- Banner hướng dẫn chế độ Đóng nhánh (Close Branch Target Mode) -->
+                <Border x:Name="CloseBranchBanner" Grid.Row="0" IsVisible="False" Background="#1D4ED8" Padding="12,7">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock x:Name="TxtCloseBranchHint"
+                                   Text="Chế độ Đóng nhánh: chạm vào chấm xanh trên chân vào (IN/EN/R/S1...) hoặc sau ngõ ra Q/ENO để nối nhánh."
+                                   Foreground="White" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="PlcBtn" Height="30" Padding="10,0" Click="OnCancelCloseBranchClick">
+                            <TextBlock Text="Hủy" FontSize="11.5" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Khu vực danh sách Network cuộn dọc mượt mà -->
+                <ScrollViewer x:Name="NetworksVerticalScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="10,8,12,8">
+                    <StackPanel x:Name="NetworksHost" Spacing="10" HorizontalAlignment="Stretch" />
+                </ScrollViewer>
+
+                <!-- Thanh công cụ lập trình đầy đủ phía dưới màn hình (cuộn ngang được) -->
+                <Border x:Name="BottomToolbarBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="6,6">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button Classes="InstrBtn" Content="-| |-" Tag="ContactNO" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-|/|-" Tag="ContactNC" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-( )-" Tag="CoilOut" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-(S)-" Tag="CoilSet" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-(R)-" Tag="CoilReset" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[TON]" Tag="TimerTON" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[TOF]" Tag="TimerTOF" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[CTU]" Tag="CounterCTU" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[MOV]" Tag="Move" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[ADD]" Tag="MathAdd" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[==]" Tag="CmpEqual" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="[>]" Tag="CmpGreater" Click="OnInsertInstructionClick" />
-                            <Button x:Name="BtnAddNetwork" Classes="PlcBtn PlcBtnActive" Height="34" Click="OnAddNetworkClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <!-- Undo / Redo -->
+                            <Button x:Name="BtnUndo" Classes="PlcBtn" Height="36" Width="34" MinWidth="34" Padding="0" Click="OnUndoClick" ToolTip.Tip="Undo">
+                                <controls:AppIcon Data="{StaticResource Icon.Undo}" Width="15" Height="15" />
+                            </Button>
+                            <Button x:Name="BtnRedo" Classes="PlcBtn" Height="36" Width="34" MinWidth="34" Padding="0" Click="OnRedoClick" ToolTip.Tip="Redo">
+                                <controls:AppIcon Data="{StaticResource Icon.Redo}" Width="15" Height="15" />
+                            </Button>
+
+                            <!-- Mở nhánh & Đóng nhánh song song (luôn hiện ngay trong màn hình dọc 412px) -->
+                            <Button x:Name="BtnOpenBranch" Classes="BranchBtn" Click="OnOpenBranchClick">
+                                <TextBlock x:Name="TxtOpenBranch" Text="⑂ Mở nhánh" VerticalAlignment="Center" />
+                            </Button>
+                            <Button x:Name="BtnCloseBranch" Classes="BranchBtn" Click="OnCloseBranchClick">
+                                <TextBlock x:Name="TxtCloseBranch" Text="» Đóng nhánh" VerticalAlignment="Center" />
+                            </Button>
+
+                            <!-- Tiếp điểm: NO, NC, P, N -->
+                            <Button Classes="InstrBtn" Content="-| |-" Foreground="#38BDF8" Tag="ContactNO" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|/|-" Foreground="#FB923C" Tag="ContactNC" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|P|-" Foreground="#A78BFA" Tag="EdgePositive" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|N|-" Foreground="#C084FC" Tag="EdgeNegative" Click="OnInsertInstructionClick" />
+
+                            <Border Width="1" Height="22" Background="#334155" Margin="2,0" />
+
+                            <!-- Cuộn dây: Out, Negate, Set, Reset -->
+                            <Button Classes="InstrBtn" Content="-( )-" Foreground="#4ADE80" Tag="CoilOut" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(/)-" Foreground="#FB7185" Tag="CoilNegate" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(S)-" Foreground="#22C55E" Tag="CoilSet" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(R)-" Foreground="#EF4444" Tag="CoilReset" Click="OnInsertInstructionClick" />
+
+                            <Border Width="1" Height="24" Background="#334155" Margin="2,0" />
+
+                            <!-- Nút mở danh sách đầy đủ Khối hàm (RS/SR, Timer, Counter, Math, Move, Compare) -->
+                            <Button x:Name="BtnOpenBlockPicker" Classes="PlcBtn PlcBtnActive" Height="38" Click="OnOpenBlockPickerClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Library}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TxtBlocksBtn" Text="Khối hàm..." VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Phím tắt nhanh các khối hay dùng nhất -->
+                            <Button Classes="InstrBtn" Content="RS" Foreground="#38BDF8" Tag="FlipFlopRS" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="SR" Foreground="#38BDF8" Tag="FlipFlopSR" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TON" Foreground="#E879F9" Tag="TimerTON" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TOF" Foreground="#E879F9" Tag="TimerTOF" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TP" Foreground="#E879F9" Tag="TimerTP" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TONR" Foreground="#E879F9" Tag="TimerTONR" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTU" Foreground="#F59E0B" Tag="CounterCTU" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTD" Foreground="#F59E0B" Tag="CounterCTD" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTUD" Foreground="#F59E0B" Tag="CounterCTUD" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="ADD" Foreground="#60A5FA" Tag="MathAdd" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="SUB" Foreground="#60A5FA" Tag="MathSub" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="MUL" Foreground="#60A5FA" Tag="MathMul" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="DIV" Foreground="#60A5FA" Tag="MathDiv" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="MOVE" Foreground="#2DD4BF" Tag="Move" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="==" Foreground="#FACC15" Tag="CmpEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;&gt;" Foreground="#FACC15" Tag="CmpNotEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&gt;" Foreground="#FACC15" Tag="CmpGreater" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;" Foreground="#FACC15" Tag="CmpLess" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&gt;=" Foreground="#FACC15" Tag="CmpGreaterOrEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;=" Foreground="#FACC15" Tag="CmpLessOrEqual" Click="OnInsertInstructionClick" />
+
+                            <Border Width="1" Height="24" Background="#334155" Margin="2,0" />
+
+                            <!-- Xóa phần tử / nhánh đang chọn & Thêm Network -->
+                            <Button x:Name="BtnDeleteSelection" Classes="PlcBtn PlcDanger" Height="38" Click="OnDeleteSelectionClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="14" Height="14" />
+                                    <TextBlock x:Name="TxtDeleteSel" Text="Xóa" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnAddNetwork" Classes="PlcBtn PlcBtnActive" Height="38" Click="OnAddNetworkClick">
                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Plus}" Width="14" Height="14" />
                                     <TextBlock Text="Network" VerticalAlignment="Center" />
@@ -173,19 +286,15 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
-
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="12,10,16,10">
-                    <StackPanel x:Name="NetworksHost" Spacing="10" />
-                </ScrollViewer>
             </Grid>
 
             <!-- TAB 2: PLC TAGS -->
             <Grid x:Name="TabTagsPanel" IsVisible="False" RowDefinitions="Auto,*" Margin="12,10">
-                <Border Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                <Border x:Name="TagsAddCard" Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (vd: MOTOR_1)" />
-                            <TextBox x:Name="TxtNewTagAddr" Width="105" Watermark="%I0.0 / %Q0.0" />
+                            <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (vd: TIME 1)" />
+                            <TextBox x:Name="TxtNewTagAddr" Width="105" Watermark="%I0.0 / %MD12" />
                             <ComboBox x:Name="CboNewTagType" Width="95" SelectedIndex="0">
                                 <ComboBoxItem Content="Bool" />
                                 <ComboBoxItem Content="Byte" />
@@ -244,47 +353,149 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- MODAL CHỈNH SỬA NODE LADDER -->
-            <Border x:Name="NodeEditorOverlay"
+            <!-- MODAL CHỌN KHỐI HÀM ĐẦY ĐỦ (BLOCK PICKER) -->
+            <Border x:Name="BlockPickerOverlay"
                     IsVisible="False"
                     Background="#AA000000"
-                    Padding="20">
+                    Padding="16">
                 <Border HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        MaxWidth="460"
-                        MinWidth="360"
+                        MaxWidth="560"
+                        MaxHeight="520"
                         CornerRadius="14"
                         Background="#111827"
                         BorderBrush="#38BDF8"
                         BorderThickness="1.5"
-                        Padding="16">
-                    <StackPanel Spacing="10">
-                        <Grid ColumnDefinitions="*,Auto">
+                        Padding="14">
+                    <Grid RowDefinitions="Auto,*">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                            <TextBlock x:Name="TxtBlockPickerTitle" Text="Chèn khối hàm PLC (IEC 61131-3 / TIA Portal)"
+                                       FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseBlockPickerClick">
+                                <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="12">
+                                <!-- Bit Logic Flip-Flop & Edge -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="BIT LOGIC (RS / SR / EDGE)" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="RS (Set Pri)" Tag="FlipFlopRS" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="SR (Reset Pri)" Tag="FlipFlopSR" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="-|P|- Edge +" Tag="EdgePositive" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="-|N|- Edge -" Tag="EdgeNegative" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="R_TRIG" Tag="RTrig" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="F_TRIG" Tag="FTrig" Click="OnBlockPickItemClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- Timer -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="TIMERS (IEC TIMER)" FontSize="11" FontWeight="Bold" Foreground="#E879F9" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TON" Tag="TimerTON" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TOF" Tag="TimerTOF" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TP" Tag="TimerTP" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TONR" Tag="TimerTONR" Click="OnBlockPickItemClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- Counter -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="COUNTERS (IEC COUNTER)" FontSize="11" FontWeight="Bold" Foreground="#F59E0B" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="CTU" Tag="CounterCTU" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="CTD" Tag="CounterCTD" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="CTUD" Tag="CounterCTUD" Click="OnBlockPickItemClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- Math & Move -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="MATH &amp; MOVE" FontSize="11" FontWeight="Bold" Foreground="#60A5FA" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="ADD" Tag="MathAdd" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="SUB" Tag="MathSub" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="MUL" Tag="MathMul" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="DIV" Tag="MathDiv" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="MOVE" Tag="Move" Click="OnBlockPickItemClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- Compare -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="COMPARATOR (SO SÁNH)" FontSize="11" FontWeight="Bold" Foreground="#FACC15" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="== (Equal)" Tag="CmpEqual" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&lt;&gt; (Not Eq)" Tag="CmpNotEqual" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&gt; (Greater)" Tag="CmpGreater" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&lt; (Less)" Tag="CmpLess" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&gt;= (GTE)" Tag="CmpGreaterOrEqual" Click="OnBlockPickItemClick" />
+                                        <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&lt;= (LTE)" Tag="CmpLessOrEqual" Click="OnBlockPickItemClick" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Border>
+
+            <!-- MODAL CHỈNH SỬA NODE & TAG PICKER ĐỘNG (HỖ TRỢ ĐỔI LOẠI TIẾP ĐIỂM + MỌI CHÂN THAM SỐ) -->
+            <Border x:Name="NodeEditorOverlay"
+                    IsVisible="False"
+                    Background="#AA000000"
+                    Padding="16">
+                <Border HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="500"
+                        MinWidth="340"
+                        MaxHeight="560"
+                        CornerRadius="14"
+                        Background="#111827"
+                        BorderBrush="#38BDF8"
+                        BorderThickness="1.5"
+                        Padding="14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
                             <TextBlock x:Name="TxtNodeEditTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseNodeEditClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
                             </Button>
                         </Grid>
 
-                        <Grid ColumnDefinitions="105,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="7" ColumnSpacing="8">
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Address / DB:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
-                            <TextBox x:Name="TxtEditNodeAddr" Grid.Row="0" Grid.Column="1" Watermark="%I0.0, %Q0.0, %M0.0, %DB1" />
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="9">
+                                <!-- In-place Contact Switcher (NO / NC / P / N) -->
+                                <StackPanel x:Name="ContactSwitchRow" IsVisible="False" Spacing="4">
+                                    <TextBlock Text="Đổi nhanh loại tiếp điểm:" FontSize="11" Foreground="#94A3B8" />
+                                    <StackPanel x:Name="ContactSwitchChipsHost" Orientation="Horizontal" Spacing="6" />
+                                </StackPanel>
 
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Param 1 / PT:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
-                            <TextBox x:Name="TxtEditNodeP1" Grid.Row="1" Grid.Column="1" Watermark="T#3s / IN1 / PV" />
+                                <!-- DataType Selector (Time / Int / DInt / Real...) -->
+                                <Grid x:Name="NodeDataTypeRow" IsVisible="False" ColumnDefinitions="105,*" ColumnSpacing="8">
+                                    <TextBlock Text="DataType:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                                    <ComboBox x:Name="CboEditDataType" Grid.Column="1" HorizontalAlignment="Stretch" />
+                                </Grid>
 
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Param 2 / IN2:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
-                            <TextBox x:Name="TxtEditNodeP2" Grid.Row="2" Grid.Column="1" Watermark="IN2" />
+                                <!-- Các trường chân động (Operand + toàn bộ ValueParameter & Optional BooleanFlow) -->
+                                <StackPanel x:Name="DynamicPinEditorsHost" Spacing="7" />
 
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Output (OUT):" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
-                            <TextBox x:Name="TxtEditNodeOut" Grid.Row="3" Grid.Column="1" Watermark="%MW10" />
-                        </Grid>
-
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="36">
-                            <StackPanel x:Name="QuickTagChipsHost" Orientation="Horizontal" Spacing="5" />
+                                <!-- Gợi ý chọn nhanh PLC Tag & Hằng số cho ô đang focus -->
+                                <StackPanel Spacing="4" Margin="0,4,0,0">
+                                    <TextBlock x:Name="TxtActivePinPickerHint" Text="Chạm Tag hoặc hằng số để điền nhanh:" FontSize="11" Foreground="#38BDF8" />
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="40">
+                                        <StackPanel x:Name="QuickTagChipsHost" Orientation="Horizontal" Spacing="5" />
+                                    </ScrollViewer>
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="36">
+                                        <StackPanel x:Name="QuickConstChipsHost" Orientation="Horizontal" Spacing="5" />
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </StackPanel>
                         </ScrollViewer>
 
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
+                        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,10,0,0">
                             <Button Grid.Column="0" Classes="PlcBtn PlcDanger" Click="OnDeleteNodeClick">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="15" Height="15" />
@@ -301,13 +512,13 @@
                                 </StackPanel>
                             </Button>
                         </Grid>
-                    </StackPanel>
+                    </Grid>
                 </Border>
             </Border>
         </Grid>
 
-        <!-- Thanh trạng thái biên dịch đáy -->
-        <Border x:Name="PlcFooterBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="12,6">
+        <!-- Thanh trạng thái biên dịch & con trỏ chọn đáy -->
+        <Border x:Name="PlcFooterBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="12,5">
             <TextBlock x:Name="TxtPlcStatusBar" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
         </Border>
     </Grid>

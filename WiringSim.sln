@@ -10,6 +10,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Avalonia", "Wirin
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Android", "WiringSim.Android\WiringSim.Android.csproj", "{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WiringSim.Tests", "WiringSim.Tests\WiringSim.Tests.csproj", "{A9B4C6D2-7E1F-4B23-9A56-1C2D3E4F5067}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -34,6 +36,10 @@ Global
 		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.Build.0 = Release|Any CPU
 		{E8A2C534-4B7D-4F9A-C4D3-8E0F2A6B1345}.Release|Any CPU.Deploy.0 = Release|Any CPU
+		{A9B4C6D2-7E1F-4B23-9A56-1C2D3E4F5067}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A9B4C6D2-7E1F-4B23-9A56-1C2D3E4F5067}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A9B4C6D2-7E1F-4B23-9A56-1C2D3E4F5067}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A9B4C6D2-7E1F-4B23-9A56-1C2D3E4F5067}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

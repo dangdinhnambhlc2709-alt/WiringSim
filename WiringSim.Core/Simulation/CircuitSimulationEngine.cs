@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using WiringSim.Core.Services;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
@@ -7,8 +8,8 @@ using WiringSim.Models.Enums;
 namespace WiringSim.Simulation;
 
 /// <summary>
-/// LỚP 3: SIMULATION ENGINE (v3.0)
-/// - Duyệt đồ thị mạch điện 50ms BFS/DFS.
+/// LỚP 3: SIMULATION ENGINE (v4.0 — Zero-GC Buffer Pooling)
+/// - Duyệt đồ thị mạch điện 50ms BFS/DFS với bộ đệm tái sử dụng (không cấp phát mới Collection/LINQ/String trên đường nóng).
 /// - Phát hiện ngắn mạch tổng quát &amp; bắt lỗi chuyên biệt khi đấu nhầm Đồng hồ Ampe song song vào nguồn!
 /// - Giải bài toán dòng điện nhánh nối tiếp cho Đồng hồ Ampe (I1-I2) và Biến dòng đo lường CT (P1-P2 -> S1-S2 /5A).
 /// - Kiểm tra quá áp cháy cuộn hút / cháy đèn / cháy cảm biến &amp; bảo vệ quá tải Rơ-le nhiệt.
@@ -19,10 +20,46 @@ public sealed class CircuitSimulationEngine
     public const double TickIntervalSeconds = TickIntervalMs / 1000.0;
 
     private readonly ISimulationTimer? _timer;
+    private readonly Stopwatch _tickStopwatch = new();
     private IReadOnlyList<ElectricalComponent> _components = Array.Empty<ElectricalComponent>();
     private IReadOnlyList<WireModel> _wires = Array.Empty<WireModel>();
 
     private bool _unprotectedFaultLockout;
+
+    // Bộ đệm tái sử dụng Zero-GC trên vòng lặp 50ms
+    private readonly List<(Terminal Terminal, PotentialToken Token)> _allSources = new(32);
+    private readonly List<(Terminal Terminal, PotentialToken Token)> _netSources = new(16);
+    private readonly List<PotentialToken> _distinctTokens = new(16);
+    private readonly Dictionary<Terminal, List<GraphEdge>> _adj = new(128);
+    private readonly List<List<GraphEdge>> _edgeListPool = new(128);
+    private int _edgeListPoolUsed;
+    private readonly List<ConnectedNet> _nets = new(64);
+    private readonly List<List<Terminal>> _netTerminalListPool = new(64);
+    private int _netTerminalListPoolUsed;
+    private readonly Queue<Terminal> _bfsQueue = new(128);
+    private readonly HashSet<ElectricalComponent> _previouslyBurned = new(32);
+    private readonly List<VfdComponent> _vfdBuffer = new(8);
+    private readonly List<Motor3PhaseBaseComponent> _motorBuffer = new(16);
+    private readonly List<ITwoWireSensorDevice> _activeTwoWire = new(8);
+    private readonly Dictionary<int, List<PotentialToken>> _tokensByNet = new(32);
+    private readonly List<List<PotentialToken>> _tokenListPool = new(32);
+    private int _tokenListPoolUsed;
+    private readonly Dictionary<Terminal, double> _dropMap = new(64);
+    private readonly PriorityQueue<Terminal, double> _dijkstraPq = new(64);
+    private readonly HashSet<Terminal> _sourceReachable = new(64);
+    private readonly HashSet<Terminal> _loadSideTerminals = new(64);
+    private readonly HashSet<Terminal> _sourceTerminals = new(32);
+    private readonly HashSet<Terminal> _relaySideT = new(64);
+    private readonly HashSet<Terminal> _relaySideL = new(64);
+    private readonly HashSet<Terminal> _relayBlocked = new(8);
+    private readonly Dictionary<int, HashSet<Terminal>> _activeLoadTerminalsByNet = new(32);
+    private readonly List<HashSet<Terminal>> _terminalSetPool = new(32);
+    private int _terminalSetPoolUsed;
+    private readonly Dictionary<Terminal, int> _pruneDegree = new(64);
+    private readonly HashSet<Terminal> _pruneRemoved = new(64);
+    private readonly Queue<Terminal> _pruneQueue = new(64);
+    private readonly Dictionary<Terminal, (Terminal From, GraphEdge Edge)> _parentMap = new(64);
+    private readonly HashSet<Terminal> _visited = new(64);
 
     public bool IsRunning { get; private set; }
     public ShortCircuitFaultInfo? ActiveFault { get; private set; }
@@ -37,6 +74,8 @@ public sealed class CircuitSimulationEngine
         ElectricalComponent? InternalComponent,
         string Label);
 
+    private readonly record struct ConnectedNet(int NetId, List<Terminal> Terminals);
+
     public CircuitSimulationEngine(ISimulationTimer? timer = null)
     {
         _timer = timer;
@@ -47,7 +86,15 @@ public sealed class CircuitSimulationEngine
         }
     }
 
-    private void OnTimerTick() => StepSimulation(TickIntervalSeconds);
+    private void OnTimerTick()
+    {
+        // Đo deltaTime thực tế giữa hai vòng quét (kẹp an toàn 0.001s..0.25s tránh nhảy bước khi tạm dừng/breakpoint)
+        double dt = _tickStopwatch.IsRunning
+            ? Math.Clamp(_tickStopwatch.Elapsed.TotalSeconds, 0.001, 0.25)
+            : TickIntervalSeconds;
+        _tickStopwatch.Restart();
+        StepSimulation(dt);
+    }
 
     public void BindCircuit(IReadOnlyList<ElectricalComponent> components, IReadOnlyList<WireModel> wires)
     {
@@ -61,6 +108,7 @@ public sealed class CircuitSimulationEngine
         _unprotectedFaultLockout = false;
         ActiveFault = null;
         IsRunning = true;
+        _tickStopwatch.Restart();
         StepSimulation(0.0);
         _timer?.Start();
     }
@@ -68,15 +116,16 @@ public sealed class CircuitSimulationEngine
     public void Stop()
     {
         _timer?.Stop();
+        _tickStopwatch.Reset();
         IsRunning = false;
         _unprotectedFaultLockout = false;
         ActiveFault = null;
 
-        foreach (var wire in _wires)
-            wire.ResetSimulationState();
+        for (int i = 0; i < _wires.Count; i++)
+            _wires[i].ResetSimulationState();
 
-        foreach (var comp in _components)
-            comp.ResetSimulationState();
+        for (int i = 0; i < _components.Count; i++)
+            _components[i].ResetSimulationState();
 
         SimulationTickCompleted?.Invoke();
     }
@@ -92,62 +141,110 @@ public sealed class CircuitSimulationEngine
     {
         if (!IsRunning) return;
 
-        foreach (var comp in _components)
+        int compCount = _components.Count;
+        int wireCount = _wires.Count;
+
+        for (int i = 0; i < compCount; i++)
         {
-            foreach (var term in comp.Terminals)
-                term.ResetElectricalState();
+            var terms = _components[i].Terminals;
+            for (int t = 0; t < terms.Count; t++)
+                terms[t].ResetElectricalState();
         }
 
-        foreach (var wire in _wires)
-        {
-            wire.ResetSimulationState();
-        }
+        for (int i = 0; i < wireCount; i++)
+            _wires[i].ResetSimulationState();
 
         if (_unprotectedFaultLockout && ActiveFault is not null)
         {
-            foreach (var w in _wires)
+            for (int i = 0; i < wireCount; i++)
             {
+                var w = _wires[i];
                 if (ActiveFault.FaultedWireIds.Contains(w.Id))
                     w.IsShortCircuitPath = true;
             }
-            foreach (var comp in _components)
-                comp.EvaluateSimulationStep(deltaSeconds, _wires);
+            for (int i = 0; i < compCount; i++)
+                _components[i].EvaluateSimulationStep(deltaSeconds, _wires);
 
             SimulationTickCompleted?.Invoke();
             return;
         }
 
-        var allSources = new List<(Terminal Terminal, PotentialToken Token)>();
-        foreach (var comp in _components)
+        _allSources.Clear();
+        _activeTwoWire.Clear();
+        _vfdBuffer.Clear();
+        _motorBuffer.Clear();
+        _previouslyBurned.Clear();
+        bool hasPlc = false;
+        bool hasThermalRelay = false;
+        bool hasFuse = false;
+        bool hasCtOrAmmeter = false;
+
+        for (int i = 0; i < compCount; i++)
         {
-            allSources.AddRange(comp.GetSourceOutputs());
+            var comp = _components[i];
+            foreach (var src in comp.GetSourceOutputs())
+                _allSources.Add(src);
+
+            if (comp is ITwoWireSensorDevice { IsTwoWireActiveMode: true } tw)
+                _activeTwoWire.Add(tw);
+            if (comp is VfdComponent vfd)
+                _vfdBuffer.Add(vfd);
+            if (comp is Motor3PhaseBaseComponent m3)
+                _motorBuffer.Add(m3);
+            if (comp is PlcControllerComponent)
+                hasPlc = true;
+            if (comp is ThermalOverloadRelayComponent)
+                hasThermalRelay = true;
+            if (comp is FuseComponent)
+                hasFuse = true;
+            if (comp is CurrentTransformerComponent or AmmeterComponent)
+                hasCtOrAmmeter = true;
+            if (comp.IsBurnedOut)
+                _previouslyBurned.Add(comp);
         }
 
-        // Tiền kiểm tra Cảm biến / Công tắc 2 dây (AC/DC, phân cực DC, mức điện áp) trước khi xây đồ thị dẫn điện chính
-        EvaluateTwoWireSensorStates(allSources);
-
-        var adj = BuildConductiveGraph();
-        var nets = FindConnectedNetsBfs(adj);
-
-        foreach (var net in nets)
+        // Chỉ chạy tiền kiểm tra Cảm biến / Công tắc 2 dây khi mạch thực sự có thiết bị 2 dây đang bật chế độ 2 dây
+        bool hasConductingTwoWire = false;
+        if (_activeTwoWire.Count > 0)
         {
-            var netSources = allSources.Where(s => s.Terminal.NetId == net.NetId).ToList();
-            if (netSources.Count >= 2 && TryFindConflict(netSources, out var srcA, out var srcB, out string conflictReason))
+            EvaluateTwoWireSensorStates(_allSources);
+            for (int i = 0; i < _activeTwoWire.Count; i++)
             {
-                HandleShortCircuit(adj, net.Terminals, srcA, srcB, conflictReason);
+                if (_activeTwoWire[i].IsConductingNow)
+                {
+                    hasConductingTwoWire = true;
+                    break;
+                }
+            }
+        }
+
+        BuildConductiveGraph();
+        FindConnectedNetsBfs();
+
+        for (int nIdx = 0; nIdx < _nets.Count; nIdx++)
+        {
+            var net = _nets[nIdx];
+            CollectSourcesForNet(net.NetId, excludePe: false);
+            if (_netSources.Count >= 2 && TryFindConflict(_netSources, out var srcA, out var srcB, out string conflictReason))
+            {
+                HandleShortCircuit(_adj, net.Terminals, srcA, srcB, conflictReason);
 
                 if (!_unprotectedFaultLockout)
                 {
-                    foreach (var comp in _components)
-                        foreach (var term in comp.Terminals)
-                            term.NetId = -1;
+                    for (int i = 0; i < compCount; i++)
+                    {
+                        var terms = _components[i].Terminals;
+                        for (int t = 0; t < terms.Count; t++)
+                            terms[t].NetId = -1;
+                    }
 
-                    adj = BuildConductiveGraph();
-                    nets = FindConnectedNetsBfs(adj);
+                    BuildConductiveGraph();
+                    FindConnectedNetsBfs();
                     if (ActiveFault is not null)
                     {
-                        foreach (var w in _wires)
+                        for (int i = 0; i < wireCount; i++)
                         {
+                            var w = _wires[i];
                             if (ActiveFault.FaultedWireIds.Contains(w.Id))
                                 w.IsShortCircuitPath = true;
                         }
@@ -164,37 +261,57 @@ public sealed class CircuitSimulationEngine
 
         if (ActiveFault is not null)
         {
-            foreach (var w in _wires)
+            for (int i = 0; i < wireCount; i++)
             {
+                var w = _wires[i];
                 if (ActiveFault.FaultedWireIds.Contains(w.Id))
                     w.IsShortCircuitPath = true;
             }
         }
 
-        // Truyền thế điện áp cho mọi chân và dây trong từng Net hợp lệ (tính kèm sụt áp nối tiếp của cảm biến 2 dây!)
-        foreach (var net in nets)
+        // Truyền thế điện áp cho mọi chân trong từng Net hợp lệ (chỉ chạy Dijkstra khi có cảm biến 2 dây đang dẫn!)
+        for (int nIdx = 0; nIdx < _nets.Count; nIdx++)
         {
-            var netSources = allSources.Where(s => s.Terminal.NetId == net.NetId).ToList();
-            if (netSources.Count == 0) continue;
+            var net = _nets[nIdx];
+            CollectSourcesForNet(net.NetId, excludePe: false);
+            if (_netSources.Count == 0) continue;
 
-            var distinctTokens = netSources.Select(s => s.Token).Distinct().ToList();
-            var primary = PickPrimaryDisplayToken(distinctTokens);
-            bool isHotPotential = distinctTokens.Any(IsHotPhase);
-            double baseDisplayVolts = termVoltageDisplay(primary, distinctTokens, isHotPotential);
-
-            var dropMap = ComputeTwoWireVoltageDrops(net, netSources, adj, primary.CurrentKind);
-
-            foreach (var term in net.Terminals)
+            _distinctTokens.Clear();
+            bool isHotPotential = false;
+            for (int i = 0; i < _netSources.Count; i++)
             {
-                double drop = dropMap.GetValueOrDefault(term, 0.0);
+                var tok = _netSources[i].Token;
+                if (!_distinctTokens.Contains(tok))
+                {
+                    _distinctTokens.Add(tok);
+                    if (IsHotPhase(tok)) isHotPotential = true;
+                }
+            }
+
+            var primary = PickPrimaryDisplayToken(_distinctTokens);
+            double baseDisplayVolts = termVoltageDisplay(primary, _distinctTokens, isHotPotential);
+
+            bool useDropMap = false;
+            if (hasConductingTwoWire)
+            {
+                ComputeTwoWireVoltageDrops(_netSources, primary.CurrentKind);
+                useDropMap = true;
+            }
+
+            var terms = net.Terminals;
+            for (int i = 0; i < terms.Count; i++)
+            {
+                var term = terms[i];
+                double drop = useDropMap ? _dropMap.GetValueOrDefault(term, 0.0) : 0.0;
                 if (drop > 0.001)
                 {
-                    foreach (var tok in distinctTokens)
-                        term.ActivePotentials.Add(tok with { SeriesVoltageDrop = tok.SeriesVoltageDrop + drop });
+                    for (int k = 0; k < _distinctTokens.Count; k++)
+                        term.ActivePotentials.Add(_distinctTokens[k] with { SeriesVoltageDrop = _distinctTokens[k].SeriesVoltageDrop + drop });
                 }
                 else
                 {
-                    term.ActivePotentials.AddRange(distinctTokens);
+                    for (int k = 0; k < _distinctTokens.Count; k++)
+                        term.ActivePotentials.Add(_distinctTokens[k]);
                 }
 
                 term.CurrentKind = primary.CurrentKind;
@@ -204,65 +321,99 @@ public sealed class CircuitSimulationEngine
                     : baseDisplayVolts;
                 term.IsEnergized = isHotPotential;
             }
+        }
 
-            foreach (var wire in _wires)
+        // Một lượt O(W) truyền thế điện áp & trạng thái mang điện lên toàn bộ dây dẫn
+        for (int i = 0; i < wireCount; i++)
+        {
+            var wire = _wires[i];
+            var termA = wire.TerminalA;
+            if (termA.ActivePotentials.Count == 0) continue;
+            var termB = wire.TerminalB;
+            wire.CarriedPhase = termA.Phase;
+            wire.IsEnergized = termA.IsEnergized;
+            wire.CarriedVoltage = termA.IsEnergized
+                ? Math.Min(termA.Voltage, termB.Voltage)
+                : termA.Voltage;
+        }
+
+        // 1. Liên kết VFD cho PLC & đánh giá các tải tiêu thụ / điều khiển trước
+        if (hasPlc)
+        {
+            for (int i = 0; i < compCount; i++)
             {
-                if (wire.TerminalA.NetId == net.NetId)
-                {
-                    double wireDrop = Math.Max(
-                        dropMap.GetValueOrDefault(wire.TerminalA, 0.0),
-                        dropMap.GetValueOrDefault(wire.TerminalB, 0.0));
-                    wire.CarriedPhase = primary.Phase;
-                    wire.CarriedVoltage = isHotPotential
-                        ? Math.Round(Math.Max(0.0, baseDisplayVolts - wireDrop), 1)
-                        : baseDisplayVolts;
-                    wire.IsEnergized = isHotPotential;
-                }
+                if (_components[i] is PlcControllerComponent plc)
+                    plc.Runtime.ModbusBus.ConnectedVfds = _vfdBuffer;
             }
         }
 
-        var previouslyBurned = _components.Where(c => c.IsBurnedOut).ToHashSet();
-
-        // 1. Đánh giá các tải tiêu thụ & điều khiển trước để biết tải nào đang hoạt động và tiêu thụ bao nhiêu Ampe
-        var vfdList = _components.OfType<VfdComponent>().ToList();
-        foreach (var plc in _components.OfType<PlcControllerComponent>())
-            plc.Runtime.ModbusBus.ConnectedVfds = vfdList;
-
-        foreach (var comp in _components)
+        for (int i = 0; i < compCount; i++)
         {
+            var comp = _components[i];
             if (comp is AmmeterComponent or CurrentTransformerComponent or ThermalOverloadRelayComponent or FuseComponent)
                 continue;
 
             comp.EvaluateSimulationStep(deltaSeconds, _wires);
-            if (comp.IsBurnedOut && !previouslyBurned.Contains(comp) && !string.IsNullOrWhiteSpace(comp.BurnoutReason))
+            if (comp.IsBurnedOut && !_previouslyBurned.Contains(comp) && !string.IsNullOrWhiteSpace(comp.BurnoutReason))
             {
                 ComponentFaultAlert?.Invoke(comp.BurnoutReason!);
             }
         }
 
         // 2. Cập nhật dòng tải đầu ra Biến tần (VFD), Rơ-le nhiệt & bảo vệ quá tải Cầu chì (RT18)
-        UpdateVfdOutputCurrents();
-        UpdateThermalOverloadRelayCurrents(adj, allSources);
-        foreach (var rn in _components.OfType<ThermalOverloadRelayComponent>())
+        if (_vfdBuffer.Count > 0)
+            UpdateVfdOutputCurrents();
+
+        if (hasThermalRelay)
         {
-            rn.EvaluateSimulationStep(deltaSeconds, _wires);
+            UpdateThermalOverloadRelayCurrents();
+            for (int i = 0; i < compCount; i++)
+            {
+                if (_components[i] is ThermalOverloadRelayComponent rn)
+                    rn.EvaluateSimulationStep(deltaSeconds, _wires);
+            }
         }
 
-        EvaluateFuseOverloadProtection(adj, allSources, deltaSeconds);
+        if (hasFuse)
+            EvaluateFuseOverloadProtection(deltaSeconds);
 
         // 3. Giải bài toán dòng điện nhánh nối tiếp cho Biến dòng CT (P1-P2) và Đồng hồ Ampe (I1-I2)
-        SolveCurrentTransformersAndAmmeters(adj, allSources, deltaSeconds);
+        if (hasCtOrAmmeter)
+            SolveCurrentTransformersAndAmmeters(deltaSeconds);
 
         // 4. Đánh dấu hiệu ứng dòng điện chạy (Live Wire)
-        MarkActiveCurrentFlowWires(adj, nets, allSources);
+        MarkActiveCurrentFlowWires();
 
         SimulationTickCompleted?.Invoke();
     }
 
+    private void CollectSourcesForNet(int netId, bool excludePe)
+    {
+        _netSources.Clear();
+        for (int i = 0; i < _allSources.Count; i++)
+        {
+            var src = _allSources[i];
+            if (src.Terminal.NetId == netId && (!excludePe || src.Token.Phase != PhaseType.PE))
+                _netSources.Add(src);
+        }
+    }
+
     private static double termVoltageDisplay(PotentialToken primary, List<PotentialToken> tokens, bool isHot) =>
-        primary.CurrentKind == CurrentKind.AC && isHot && tokens.Any(t => t.Phase is PhaseType.L2 or PhaseType.L3)
-            ? Math.Round(primary.Voltage * Math.Sqrt(3.0), 0)
-            : primary.Voltage;
+        primary.Voltage;
+
+    private List<PotentialToken> RentTokenList()
+    {
+        if (_tokenListPoolUsed < _tokenListPool.Count)
+        {
+            var list = _tokenListPool[_tokenListPoolUsed++];
+            list.Clear();
+            return list;
+        }
+        var created = new List<PotentialToken>(4);
+        _tokenListPool.Add(created);
+        _tokenListPoolUsed++;
+        return created;
+    }
 
     /// <summary>
     /// Đánh giá trước điều kiện dẫn điện của các Cảm biến / Công tắc 2 dây:
@@ -272,55 +423,86 @@ public sealed class CircuitSimulationEngine
     /// </summary>
     private void EvaluateTwoWireSensorStates(List<(Terminal Terminal, PotentialToken Token)> allSources)
     {
-        var activeTwoWire = _components
-            .OfType<ITwoWireSensorDevice>()
-            .Where(d => d.IsTwoWireActiveMode)
-            .ToList();
+        if (_activeTwoWire.Count == 0) return;
 
-        if (activeTwoWire.Count == 0) return;
-
-        foreach (var dev in activeTwoWire)
+        for (int i = 0; i < _activeTwoWire.Count; i++)
         {
+            var dev = _activeTwoWire[i];
             dev.IsConductingNow = false;
             dev.IsReversePolarity = false;
         }
 
-        var preAdj = BuildConductiveGraph();
-        _ = FindConnectedNetsBfs(preAdj);
+        BuildConductiveGraph();
+        FindConnectedNetsBfs();
 
-        var tokensByNet = new Dictionary<int, List<PotentialToken>>();
-        foreach (var (term, tok) in allSources)
+        _tokensByNet.Clear();
+        _tokenListPoolUsed = 0;
+        for (int i = 0; i < allSources.Count; i++)
         {
+            var (term, tok) = allSources[i];
             if (term.NetId < 0) continue;
-            if (!tokensByNet.TryGetValue(term.NetId, out var list))
+            if (!_tokensByNet.TryGetValue(term.NetId, out var list))
             {
-                list = new List<PotentialToken>();
-                tokensByNet[term.NetId] = list;
+                list = RentTokenList();
+                _tokensByNet[term.NetId] = list;
             }
             list.Add(tok);
         }
 
-        foreach (var dev in activeTwoWire)
+        for (int i = 0; i < _activeTwoWire.Count; i++)
         {
+            var dev = _activeTwoWire[i];
             if (dev.IsDamaged || !dev.WantsToConduct)
                 continue;
 
-            var tokensA = tokensByNet.GetValueOrDefault(dev.PinPositiveOrLine.NetId) ?? [];
-            var tokensB = tokensByNet.GetValueOrDefault(dev.PinNegativeOrLoad.NetId) ?? [];
+            _tokensByNet.TryGetValue(dev.PinPositiveOrLine.NetId, out var tokensA);
+            _tokensByNet.TryGetValue(dev.PinNegativeOrLoad.NetId, out var tokensB);
 
-            bool aHasPlus = tokensA.Any(t => t.CurrentKind == CurrentKind.DC && t.Phase == PhaseType.DC_Plus);
-            bool aHasMinus = tokensA.Any(t => t.CurrentKind == CurrentKind.DC && t.Phase == PhaseType.DC_Minus);
-            bool bHasPlus = tokensB.Any(t => t.CurrentKind == CurrentKind.DC && t.Phase == PhaseType.DC_Plus);
-            bool bHasMinus = tokensB.Any(t => t.CurrentKind == CurrentKind.DC && t.Phase == PhaseType.DC_Minus);
+            bool aHasPlus = false, aHasMinus = false, aHasAc = false;
+            double maxDcA = 0.0, maxAc = 0.0;
+            if (tokensA is not null)
+            {
+                for (int k = 0; k < tokensA.Count; k++)
+                {
+                    var t = tokensA[k];
+                    if (t.CurrentKind == CurrentKind.DC)
+                    {
+                        if (t.Phase == PhaseType.DC_Plus) aHasPlus = true;
+                        else if (t.Phase == PhaseType.DC_Minus) aHasMinus = true;
+                        if (t.Voltage > maxDcA) maxDcA = t.Voltage;
+                    }
+                    else if (t.CurrentKind == CurrentKind.AC)
+                    {
+                        aHasAc = true;
+                        if (t.Voltage > maxAc) maxAc = t.Voltage;
+                    }
+                }
+            }
 
-            bool aHasAc = tokensA.Any(t => t.CurrentKind == CurrentKind.AC);
-            bool bHasAc = tokensB.Any(t => t.CurrentKind == CurrentKind.AC);
+            bool bHasPlus = false, bHasMinus = false, bHasAc = false;
+            if (tokensB is not null)
+            {
+                for (int k = 0; k < tokensB.Count; k++)
+                {
+                    var t = tokensB[k];
+                    if (t.CurrentKind == CurrentKind.DC)
+                    {
+                        if (t.Phase == PhaseType.DC_Plus) bHasPlus = true;
+                        else if (t.Phase == PhaseType.DC_Minus) bHasMinus = true;
+                    }
+                    else if (t.CurrentKind == CurrentKind.AC)
+                    {
+                        bHasAc = true;
+                        if (t.Voltage > maxAc) maxAc = t.Voltage;
+                    }
+                }
+            }
+
             bool anyAc = aHasAc || bHasAc;
             bool anyDc = aHasPlus || aHasMinus || bHasPlus || bHasMinus;
 
             if (dev.RequiresDcPolarity)
             {
-                // Cảm biến 2 dây DC: bắt buộc + vào BN, tải/- ra BU
                 if (bHasPlus || aHasMinus)
                 {
                     dev.IsReversePolarity = true;
@@ -330,135 +512,118 @@ public sealed class CircuitSimulationEngine
 
                 if (anyAc && !anyDc)
                 {
-                    // Nếu đấu thẳng 2 dây vào nguồn AC không qua tải vẫn cho đóng để kích hoạt bảo vệ ngắn mạch/cháy
                     dev.IsConductingNow = aHasAc && bHasAc;
                     continue;
                 }
 
-                if (aHasPlus)
+                if (aHasPlus && maxDcA < 9.5 && !bHasMinus)
                 {
-                    double maxDcV = tokensA.Where(t => t.CurrentKind == CurrentKind.DC).Max(t => t.Voltage);
-                    if (maxDcV < 9.5 && !bHasMinus)
-                    {
-                        dev.IsConductingNow = false;
-                        continue;
-                    }
+                    dev.IsConductingNow = false;
+                    continue;
                 }
 
                 dev.IsConductingNow = true;
             }
             else if (!dev.AcceptsDc && dev.AcceptsAc)
             {
-                // Cảm biến 2 dây AC (90–250VAC)
                 if (anyDc && !anyAc)
                 {
                     dev.IsConductingNow = (aHasPlus || aHasMinus) && (bHasPlus || bHasMinus);
                     continue;
                 }
 
-                if (anyAc && !(aHasAc && bHasAc))
+                if (anyAc && !(aHasAc && bHasAc) && maxAc > 0.1 && maxAc < 80.0)
                 {
-                    double maxAcV = tokensA.Concat(tokensB)
-                        .Where(t => t.CurrentKind == CurrentKind.AC)
-                        .Select(t => t.Voltage)
-                        .DefaultIfEmpty(0.0)
-                        .Max();
-                    if (maxAcV > 0.1 && maxAcV < 80.0)
-                    {
-                        dev.IsConductingNow = false;
-                        continue;
-                    }
+                    dev.IsConductingNow = false;
+                    continue;
                 }
 
                 dev.IsConductingNow = true;
             }
             else
             {
-                // Công tắc từ xi-lanh (AC/DC 5-240V), Công tắc nhiệt KSD301, Phao mức nước 2 dây: không phân cực
                 dev.IsConductingNow = true;
             }
         }
 
         // Xóa NetId tạm trước khi chạy FindConnectedNetsBfs chính thức
-        foreach (var comp in _components)
-            foreach (var term in comp.Terminals)
-                term.NetId = -1;
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var terms = _components[i].Terminals;
+            for (int t = 0; t < terms.Count; t++)
+                terms[t].NetId = -1;
+        }
     }
 
     /// <summary>
     /// Tính sụt áp nhỏ nhất (Dijkstra) từ các chân nguồn tới mọi chân trong Net khi dòng đi qua Cảm biến 2 dây
-    /// (2.5V cho DC và 3.5V cho AC).
+    /// (2.5V cho DC và 3.5V cho AC). Sử dụng bộ đệm _dropMap &amp; _dijkstraPq tái sử dụng (0-alloc).
     /// </summary>
-    private static Dictionary<Terminal, double> ComputeTwoWireVoltageDrops(
-        ConnectedNet net,
+    private void ComputeTwoWireVoltageDrops(
         List<(Terminal Terminal, PotentialToken Token)> netSources,
-        Dictionary<Terminal, List<GraphEdge>> adj,
         CurrentKind netKind)
     {
-        var dist = new Dictionary<Terminal, double>(net.Terminals.Count);
-        var pq = new PriorityQueue<Terminal, double>();
+        _dropMap.Clear();
+        _dijkstraPq.Clear();
 
-        foreach (var src in netSources)
+        for (int i = 0; i < netSources.Count; i++)
         {
-            if (!dist.ContainsKey(src.Terminal))
-            {
-                dist[src.Terminal] = 0.0;
-                pq.Enqueue(src.Terminal, 0.0);
-            }
+            var srcTerm = netSources[i].Terminal;
+            if (_dropMap.TryAdd(srcTerm, 0.0))
+                _dijkstraPq.Enqueue(srcTerm, 0.0);
         }
 
-        while (pq.Count > 0)
+        while (_dijkstraPq.Count > 0)
         {
-            pq.TryDequeue(out var u, out double dU);
-            if (u is null || dU > dist.GetValueOrDefault(u, double.MaxValue) + 1e-6)
+            _dijkstraPq.TryDequeue(out var u, out double dU);
+            if (u is null || dU > _dropMap.GetValueOrDefault(u, double.MaxValue) + 1e-6)
                 continue;
 
-            if (!adj.TryGetValue(u, out var edges)) continue;
-            foreach (var edge in edges)
+            if (!_adj.TryGetValue(u, out var edges)) continue;
+            for (int i = 0; i < edges.Count; i++)
             {
+                var edge = edges[i];
                 double edgeDrop = 0.0;
                 if (edge.InternalComponent is ITwoWireSensorDevice dev && dev.IsTwoWireActiveMode)
-                {
                     edgeDrop = netKind == CurrentKind.DC ? dev.VoltageDropDc : dev.VoltageDropAc;
-                }
 
                 double nd = dU + edgeDrop;
-                if (!dist.TryGetValue(edge.To, out double curD) || nd < curD - 1e-6)
+                if (!_dropMap.TryGetValue(edge.To, out double curD) || nd < curD - 1e-6)
                 {
-                    dist[edge.To] = nd;
-                    pq.Enqueue(edge.To, nd);
+                    _dropMap[edge.To] = nd;
+                    _dijkstraPq.Enqueue(edge.To, nd);
                 }
             }
         }
-
-        return dist;
     }
 
     /// <summary>
     /// Tính toán dòng điện thực tế đi qua Biến dòng CT (P1-P2 -> quy đổi sang thứ cấp S1-S2 /5A)
     /// và Đồng hồ Ampe (I1-I2 trực tiếp hoặc qua mạch vòng thứ cấp CT).
     /// </summary>
-    private void SolveCurrentTransformersAndAmmeters(
-        Dictionary<Terminal, List<GraphEdge>> adj,
-        List<(Terminal Terminal, PotentialToken Token)> allSources,
-        double deltaSeconds)
+    private void SolveCurrentTransformersAndAmmeters(double deltaSeconds)
     {
-        foreach (var am in _components.OfType<AmmeterComponent>())
+        int compCount = _components.Count;
+
+        for (int i = 0; i < compCount; i++)
         {
-            am.RawInputAmps = 0;
-            am.RawInputKind = CurrentKind.None;
+            if (_components[i] is AmmeterComponent am)
+            {
+                am.RawInputAmps = 0;
+                am.RawInputKind = CurrentKind.None;
+            }
         }
 
         // A. Tính dòng sơ cấp P1-P2 và thứ cấp S1-S2 cho mọi Biến dòng CT
-        foreach (var ct in _components.OfType<CurrentTransformerComponent>())
+        for (int i = 0; i < compCount; i++)
         {
-            var (amps, kind) = ComputeSeriesBranchCurrentThroughComponent(ct, ct.P1, ct.P2, adj, allSources);
-            // Biến dòng từ (CT) chỉ cảm ứng dòng điện xoay chiều (AC)
+            if (_components[i] is not CurrentTransformerComponent ct) continue;
+
+            var (amps, kind) = ComputeSeriesBranchCurrentThroughComponent(ct, ct.P1, ct.P2);
             if (kind == CurrentKind.AC && amps > 0.001)
             {
                 ct.PrimaryCurrentAmps = Math.Round(amps, 2);
                 var (primaryRated, _) = ct.GetRatioSpec();
-                // Dòng thứ cấp quy đổi theo tỷ số N1/5A (giới hạn bão hòa từ lõi sắt ~7.5A)
                 ct.SecondaryCurrentAmps = Math.Min(7.5, ct.PrimaryCurrentAmps * (5.0 / primaryRated));
             }
             else
@@ -467,19 +632,20 @@ public sealed class CircuitSimulationEngine
                 ct.SecondaryCurrentAmps = 0;
             }
 
-            // Nếu thứ cấp S1 - S2 được đấu khép kín qua Đồng hồ Ampe, truyền dòng thứ cấp sang Ampe kế!
             if (ct.SecondaryCurrentAmps > 0.001 && ct.S1.NetId >= 0 && ct.S1.NetId == ct.S2.NetId)
             {
-                PropagateCtSecondaryLoop(ct, adj);
+                PropagateCtSecondaryLoop(ct);
             }
         }
 
         // B. Tính dòng trực tiếp cho các Đồng hồ Ampe đấu nối tiếp trên nhánh tải
-        foreach (var am in _components.OfType<AmmeterComponent>())
+        for (int i = 0; i < compCount; i++)
         {
+            if (_components[i] is not AmmeterComponent am) continue;
+
             if (am.RawInputAmps <= 0.001)
             {
-                var (amps, kind) = ComputeSeriesBranchCurrentThroughComponent(am, am.I1, am.I2, adj, allSources);
+                var (amps, kind) = ComputeSeriesBranchCurrentThroughComponent(am, am.I1, am.I2);
                 if (amps > 0.001)
                 {
                     am.RawInputAmps = amps;
@@ -491,72 +657,84 @@ public sealed class CircuitSimulationEngine
     }
 
     /// <summary>
-    /// Tạm thời tách phần tử đo nối tiếp (Ampe kế I1-I2 hoặc CT P1-P2) khỏi Net dẫn điện để xác định tập tải nằm phía sau phần tử đo.
+    /// Tạm thời tách phần tử đo nối tiếp (Ampe kế I1-I2 hoặc CT P1-P2 hoặc Cầu chì) khỏi Net dẫn điện để xác định tập tải nằm phía sau phần tử đo.
     /// </summary>
     private (double Amps, CurrentKind Kind) ComputeSeriesBranchCurrentThroughComponent(
         ElectricalComponent seriesDevice,
         Terminal pinA,
-        Terminal pinB,
-        Dictionary<Terminal, List<GraphEdge>> adj,
-        List<(Terminal Terminal, PotentialToken Token)> allSources)
+        Terminal pinB)
     {
         int netId = pinA.NetId;
         if (netId < 0 || pinB.NetId != netId)
             return (0.0, CurrentKind.None);
 
-        var netSources = allSources.Where(s => s.Terminal.NetId == netId && s.Token.Phase != PhaseType.PE).ToList();
-        if (netSources.Count == 0)
+        CollectSourcesForNet(netId, excludePe: true);
+        if (_netSources.Count == 0)
             return (0.0, CurrentKind.None);
 
-        // Duyệt BFS từ các chân nguồn trong Net nhưng KHÔNG đi qua cạnh nội bộ của seriesDevice
-        var sourceReachable = new HashSet<Terminal>();
-        var q = new Queue<Terminal>();
-        foreach (var src in netSources)
+        _sourceReachable.Clear();
+        _bfsQueue.Clear();
+        for (int i = 0; i < _netSources.Count; i++)
         {
-            if (sourceReachable.Add(src.Terminal))
-                q.Enqueue(src.Terminal);
+            var srcTerm = _netSources[i].Terminal;
+            if (_sourceReachable.Add(srcTerm))
+                _bfsQueue.Enqueue(srcTerm);
         }
 
-        while (q.Count > 0)
+        while (_bfsQueue.Count > 0)
         {
-            var u = q.Dequeue();
-            foreach (var edge in adj[u])
+            var u = _bfsQueue.Dequeue();
+            var edges = _adj[u];
+            for (int i = 0; i < edges.Count; i++)
             {
+                var edge = edges[i];
                 if (edge.InternalComponent == seriesDevice) continue;
-                if (sourceReachable.Add(edge.To))
-                    q.Enqueue(edge.To);
+                if (_sourceReachable.Add(edge.To))
+                    _bfsQueue.Enqueue(edge.To);
             }
         }
 
-        // Nếu cả 2 đầu đều chạm nguồn (bị đấu song song mạch vòng tắt) hoặc không đầu nào chạm nguồn -> dòng nhánh qua đồng hồ = 0
-        bool aOnSource = sourceReachable.Contains(pinA);
-        bool bOnSource = sourceReachable.Contains(pinB);
+        bool aOnSource = _sourceReachable.Contains(pinA);
+        bool bOnSource = _sourceReachable.Contains(pinB);
         if (aOnSource == bOnSource)
             return (0.0, CurrentKind.None);
 
-        // Tìm toàn bộ chân nằm ở phía tải (sau đồng hồ) trong cùng Net
         Terminal loadStartPin = aOnSource ? pinB : pinA;
-        var loadSideTerminals = new HashSet<Terminal> { loadStartPin };
-        q.Enqueue(loadStartPin);
-        while (q.Count > 0)
+        _loadSideTerminals.Clear();
+        _loadSideTerminals.Add(loadStartPin);
+        _bfsQueue.Enqueue(loadStartPin);
+        while (_bfsQueue.Count > 0)
         {
-            var u = q.Dequeue();
-            foreach (var edge in adj[u])
+            var u = _bfsQueue.Dequeue();
+            var edges = _adj[u];
+            for (int i = 0; i < edges.Count; i++)
             {
+                var edge = edges[i];
                 if (edge.InternalComponent == seriesDevice) continue;
-                if (loadSideTerminals.Add(edge.To))
-                    q.Enqueue(edge.To);
+                if (_loadSideTerminals.Add(edge.To))
+                    _bfsQueue.Enqueue(edge.To);
             }
         }
 
         double totalAmps = 0.0;
-        CurrentKind detectedKind = netSources[0].Token.CurrentKind;
+        CurrentKind detectedKind = _netSources[0].Token.CurrentKind;
 
-        // 1. Cộng dòng của Động cơ 3 pha (3 đầu dây & 6 đầu dây) có pha cấp qua nhánh này
-        foreach (var m3 in _components.OfType<Motor3PhaseBaseComponent>())
+        // 1. Cộng dòng của Động cơ 3 pha có pha cấp qua nhánh này
+        for (int i = 0; i < _motorBuffer.Count; i++)
         {
+            var m3 = _motorBuffer[i];
             if (m3.OperatingCurrentAmps <= 0.01) continue;
-            bool feedsMotor = m3.Terminals.Any(t => t != m3.Pe && loadSideTerminals.Contains(t));
+            bool feedsMotor = false;
+            var mTerms = m3.Terminals;
+            for (int t = 0; t < mTerms.Count; t++)
+            {
+                var term = mTerms[t];
+                if (term != m3.Pe && _loadSideTerminals.Contains(term))
+                {
+                    feedsMotor = true;
+                    break;
+                }
+            }
             if (feedsMotor)
             {
                 totalAmps += m3.OperatingCurrentAmps;
@@ -564,15 +742,16 @@ public sealed class CircuitSimulationEngine
             }
         }
 
-        // 2. Cộng dòng của tất cả các tải tiêu thụ khác (Động cơ 1P, Bóng đèn, Đèn báo, Cuộn hút, Cảm biến, Biến tần...)
-        foreach (var comp in _components)
+        // 2. Cộng dòng của tất cả các tải tiêu thụ khác
+        for (int i = 0; i < _components.Count; i++)
         {
+            var comp = _components[i];
             if (comp is Motor3PhaseBaseComponent) continue;
             foreach (var load in comp.GetActiveLoadPaths())
             {
                 if (!load.IsActive) continue;
-                bool aIn = loadSideTerminals.Contains(load.TerminalA);
-                bool bIn = loadSideTerminals.Contains(load.TerminalB);
+                bool aIn = _loadSideTerminals.Contains(load.TerminalA);
+                bool bIn = _loadSideTerminals.Contains(load.TerminalB);
                 if (aIn ^ bIn)
                 {
                     totalAmps += load.CurrentAmps;
@@ -584,31 +763,32 @@ public sealed class CircuitSimulationEngine
         return (totalAmps, detectedKind);
     }
 
-    private static void PropagateCtSecondaryLoop(
-        CurrentTransformerComponent ct,
-        Dictionary<Terminal, List<GraphEdge>> adj)
+    private void PropagateCtSecondaryLoop(CurrentTransformerComponent ct)
     {
-        var parent = new Dictionary<Terminal, (Terminal From, GraphEdge Edge)>();
-        var visited = new HashSet<Terminal> { ct.S1 };
-        var q = new Queue<Terminal>();
-        q.Enqueue(ct.S1);
+        _parentMap.Clear();
+        _visited.Clear();
+        _bfsQueue.Clear();
+        _visited.Add(ct.S1);
+        _bfsQueue.Enqueue(ct.S1);
 
-        while (q.Count > 0)
+        while (_bfsQueue.Count > 0)
         {
-            var u = q.Dequeue();
+            var u = _bfsQueue.Dequeue();
             if (u == ct.S2) break;
-            foreach (var e in adj[u])
+            var edges = _adj[u];
+            for (int i = 0; i < edges.Count; i++)
             {
-                if (visited.Add(e.To))
+                var e = edges[i];
+                if (_visited.Add(e.To))
                 {
-                    parent[e.To] = (u, e);
-                    q.Enqueue(e.To);
+                    _parentMap[e.To] = (u, e);
+                    _bfsQueue.Enqueue(e.To);
                 }
             }
         }
 
         var cur = ct.S2;
-        while (cur != ct.S1 && parent.TryGetValue(cur, out var step))
+        while (cur != ct.S1 && _parentMap.TryGetValue(cur, out var step))
         {
             if (step.Edge.InternalComponent is AmmeterComponent am)
             {
@@ -624,16 +804,13 @@ public sealed class CircuitSimulationEngine
         }
     }
 
-    private void EvaluateFuseOverloadProtection(
-        Dictionary<Terminal, List<GraphEdge>> adj,
-        List<(Terminal Terminal, PotentialToken Token)> allSources,
-        double deltaSeconds)
+    private void EvaluateFuseOverloadProtection(double deltaSeconds)
     {
-        foreach (var fuse in _components.OfType<FuseComponent>())
+        for (int i = 0; i < _components.Count; i++)
         {
-            if (fuse.IsBlown) continue;
+            if (_components[i] is not FuseComponent fuse || fuse.IsBlown) continue;
 
-            var (amps, _) = ComputeSeriesBranchCurrentThroughComponent(fuse, fuse.In1, fuse.Out2, adj, allSources);
+            var (amps, _) = ComputeSeriesBranchCurrentThroughComponent(fuse, fuse.In1, fuse.Out2);
             fuse.MeasuredCurrentAmps = Math.Round(amps, 2);
 
             bool wasBlown = fuse.IsBlown;
@@ -647,171 +824,231 @@ public sealed class CircuitSimulationEngine
 
     private void UpdateVfdOutputCurrents()
     {
-        var motors = _components.OfType<Motor3PhaseBaseComponent>().ToList();
-        foreach (var vfd in _components.OfType<VfdComponent>())
+        for (int i = 0; i < _vfdBuffer.Count; i++)
         {
+            var vfd = _vfdBuffer[i];
             if (!vfd.IsRunning)
             {
                 vfd.OutputCurrentAmps = 0.0;
                 continue;
             }
 
-            int[] outNets = [vfd.U_Out.NetId, vfd.V_Out.NetId, vfd.W_Out.NetId];
+            int uNet = vfd.U_Out.NetId;
+            int vNet = vfd.V_Out.NetId;
+            int wNet = vfd.W_Out.NetId;
             double totalAmps = 0.0;
-            foreach (var m in motors)
+            for (int mIdx = 0; mIdx < _motorBuffer.Count; mIdx++)
             {
+                var m = _motorBuffer[mIdx];
                 if (m.OperatingCurrentAmps <= 0.01) continue;
-                bool fedByVfd = m.Terminals.Any(t => t != m.Pe && t.NetId >= 0 && outNets.Contains(t.NetId));
-                if (fedByVfd)
+                bool fedByVfd = false;
+                var mTerms = m.Terminals;
+                for (int t = 0; t < mTerms.Count; t++)
                 {
-                    totalAmps += m.OperatingCurrentAmps;
+                    var term = mTerms[t];
+                    if (term != m.Pe && term.NetId >= 0 &&
+                        (term.NetId == uNet || term.NetId == vNet || term.NetId == wNet))
+                    {
+                        fedByVfd = true;
+                        break;
+                    }
                 }
+                if (fedByVfd)
+                    totalAmps += m.OperatingCurrentAmps;
             }
 
             vfd.OutputCurrentAmps = Math.Round(totalAmps > 0.01 ? totalAmps : 0.3, 1);
         }
     }
 
-    private void UpdateThermalOverloadRelayCurrents(
-        Dictionary<Terminal, List<GraphEdge>> adj,
-        List<(Terminal Terminal, PotentialToken Token)> allSources)
+    private void CollectRelaySideBfs(
+        HashSet<Terminal> targetSet,
+        Terminal s0, Terminal s1, Terminal s2,
+        Terminal b0, Terminal b1, Terminal b2)
     {
-        var sourceTerminals = new HashSet<Terminal>();
-        foreach (var src in allSources)
-            sourceTerminals.Add(src.Terminal);
+        targetSet.Clear();
+        _relayBlocked.Clear();
+        _relayBlocked.Add(b0);
+        _relayBlocked.Add(b1);
+        _relayBlocked.Add(b2);
+        _bfsQueue.Clear();
 
-        var motors = _components.OfType<Motor3PhaseBaseComponent>().ToList();
-        foreach (var relay in _components.OfType<ThermalOverloadRelayComponent>())
+        if (targetSet.Add(s0)) _bfsQueue.Enqueue(s0);
+        if (targetSet.Add(s1)) _bfsQueue.Enqueue(s1);
+        if (targetSet.Add(s2)) _bfsQueue.Enqueue(s2);
+
+        while (_bfsQueue.Count > 0)
         {
-            // Tách nhánh hạ nguồn (phía tải, không chạm cực nguồn) bằng BFS chặn đi xuyên qua thanh lưỡng kim của chính rơ-le này,
-            // giúp nhiều nhánh động cơ song song (M1/OL1, M2/OL2, M3/OL3) đo đúng dòng riêng từng động cơ!
-            HashSet<Terminal> CollectDownstreamSide(Terminal[] startTerms, Terminal[] blockedOpposite)
+            var cur = _bfsQueue.Dequeue();
+            if (!_adj.TryGetValue(cur, out var edges)) continue;
+            for (int i = 0; i < edges.Count; i++)
             {
-                var visited = new HashSet<Terminal>();
-                var blocked = new HashSet<Terminal>(blockedOpposite);
-                var q = new Queue<Terminal>();
-                foreach (var st in startTerms)
-                {
-                    if (visited.Add(st)) q.Enqueue(st);
-                }
-
-                while (q.Count > 0)
-                {
-                    var cur = q.Dequeue();
-                    if (!adj.TryGetValue(cur, out var edges)) continue;
-                    foreach (var edge in edges)
-                    {
-                        if (blocked.Contains(edge.To)) continue;
-                        if (visited.Add(edge.To)) q.Enqueue(edge.To);
-                    }
-                }
-                return visited;
+                var to = edges[i].To;
+                if (_relayBlocked.Contains(to)) continue;
+                if (targetSet.Add(to)) _bfsQueue.Enqueue(to);
             }
+        }
+    }
 
-            Terminal[] tSide = [relay.T1Out, relay.T2Out, relay.T3Out];
-            Terminal[] lSide = [relay.L1In, relay.L2In, relay.L3In];
-            var sideTNodes = CollectDownstreamSide(tSide, lSide);
-            bool tReachesSource = sideTNodes.Any(t => sourceTerminals.Contains(t));
+    private void UpdateThermalOverloadRelayCurrents()
+    {
+        _sourceTerminals.Clear();
+        for (int i = 0; i < _allSources.Count; i++)
+            _sourceTerminals.Add(_allSources[i].Terminal);
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            if (_components[i] is not ThermalOverloadRelayComponent relay) continue;
+
+            CollectRelaySideBfs(_relaySideT, relay.T1Out, relay.T2Out, relay.T3Out, relay.L1In, relay.L2In, relay.L3In);
+
+            bool tReachesSource = false;
+            foreach (var t in _relaySideT)
+            {
+                if (_sourceTerminals.Contains(t)) { tReachesSource = true; break; }
+            }
 
             HashSet<Terminal> loadSideNodes;
             if (!tReachesSource)
             {
-                loadSideNodes = sideTNodes;
+                loadSideNodes = _relaySideT;
             }
             else
             {
-                var sideLNodes = CollectDownstreamSide(lSide, tSide);
-                loadSideNodes = sideLNodes.Any(t => sourceTerminals.Contains(t)) ? sideTNodes : sideLNodes;
+                CollectRelaySideBfs(_relaySideL, relay.L1In, relay.L2In, relay.L3In, relay.T1Out, relay.T2Out, relay.T3Out);
+                bool lReachesSource = false;
+                foreach (var t in _relaySideL)
+                {
+                    if (_sourceTerminals.Contains(t)) { lReachesSource = true; break; }
+                }
+                loadSideNodes = lReachesSource ? _relaySideT : _relaySideL;
             }
 
             double branchCurrent = 0.0;
-            foreach (var m in motors)
+            for (int mIdx = 0; mIdx < _motorBuffer.Count; mIdx++)
             {
+                var m = _motorBuffer[mIdx];
                 if (m.OperatingCurrentAmps <= 0.01) continue;
-                bool connectedOnLoadSide = m.Terminals.Any(t => t != m.Pe && loadSideNodes.Contains(t));
-                if (connectedOnLoadSide)
+                bool connectedOnLoadSide = false;
+                var mTerms = m.Terminals;
+                for (int t = 0; t < mTerms.Count; t++)
                 {
-                    branchCurrent += m.OperatingCurrentAmps;
+                    var term = mTerms[t];
+                    if (term != m.Pe && loadSideNodes.Contains(term))
+                    {
+                        connectedOnLoadSide = true;
+                        break;
+                    }
                 }
+                if (connectedOnLoadSide)
+                    branchCurrent += m.OperatingCurrentAmps;
             }
 
             relay.MeasuredCurrentAmps = Math.Round(branchCurrent, 1);
         }
     }
 
-    private Dictionary<Terminal, List<GraphEdge>> BuildConductiveGraph()
+    private List<GraphEdge> RentEdgeList()
     {
-        var adj = new Dictionary<Terminal, List<GraphEdge>>();
-        foreach (var comp in _components)
+        if (_edgeListPoolUsed < _edgeListPool.Count)
         {
-            foreach (var t in comp.Terminals)
-            {
-                adj[t] = new List<GraphEdge>();
-            }
+            var list = _edgeListPool[_edgeListPoolUsed++];
+            list.Clear();
+            return list;
         }
-
-        foreach (var wire in _wires)
-        {
-            if (!adj.ContainsKey(wire.TerminalA) || !adj.ContainsKey(wire.TerminalB))
-                continue;
-
-            string label = $"{wire.TerminalA.Owner.DisplayName}:{wire.TerminalA.Name} ↔ {wire.TerminalB.Owner.DisplayName}:{wire.TerminalB.Name}";
-            adj[wire.TerminalA].Add(new GraphEdge(wire.TerminalB, wire, null, label));
-            adj[wire.TerminalB].Add(new GraphEdge(wire.TerminalA, wire, null, label));
-        }
-
-        foreach (var comp in _components)
-        {
-            foreach (var path in comp.GetInternalConductivePaths())
-            {
-                if (!adj.ContainsKey(path.TerminalA) || !adj.ContainsKey(path.TerminalB))
-                    continue;
-
-                adj[path.TerminalA].Add(new GraphEdge(path.TerminalB, null, comp, path.PathLabel));
-                adj[path.TerminalB].Add(new GraphEdge(path.TerminalA, null, comp, path.PathLabel));
-            }
-        }
-
-        return adj;
+        var created = new List<GraphEdge>(4);
+        _edgeListPool.Add(created);
+        _edgeListPoolUsed++;
+        return created;
     }
 
-    private sealed record ConnectedNet(int NetId, List<Terminal> Terminals);
-
-    private static List<ConnectedNet> FindConnectedNetsBfs(Dictionary<Terminal, List<GraphEdge>> adj)
+    private void BuildConductiveGraph()
     {
-        var nets = new List<ConnectedNet>();
-        var queue = new Queue<Terminal>();
+        _adj.Clear();
+        _edgeListPoolUsed = 0;
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var terms = _components[i].Terminals;
+            for (int t = 0; t < terms.Count; t++)
+                _adj[terms[t]] = RentEdgeList();
+        }
+
+        // Không tạo chuỗi mô tả dây ở đường nóng 50ms (chỉ định dạng chuỗi trong HandleShortCircuit khi xảy ra sự cố)
+        for (int i = 0; i < _wires.Count; i++)
+        {
+            var wire = _wires[i];
+            if (!_adj.TryGetValue(wire.TerminalA, out var listA) || !_adj.TryGetValue(wire.TerminalB, out var listB))
+                continue;
+
+            listA.Add(new GraphEdge(wire.TerminalB, wire, null, string.Empty));
+            listB.Add(new GraphEdge(wire.TerminalA, wire, null, string.Empty));
+        }
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var comp = _components[i];
+            foreach (var path in comp.GetInternalConductivePaths())
+            {
+                if (!_adj.TryGetValue(path.TerminalA, out var listA) || !_adj.TryGetValue(path.TerminalB, out var listB))
+                    continue;
+
+                listA.Add(new GraphEdge(path.TerminalB, null, comp, path.PathLabel));
+                listB.Add(new GraphEdge(path.TerminalA, null, comp, path.PathLabel));
+            }
+        }
+    }
+
+    private List<Terminal> RentNetTerminalList()
+    {
+        if (_netTerminalListPoolUsed < _netTerminalListPool.Count)
+        {
+            var list = _netTerminalListPool[_netTerminalListPoolUsed++];
+            list.Clear();
+            return list;
+        }
+        var created = new List<Terminal>(8);
+        _netTerminalListPool.Add(created);
+        _netTerminalListPoolUsed++;
+        return created;
+    }
+
+    private void FindConnectedNetsBfs()
+    {
+        _nets.Clear();
+        _netTerminalListPoolUsed = 0;
+        _bfsQueue.Clear();
         int nextNetId = 0;
 
-        foreach (var startTerm in adj.Keys)
+        foreach (var startTerm in _adj.Keys)
         {
             if (startTerm.NetId >= 0) continue;
 
             int currentNetId = nextNetId++;
-            var list = new List<Terminal>();
+            var list = RentNetTerminalList();
 
             startTerm.NetId = currentNetId;
-            queue.Enqueue(startTerm);
+            _bfsQueue.Enqueue(startTerm);
 
-            while (queue.Count > 0)
+            while (_bfsQueue.Count > 0)
             {
-                var u = queue.Dequeue();
+                var u = _bfsQueue.Dequeue();
                 list.Add(u);
 
-                foreach (var edge in adj[u])
+                var edges = _adj[u];
+                for (int i = 0; i < edges.Count; i++)
                 {
-                    if (edge.To.NetId < 0)
+                    var to = edges[i].To;
+                    if (to.NetId < 0)
                     {
-                        edge.To.NetId = currentNetId;
-                        queue.Enqueue(edge.To);
+                        to.NetId = currentNetId;
+                        _bfsQueue.Enqueue(to);
                     }
                 }
             }
 
-            nets.Add(new ConnectedNet(currentNetId, list));
+            _nets.Add(new ConnectedNet(currentNetId, list));
         }
-
-        return nets;
     }
 
     private static bool TryFindConflict(
@@ -907,29 +1144,32 @@ public sealed class CircuitSimulationEngine
         (Terminal Terminal, PotentialToken Token) srcB,
         string reason)
     {
-        var parentMap = new Dictionary<Terminal, (Terminal From, GraphEdge Edge)>();
-        var visited = new HashSet<Terminal> { srcA.Terminal };
-        var queue = new Queue<Terminal>();
-        queue.Enqueue(srcA.Terminal);
+        _parentMap.Clear();
+        _visited.Clear();
+        _bfsQueue.Clear();
+        _visited.Add(srcA.Terminal);
+        _bfsQueue.Enqueue(srcA.Terminal);
 
-        while (queue.Count > 0)
+        while (_bfsQueue.Count > 0)
         {
-            var u = queue.Dequeue();
+            var u = _bfsQueue.Dequeue();
             if (u == srcB.Terminal) break;
 
-            foreach (var edge in adj[u])
+            var edges = adj[u];
+            for (int i = 0; i < edges.Count; i++)
             {
-                if (visited.Add(edge.To))
+                var edge = edges[i];
+                if (_visited.Add(edge.To))
                 {
-                    parentMap[edge.To] = (u, edge);
-                    queue.Enqueue(edge.To);
+                    _parentMap[edge.To] = (u, edge);
+                    _bfsQueue.Enqueue(edge.To);
                 }
             }
         }
 
         var pathEdges = new List<(Terminal From, Terminal To, GraphEdge Edge)>();
         var cur = srcB.Terminal;
-        while (cur != srcA.Terminal && parentMap.TryGetValue(cur, out var step))
+        while (cur != srcA.Terminal && _parentMap.TryGetValue(cur, out var step))
         {
             pathEdges.Add((step.From, cur, step.Edge));
             cur = step.From;
@@ -942,50 +1182,38 @@ public sealed class CircuitSimulationEngine
         AmmeterComponent? shortedAmmeter = null;
         ITwoWireSensorDevice? shortedTwoWire = null;
 
-        foreach (var step in pathEdges)
+        for (int i = 0; i < pathEdges.Count; i++)
         {
+            var step = pathEdges[i];
             if (step.Edge.Wire is not null)
             {
                 step.Edge.Wire.IsShortCircuitPath = true;
                 faultedWireIds.Add(step.Edge.Wire.Id);
             }
             if (step.Edge.InternalComponent is ICircuitBreaker cb && cb.IsOn)
-            {
                 breakersToTrip.Add(cb);
-            }
             if (step.Edge.InternalComponent is FuseComponent fuse && !fuse.IsBlown)
-            {
                 fusesToBlow.Add(fuse);
-            }
             if (step.Edge.InternalComponent is AmmeterComponent am)
-            {
                 shortedAmmeter = am;
-            }
             if (step.Edge.InternalComponent is ITwoWireSensorDevice tw && tw.IsTwoWireActiveMode)
-            {
                 shortedTwoWire = tw;
-            }
         }
 
         if (breakersToTrip.Count == 0 && fusesToBlow.Count == 0)
         {
-            foreach (var term in netTerminals)
+            for (int i = 0; i < netTerminals.Count; i++)
             {
+                var term = netTerminals[i];
                 if (term.Owner is ICircuitBreaker cb && cb.IsOn)
-                {
                     breakersToTrip.Add(cb);
-                }
                 else if (term.Owner is FuseComponent fuse && !fuse.IsBlown)
-                {
                     fusesToBlow.Add(fuse);
-                }
             }
         }
 
         if (shortedTwoWire is not null)
-        {
             shortedTwoWire.DamageByNoLoadShort(LocalizationManager.Get("Str.Fault.TwoWireNoLoadShort"));
-        }
 
         PlcControllerComponent? faultedPlc = null;
         if (srcA.Terminal.Owner is PlcControllerComponent plcA && srcA.Terminal.Id.StartsWith('Q'))
@@ -994,9 +1222,7 @@ public sealed class CircuitSimulationEngine
             faultedPlc = plcB;
 
         if (faultedPlc is not null)
-        {
             faultedPlc.TriggerOutputShortFault(LocalizationManager.Format("Str.Plc.OutputShortFault", faultedPlc.DisplayName));
-        }
 
         var trippedNames = new List<string>();
         var blownFuseNames = new List<string>();
@@ -1030,7 +1256,13 @@ public sealed class CircuitSimulationEngine
 
         string locationDesc = $"{srcA.Terminal.Owner.DisplayName}:{srcA.Terminal.Name} ↔ {srcB.Terminal.Owner.DisplayName}:{srcB.Terminal.Name}";
 
-        var wireSteps = pathEdges.Where(p => p.Edge.Wire is not null).ToList();
+        var wireSteps = new List<(Terminal From, Terminal To, GraphEdge Edge)>();
+        for (int i = 0; i < pathEdges.Count; i++)
+        {
+            if (pathEdges[i].Edge.Wire is not null)
+                wireSteps.Add(pathEdges[i]);
+        }
+
         if (wireSteps.Count > 0)
         {
             var focalStep = wireSteps[wireSteps.Count / 2];
@@ -1064,7 +1296,6 @@ public sealed class CircuitSimulationEngine
 
         _unprotectedFaultLockout = trippedNames.Count == 0 && blownFuseNames.Count == 0 && shortedTwoWire is null && faultedPlc is null;
 
-        // Cảnh báo chuyên biệt nếu ngắn mạch qua cảm biến 2 dây không có tải hoặc đấu nhầm đồng hồ Ampe song song!
         string headerTitle = shortedTwoWire is not null
             ? LocalizationManager.Get("Str.Fault.TwoWireNoLoadShort")
             : (shortedAmmeter is not null
@@ -1073,21 +1304,13 @@ public sealed class CircuitSimulationEngine
 
         string actionText;
         if (blownFuseNames.Count > 0 && trippedNames.Count > 0)
-        {
             actionText = $"{LocalizationManager.Format("Str.Fault.FuseBlownShort", string.Join(", ", blownFuseNames))} {LocalizationManager.Format("Str.Fault.TrippedMcb", string.Join(", ", trippedNames))}";
-        }
         else if (blownFuseNames.Count > 0)
-        {
             actionText = LocalizationManager.Format("Str.Fault.FuseBlownShort", string.Join(", ", blownFuseNames));
-        }
         else if (trippedNames.Count > 0)
-        {
             actionText = LocalizationManager.Format("Str.Fault.TrippedMcb", string.Join(", ", trippedNames));
-        }
         else
-        {
             actionText = LocalizationManager.Get("Str.Fault.NoMcbLockout");
-        }
 
         ActiveFault = new ShortCircuitFaultInfo
         {
@@ -1102,93 +1325,109 @@ public sealed class CircuitSimulationEngine
         ShortCircuitDetected?.Invoke(ActiveFault);
     }
 
-    private void MarkActiveCurrentFlowWires(
-        Dictionary<Terminal, List<GraphEdge>> adj,
-        List<ConnectedNet> nets,
-        List<(Terminal Terminal, PotentialToken Token)> allSources)
+    private HashSet<Terminal> RentTerminalSet()
     {
-        var activeLoadTerminalsByNet = new Dictionary<int, HashSet<Terminal>>();
-
-        foreach (var comp in _components)
+        if (_terminalSetPoolUsed < _terminalSetPool.Count)
         {
-            foreach (var load in comp.GetActiveLoadPaths())
+            var set = _terminalSetPool[_terminalSetPoolUsed++];
+            set.Clear();
+            return set;
+        }
+        var created = new HashSet<Terminal>();
+        _terminalSetPool.Add(created);
+        _terminalSetPoolUsed++;
+        return created;
+    }
+
+    private void MarkActiveCurrentFlowWires()
+    {
+        _activeLoadTerminalsByNet.Clear();
+        _terminalSetPoolUsed = 0;
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            foreach (var load in _components[i].GetActiveLoadPaths())
             {
                 if (!load.IsActive) continue;
-
-                AddNetEndpoint(activeLoadTerminalsByNet, load.TerminalA);
-                AddNetEndpoint(activeLoadTerminalsByNet, load.TerminalB);
+                AddNetEndpoint(load.TerminalA);
+                AddNetEndpoint(load.TerminalB);
             }
         }
 
-        foreach (var net in nets)
+        if (_activeLoadTerminalsByNet.Count == 0)
+            return;
+
+        for (int nIdx = 0; nIdx < _nets.Count; nIdx++)
         {
-            if (!activeLoadTerminalsByNet.TryGetValue(net.NetId, out var requiredEndpoints) || requiredEndpoints.Count == 0)
+            var net = _nets[nIdx];
+            if (!_activeLoadTerminalsByNet.TryGetValue(net.NetId, out var requiredEndpoints) || requiredEndpoints.Count == 0)
                 continue;
 
-            foreach (var src in allSources)
+            for (int i = 0; i < _allSources.Count; i++)
             {
+                var src = _allSources[i];
                 if (src.Terminal.NetId == net.NetId && src.Token.Phase != PhaseType.PE)
-                {
                     requiredEndpoints.Add(src.Terminal);
-                }
             }
 
             if (requiredEndpoints.Count < 2)
                 continue;
 
-            var degree = new Dictionary<Terminal, int>();
-            var removed = new HashSet<Terminal>();
-            var pruneQueue = new Queue<Terminal>();
+            _pruneDegree.Clear();
+            _pruneRemoved.Clear();
+            _pruneQueue.Clear();
 
-            foreach (var t in net.Terminals)
+            var terms = net.Terminals;
+            for (int i = 0; i < terms.Count; i++)
             {
-                int deg = adj[t].Count;
-                degree[t] = deg;
+                var t = terms[i];
+                int deg = _adj[t].Count;
+                _pruneDegree[t] = deg;
                 if (deg <= 1 && !requiredEndpoints.Contains(t))
+                    _pruneQueue.Enqueue(t);
+            }
+
+            while (_pruneQueue.Count > 0)
+            {
+                var leaf = _pruneQueue.Dequeue();
+                if (!_pruneRemoved.Add(leaf)) continue;
+
+                var edges = _adj[leaf];
+                for (int i = 0; i < edges.Count; i++)
                 {
-                    pruneQueue.Enqueue(t);
+                    var to = edges[i].To;
+                    if (_pruneRemoved.Contains(to)) continue;
+                    int newDeg = _pruneDegree[to] - 1;
+                    _pruneDegree[to] = newDeg;
+                    if (newDeg <= 1 && !requiredEndpoints.Contains(to))
+                        _pruneQueue.Enqueue(to);
                 }
             }
 
-            while (pruneQueue.Count > 0)
+            for (int i = 0; i < terms.Count; i++)
             {
-                var leaf = pruneQueue.Dequeue();
-                if (!removed.Add(leaf)) continue;
-
-                foreach (var edge in adj[leaf])
-                {
-                    if (removed.Contains(edge.To)) continue;
-                    degree[edge.To]--;
-                    if (degree[edge.To] <= 1 && !requiredEndpoints.Contains(edge.To))
-                    {
-                        pruneQueue.Enqueue(edge.To);
-                    }
-                }
-            }
-
-            foreach (var t in net.Terminals)
-            {
-                if (removed.Contains(t)) continue;
+                var t = terms[i];
+                if (_pruneRemoved.Contains(t)) continue;
                 t.HasCurrentFlow = true;
 
-                foreach (var edge in adj[t])
+                var edges = _adj[t];
+                for (int e = 0; e < edges.Count; e++)
                 {
-                    if (!removed.Contains(edge.To) && edge.Wire is not null)
-                    {
+                    var edge = edges[e];
+                    if (!_pruneRemoved.Contains(edge.To) && edge.Wire is not null)
                         edge.Wire.HasCurrentFlow = true;
-                    }
                 }
             }
         }
     }
 
-    private static void AddNetEndpoint(Dictionary<int, HashSet<Terminal>> dict, Terminal t)
+    private void AddNetEndpoint(Terminal t)
     {
         if (t.NetId < 0) return;
-        if (!dict.TryGetValue(t.NetId, out var set))
+        if (!_activeLoadTerminalsByNet.TryGetValue(t.NetId, out var set))
         {
-            set = new HashSet<Terminal>();
-            dict[t.NetId] = set;
+            set = RentTerminalSet();
+            _activeLoadTerminalsByNet[t.NetId] = set;
         }
         set.Add(t);
     }
@@ -1198,7 +1437,11 @@ public sealed class CircuitSimulationEngine
 
     private static PotentialToken PickPrimaryDisplayToken(List<PotentialToken> tokens)
     {
-        var hot = tokens.FirstOrDefault(IsHotPhase);
-        return hot.CurrentKind != CurrentKind.None ? hot : tokens[0];
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (IsHotPhase(tokens[i]))
+                return tokens[i];
+        }
+        return tokens[0];
     }
 }

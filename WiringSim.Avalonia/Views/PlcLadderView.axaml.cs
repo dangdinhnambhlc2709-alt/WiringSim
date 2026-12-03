@@ -1,6 +1,9 @@
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -14,14 +17,64 @@ using WiringSim.Models.Plc;
 
 namespace WiringSim.Avalonia.Views;
 
+/// <summary>
+/// Trình soạn thảo Ladder PLC bản Mobile / Android (Avalonia) dùng chung 100% lõi
+/// LadderGraphEditorService, LadderGraphLayoutEngine, PlcInstructionCatalog &amp; PlcProgramSerializer
+/// với bản Windows WPF theo đúng chuẩn Siemens TIA Portal.
+/// </summary>
 public partial class PlcLadderView : UserControl
 {
+    private sealed record MobileTiaPalette(
+        bool IsLight,
+        string PageBg,
+        string HeaderBg,
+        string HeaderBorder,
+        string CardHeaderBg,
+        string CardHeaderFg,
+        string CommentBg,
+        string CommentBorder,
+        string CanvasBg,
+        string CanvasBorder,
+        string WireOffline,
+        string WireOnlineTrue,
+        string WireOnlineFalse,
+        string BoxFill,
+        string BoxHeaderFill,
+        string BoxBorderOffline,
+        string BoxText,
+        string ParamStub,
+        string AddrTeal,
+        string SymbolFg,
+        string LiteralBlue,
+        string LiveBadgeBg,
+        string LiveBadgeFg,
+        string SelectionBlue,
+        string FooterBg);
+
+    private const int MaxUndoSteps = 50;
+    private static readonly AvaloniaList<double> DashedFalseArray = new() { 4.0, 2.5 };
+
     private PlcControllerComponent? _plc;
     private int _selectedNetworkIndex;
     private bool _onlineMonitoring = true;
 
-    private LadderBranch? _editingBranch;
-    private LadderNode? _editingNode;
+    // Trạng thái chọn phần tử / dây / chân trên đồ thị (Touch Selection Cursor)
+    private LadderGraphNode? _selectedGraphNode;
+    private string? _selectedConnectionId;
+    private (string NodeId, string PinName, LadderPinVisualSide Side)? _selectedPinTarget;
+    private (int NetIndex, string TailNodeId, string TailPin)? _closingBranchSource;
+
+    // Undo / Redo dùng chung PlcProgramModel.Clone()
+    private readonly LinkedList<PlcProgramModel> _undoStack = new();
+    private readonly Stack<PlcProgramModel> _redoStack = new();
+
+    // Danh sách callback cập nhật Online Monitoring tại chỗ (tránh dựng lại toàn bộ Visual Tree 10Hz)
+    private readonly List<Action<bool>> _liveOnlineUpdaters = new();
+
+    // Modal chỉnh sửa Node & Pin động
+    private LadderGraphNode? _editingGraphNode;
+    private readonly Dictionary<string, TextBox> _dynamicPinBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private string _activePickerPinKey = "__OPERAND__";
 
     private readonly List<Border> _diChips = new();
     private readonly List<Border> _dqChips = new();
@@ -35,29 +88,141 @@ public partial class PlcLadderView : UserControl
         InitializeComponent();
         BuildIoChips();
         LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
+        ThemeManager.ThemeChanged += OnThemeChanged;
         SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         ApplySafeAreaInsets(SafeAreaService.Insets);
+        ApplyThemeChrome();
         RefreshLocalizedTexts();
+        UpdateUndoRedoButtons();
+    }
+
+    private static MobileTiaPalette GetPalette()
+    {
+        bool isLight = !ThemeManager.IsEffectiveDark;
+        if (isLight)
+        {
+            return new MobileTiaPalette(
+                IsLight: true,
+                PageBg: "#ECEFF4",
+                HeaderBg: "#F8FAFC",
+                HeaderBorder: "#CBD5E1",
+                CardHeaderBg: "#DCDFE4",
+                CardHeaderFg: "#111827",
+                CommentBg: "#FFFFFF",
+                CommentBorder: "#CBD5E1",
+                CanvasBg: "#FFFFFF",
+                CanvasBorder: "#CBD5E1",
+                WireOffline: "#111827",
+                WireOnlineTrue: "#16A34A",
+                WireOnlineFalse: "#2563EB",
+                BoxFill: "#D8DCE4",
+                BoxHeaderFill: "#C9CFD9",
+                BoxBorderOffline: "#94A3B8",
+                BoxText: "#111827",
+                ParamStub: "#E68A00",
+                AddrTeal: "#008080",
+                SymbolFg: "#111827",
+                LiteralBlue: "#2563EB",
+                LiveBadgeBg: "#C8CDD5",
+                LiveBadgeFg: "#111827",
+                SelectionBlue: "#2563EB",
+                FooterBg: "#E2E8F0");
+        }
+
+        return new MobileTiaPalette(
+            IsLight: false,
+            PageBg: "#0B0F17",
+            HeaderBg: "#111827",
+            HeaderBorder: "#1F2D42",
+            CardHeaderBg: "#1E293B",
+            CardHeaderFg: "#F1F5F9",
+            CommentBg: "#0F172A",
+            CommentBorder: "#334155",
+            CanvasBg: "#0F172A",
+            CanvasBorder: "#334155",
+            WireOffline: "#CBD5E1",
+            WireOnlineTrue: "#22C55E",
+            WireOnlineFalse: "#3B82F6",
+            BoxFill: "#1E293B",
+            BoxHeaderFill: "#293548",
+            BoxBorderOffline: "#475569",
+            BoxText: "#F8FAFC",
+            ParamStub: "#F59E0B",
+            AddrTeal: "#2DD4BF",
+            SymbolFg: "#F1F5F9",
+            LiteralBlue: "#60A5FA",
+            LiveBadgeBg: "#334155",
+            LiveBadgeFg: "#F8FAFC",
+            SelectionBlue: "#38BDF8",
+            FooterBg: "#0F172A");
+    }
+
+    private void OnThemeChanged()
+    {
+        ApplyThemeChrome();
+        if (_plc is not null && TabLadderPanel.IsVisible)
+            RebuildNetworksUi();
+        else if (_plc is not null && TabTagsPanel.IsVisible)
+            RebuildTagsUi();
+    }
+
+    private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
+    {
+        ThemeManager.ToggleTheme();
+    }
+
+    private void ApplyThemeChrome()
+    {
+        var pal = GetPalette();
+        Background = ComponentRenderer.CreateSolid(pal.PageBg);
+        PlcHeaderBorder.Background = ComponentRenderer.CreateSolid(pal.HeaderBg);
+        PlcHeaderBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
+        BottomToolbarBorder.Background = ComponentRenderer.CreateSolid(pal.HeaderBg);
+        BottomToolbarBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
+        PlcFooterBorder.Background = ComponentRenderer.CreateSolid(pal.FooterBg);
+        PlcFooterBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
+        TxtPlcStatusBar.Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#334155" : "#94A3B8");
+        IconPlcTheme.Data = AppIcon.ResolveGeometry(pal.IsLight ? "Icon.ThemeLight" : "Icon.ThemeDark");
+        bool isVi = LocalizationManager.CurrentLanguage == "vi";
+        TxtPlcTheme.Text = pal.IsLight
+            ? (isVi ? "Sáng TIA" : "Light TIA")
+            : (isVi ? "Tối" : "Dark");
     }
 
     private void ApplySafeAreaInsets(Thickness insets)
     {
-        PlcHeaderBorder.Padding = new Thickness(10 + insets.Left, 7 + insets.Top, 10 + insets.Right, 7);
-        PlcFooterBorder.Padding = new Thickness(12 + insets.Left, 6, 12 + insets.Right, 6 + insets.Bottom);
+        PlcHeaderBorder.Padding = new Thickness(10 + insets.Left, 6 + insets.Top, 10 + insets.Right, 6);
+        BottomToolbarBorder.Padding = new Thickness(8 + insets.Left, 7, 8 + insets.Right, 7);
+        PlcFooterBorder.Padding = new Thickness(12 + insets.Left, 5, 12 + insets.Right, 5 + insets.Bottom);
     }
 
     public void BindPlc(PlcControllerComponent plc)
     {
         _plc = plc;
         _selectedNetworkIndex = 0;
+        ClearGraphSubSelection();
+        _closingBranchSource = null;
+        _undoStack.Clear();
+        _redoStack.Clear();
+        UpdateUndoRedoButtons();
+
+        var firstNet = plc.DraftProgram.Networks.FirstOrDefault();
+        if (firstNet is not null)
+        {
+            var g = LadderGraphEditorService.EnsureEditableGraph(firstNet);
+            _selectedGraphNode = g.Nodes.FirstOrDefault();
+        }
+
         TxtPlcHeader.Text = plc.DisplayName;
         NodeEditorOverlay.IsVisible = false;
+        BlockPickerOverlay.IsVisible = false;
+        CloseBranchBanner.IsVisible = false;
 
         ShowTab(0);
         RebuildNetworksUi();
         RebuildTagsUi();
         RefreshLiveState();
-        TxtPlcStatusBar.Text = $"{plc.DisplayName} — {plc.DraftProgram.Networks.Count} Networks, {plc.DraftProgram.Tags.Count} Tags";
+        UpdateSelectionStatusBar();
     }
 
     public void RefreshLiveState()
@@ -79,12 +244,94 @@ public partial class PlcLadderView : UserControl
         for (int i = 0; i < _dqChips.Count && i < _plc.Runtime.Dq.Length; i++)
             StyleIoChip(_dqChips[i], powered && _plc.Runtime.Dq[i], "#0284C7", "#38BDF8");
 
-        if (_onlineMonitoring && TabLadderPanel.IsVisible && !NodeEditorOverlay.IsVisible)
-            RebuildNetworksUi();
+        bool live = _onlineMonitoring && running;
+        if (TabLadderPanel.IsVisible && !NodeEditorOverlay.IsVisible && !BlockPickerOverlay.IsVisible)
+        {
+            // Cập nhật Online Monitoring tại chỗ (màu dây xanh liền / lam đứt nét + live value badges) không dựng lại cây Visual Tree
+            foreach (var updater in _liveOnlineUpdaters)
+                updater(live);
+        }
 
         if (_onlineMonitoring && TabTagsPanel.IsVisible)
             RebuildTagsUi();
     }
+
+    // =========================================================================
+    // UNDO / REDO (50 BƯỚC)
+    // =========================================================================
+
+    private void PushUndoSnapshot()
+    {
+        if (_plc is null) return;
+        _undoStack.AddLast(_plc.DraftProgram.Clone());
+        while (_undoStack.Count > MaxUndoSteps)
+            _undoStack.RemoveFirst();
+        _redoStack.Clear();
+        UpdateUndoRedoButtons();
+    }
+
+    private void UpdateUndoRedoButtons()
+    {
+        if (BtnUndo is not null) BtnUndo.IsEnabled = _undoStack.Count > 0;
+        if (BtnRedo is not null) BtnRedo.IsEnabled = _redoStack.Count > 0;
+    }
+
+    private void OnUndoClick(object? sender, RoutedEventArgs e)
+    {
+        if (_plc is null || _undoStack.Count == 0) return;
+        _redoStack.Push(_plc.DraftProgram.Clone());
+        _plc.DraftProgram = _undoStack.Last!.Value;
+        _undoStack.RemoveLast();
+        ResyncAfterModelReplace();
+        UpdateUndoRedoButtons();
+        NotifyModified();
+        RebuildNetworksUi();
+        RebuildTagsUi();
+    }
+
+    private void OnRedoClick(object? sender, RoutedEventArgs e)
+    {
+        if (_plc is null || _redoStack.Count == 0) return;
+        _undoStack.AddLast(_plc.DraftProgram.Clone());
+        _plc.DraftProgram = _redoStack.Pop();
+        ResyncAfterModelReplace();
+        UpdateUndoRedoButtons();
+        NotifyModified();
+        RebuildNetworksUi();
+        RebuildTagsUi();
+    }
+
+    private void ResyncAfterModelReplace()
+    {
+        ClearGraphSubSelection();
+        _closingBranchSource = null;
+        CloseBranchBanner.IsVisible = false;
+        if (_plc is null || _plc.DraftProgram.Networks.Count == 0)
+        {
+            _selectedNetworkIndex = 0;
+            return;
+        }
+        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1);
+        _selectedGraphNode = _plc.DraftProgram.Networks[_selectedNetworkIndex].ResolveEffectiveGraph().Nodes.FirstOrDefault();
+    }
+
+    private void ClearGraphSubSelection()
+    {
+        _selectedGraphNode = null;
+        _selectedConnectionId = null;
+        _selectedPinTarget = null;
+    }
+
+    private void NotifyModified()
+    {
+        if (_plc is not null)
+            _plc.HasPendingDownload = true;
+        ProgramModified?.Invoke();
+    }
+
+    // =========================================================================
+    // NAVIGATION, TABS, COMPILE, DOWNLOAD, RUN/STOP
+    // =========================================================================
 
     private void OnBackClick(object? sender, RoutedEventArgs e) => CloseRequested?.Invoke();
 
@@ -112,7 +359,7 @@ public partial class PlcLadderView : UserControl
         _onlineMonitoring = !_onlineMonitoring;
         TxtOnline.Text = _onlineMonitoring ? "Online: ON" : "Online: OFF";
         BtnOnline.Classes.Set("PlcGreen", _onlineMonitoring);
-        RebuildNetworksUi();
+        RefreshLiveState();
     }
 
     private void OnCpuRunClick(object? sender, RoutedEventArgs e)
@@ -163,6 +410,7 @@ public partial class PlcLadderView : UserControl
         _plc.CommitDownloadedProgram(_plc.DraftProgram);
         ProgramModified?.Invoke();
         PlcStateChanged?.Invoke();
+        RebuildNetworksUi();
         RefreshLiveState();
         TxtPlcStatusBar.Text = isVi
             ? $"[OK] Đã nạp {_plc.LoadedProgram.Networks.Count} Network xuống {_plc.DisplayName} (CPU RUN)."
@@ -196,364 +444,1646 @@ public partial class PlcLadderView : UserControl
     }
 
     // =========================================================================
-    // DỰNG & CHỈNH SỬA LADDER NETWORKS (KÈM ONLINE POWER FLOW XANH LÁ)
+    // CHÈN LỆNH, MỞ NHÁNH, ĐÓNG NHÁNH & XÓA QUA LADDERGRAPHEDITORSERVICE (DÙNG CHUNG CORE)
     // =========================================================================
 
     private void OnAddNetworkClick(object? sender, RoutedEventArgs e)
     {
         if (_plc is null) return;
-        int num = _plc.DraftProgram.Networks.Count + 1;
-        _plc.DraftProgram.Networks.Add(new LadderNetwork { Title = $"Network {num}" });
-        _selectedNetworkIndex = _plc.DraftProgram.Networks.Count - 1;
-        _plc.HasPendingDownload = true;
-        ProgramModified?.Invoke();
+        PushUndoSnapshot();
+        var net = new LadderNetwork { Title = string.Empty };
+        LadderGraphEditorService.EnsureEditableGraph(net);
+        int insertIdx = _plc.DraftProgram.Networks.Count == 0
+            ? 0
+            : Math.Clamp(_selectedNetworkIndex + 1, 0, _plc.DraftProgram.Networks.Count);
+        _plc.DraftProgram.Networks.Insert(insertIdx, net);
+        _selectedNetworkIndex = insertIdx;
+        ClearGraphSubSelection();
+        NotifyModified();
         RebuildNetworksUi();
+        UpdateSelectionStatusBar();
+    }
+
+    private void OnOpenBlockPickerClick(object? sender, RoutedEventArgs e)
+    {
+        BlockPickerOverlay.IsVisible = true;
+    }
+
+    private void OnCloseBlockPickerClick(object? sender, RoutedEventArgs e)
+    {
+        BlockPickerOverlay.IsVisible = false;
+    }
+
+    private void OnBlockPickItemClick(object? sender, RoutedEventArgs e)
+    {
+        BlockPickerOverlay.IsVisible = false;
+        OnInsertInstructionClick(sender, e);
     }
 
     private void OnInsertInstructionClick(object? sender, RoutedEventArgs e)
     {
         if (_plc is null || sender is not Button btn || btn.Tag is not string tag) return;
         if (!Enum.TryParse<LadderElementKind>(tag, out var kind)) return;
-
-        if (_plc.DraftProgram.Networks.Count == 0)
-            _plc.DraftProgram.Networks.Add(new LadderNetwork { Title = "Network 1" });
-
-        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1);
-        var nw = _plc.DraftProgram.Networks[_selectedNetworkIndex];
-
-        var node = CreateDefaultNode(kind, _plc.DraftProgram);
-        nw.MainBranch.Nodes.Add(node);
-        _plc.HasPendingDownload = true;
-        ProgramModified?.Invoke();
-        RebuildNetworksUi();
+        InsertInstructionUsingGraphService(kind);
     }
 
-    private static LadderNode CreateDefaultNode(LadderElementKind kind, PlcProgramModel prog) => kind switch
+    private void InsertInstructionUsingGraphService(LadderElementKind kind)
     {
-        LadderElementKind.ContactNO or LadderElementKind.ContactNC => new LadderNode { Kind = kind, Address = "%I0.0" },
-        LadderElementKind.CoilOut or LadderElementKind.CoilSet or LadderElementKind.CoilReset => new LadderNode { Kind = kind, Address = "%Q0.0" },
-        LadderElementKind.TimerTON or LadderElementKind.TimerTOF or LadderElementKind.TimerTP =>
-            new LadderNode { Kind = kind, Address = prog.AllocateNextDbAddress(), Param1 = "T#3s" },
-        LadderElementKind.CounterCTU or LadderElementKind.CounterCTD =>
-            new LadderNode { Kind = kind, Address = prog.AllocateNextDbAddress(), Param1 = "5" },
-        LadderElementKind.Move => new LadderNode { Kind = kind, DataType = "Int", Param1 = "1", OutputAddress = "%MW2" },
-        LadderElementKind.MathAdd => new LadderNode { Kind = kind, DataType = "Int", Param1 = "%MW2", Param2 = "1", OutputAddress = "%MW2" },
-        LadderElementKind.CmpEqual or LadderElementKind.CmpGreater =>
-            new LadderNode { Kind = kind, DataType = "Int", Param1 = "%MW2", Param2 = "1" },
-        _ => new LadderNode { Kind = kind, Address = "%M0.0" }
-    };
+        if (_plc is null) return;
+        PushUndoSnapshot();
+        _closingBranchSource = null;
+        CloseBranchBanner.IsVisible = false;
+
+        var prog = _plc.DraftProgram;
+        if (prog.Networks.Count == 0)
+            prog.Networks.Add(new LadderNetwork { Title = string.Empty });
+
+        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, prog.Networks.Count - 1);
+        var net = prog.Networks[_selectedNetworkIndex];
+        var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+
+        LadderGraphNode? created = null;
+
+        // 1. Đang chọn đoạn dây dẫn -> chèn trực tiếp lên giữa đoạn dây
+        if (!string.IsNullOrWhiteSpace(_selectedConnectionId) &&
+            graph.Connections.Any(c => c.Id == _selectedConnectionId))
+        {
+            var newNode = LadderGraphEditorService.CreateNode(prog, kind);
+            created = LadderGraphEditorService.InsertNodeOnConnection(net, _selectedConnectionId, newNode);
+        }
+        // 2. Đang chọn chân BooleanFlow vào (R, S1, S, R1, CU, CD, LD, IN, EN...)
+        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Left } leftPin)
+        {
+            var existingIn = graph.GetIncomingConnections(leftPin.NodeId, leftPin.PinName).FirstOrDefault();
+            if (existingIn is not null)
+            {
+                var newNode = LadderGraphEditorService.CreateNode(prog, kind);
+                created = LadderGraphEditorService.InsertNodeOnConnection(net, existingIn.Id, newNode);
+            }
+            else
+            {
+                // Chân phụ chưa nối dây -> cấp từ Power Rail vào phần tử mới rồi nối thẳng vào chân đó
+                created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out);
+                string outPin = PlcPinSchema.GetPrimaryFlowOutputPin(created.Kind);
+                LadderGraphEditorService.ConnectPins(net, created.Id, outPin, leftPin.NodeId, leftPin.PinName);
+            }
+        }
+        // 3. Đang chọn chân BooleanFlow ra (Q, QU, QD, ENO...)
+        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Right } rightPin)
+        {
+            created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, rightPin.NodeId, rightPin.PinName);
+        }
+        // 4. Đang chọn một phần tử -> nối tiếp phía sau phần tử đó (hoặc sau Power Rail nếu rỗng)
+        else if (_selectedGraphNode is not null && graph.FindNode(_selectedGraphNode.Id) is not null)
+        {
+            string outPin = PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind);
+            var existingOut = graph.GetOutgoingConnections(_selectedGraphNode.Id, outPin).FirstOrDefault();
+            if (existingOut is not null && !PlcInstructionCatalog.IsOutputOrAction(_selectedGraphNode.Kind))
+            {
+                var newNode = LadderGraphEditorService.CreateNode(prog, kind);
+                created = LadderGraphEditorService.InsertNodeOnConnection(net, existingOut.Id, newNode);
+            }
+            else
+            {
+                created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, _selectedGraphNode.Id, outPin);
+            }
+        }
+        else
+        {
+            var lastNode = graph.Nodes.LastOrDefault(n => n.Kind != LadderElementKind.BranchJunction);
+            if (lastNode is not null && !PlcInstructionCatalog.IsOutputOrAction(lastNode.Kind))
+                created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, lastNode.Id, PlcPinSchema.GetPrimaryFlowOutputPin(lastNode.Kind));
+            else
+                created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out);
+        }
+
+        if (created is not null)
+        {
+            ClearGraphSubSelection();
+            _selectedGraphNode = created;
+        }
+
+        NotifyModified();
+        RebuildNetworksUi();
+        UpdateSelectionStatusBar();
+    }
+
+    private void OnOpenBranchClick(object? sender, RoutedEventArgs e)
+    {
+        if (_plc is null) return;
+        var prog = _plc.DraftProgram;
+        if (prog.Networks.Count == 0) return;
+        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, prog.Networks.Count - 1);
+        var net = prog.Networks[_selectedNetworkIndex];
+        var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+
+        PushUndoSnapshot();
+        _closingBranchSource = null;
+        CloseBranchBanner.IsVisible = false;
+
+        LadderGraphNode? newBranchNode = null;
+        if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
+        {
+            var conn = graph.Connections.FirstOrDefault(c => c.Id == _selectedConnectionId);
+            if (conn is not null)
+                newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, conn.FromNodeId, conn.FromPin);
+        }
+        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Right } rp)
+        {
+            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, rp.NodeId, rp.PinName);
+        }
+        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Left } lp)
+        {
+            var inc = graph.GetIncomingConnections(lp.NodeId, lp.PinName).FirstOrDefault();
+            string srcId = inc?.FromNodeId ?? LadderNetworkGraph.PowerRailNodeId;
+            string srcPin = inc?.FromPin ?? PlcPinNames.Out;
+            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, srcId, srcPin);
+        }
+        else if (_selectedGraphNode is not null && graph.FindNode(_selectedGraphNode.Id) is not null)
+        {
+            var branchContact = LadderGraphEditorService.CreateNode(prog, LadderElementKind.ContactNO);
+            newBranchNode = LadderGraphEditorService.OpenParallelBranchFromSourceOf(net, _selectedGraphNode.Id, null, branchContact);
+        }
+        else
+        {
+            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out);
+        }
+
+        if (newBranchNode is not null)
+        {
+            ClearGraphSubSelection();
+            _selectedGraphNode = newBranchNode;
+        }
+
+        NotifyModified();
+        RebuildNetworksUi();
+        UpdateSelectionStatusBar();
+    }
+
+    private void OnCloseBranchClick(object? sender, RoutedEventArgs e)
+    {
+        if (_plc is null) return;
+        var prog = _plc.DraftProgram;
+        if (prog.Networks.Count == 0) return;
+
+        if (_closingBranchSource is not null)
+        {
+            _closingBranchSource = null;
+            CloseBranchBanner.IsVisible = false;
+            RebuildNetworksUi();
+            return;
+        }
+
+        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, prog.Networks.Count - 1);
+        var net = prog.Networks[_selectedNetworkIndex];
+        var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+        var layout = LadderGraphLayoutEngine.ComputeLayout(graph, 560);
+
+        LadderOpenBranchAnchor? anchor = null;
+        if (_selectedGraphNode is not null)
+            anchor = layout.OpenBranches.FirstOrDefault(a => a.TailNodeId == _selectedGraphNode.Id);
+        anchor ??= layout.OpenBranches.FirstOrDefault();
+
+        if (anchor is null)
+        {
+            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
+                ? "Không có nhánh hở nào cần đóng trong Network hiện tại."
+                : "No open branch found to close in the selected network.";
+            return;
+        }
+
+        BeginCloseBranchTargeting(_selectedNetworkIndex, anchor.TailNodeId, anchor.TailPin);
+    }
+
+    private void BeginCloseBranchTargeting(int netIdx, string tailNodeId, string tailPin)
+    {
+        _selectedNetworkIndex = netIdx;
+        _closingBranchSource = (netIdx, tailNodeId, tailPin);
+        CloseBranchBanner.IsVisible = true;
+        RebuildNetworksUi();
+        UpdateSelectionStatusBar();
+    }
+
+    private void OnCancelCloseBranchClick(object? sender, RoutedEventArgs e)
+    {
+        _closingBranchSource = null;
+        CloseBranchBanner.IsVisible = false;
+        RebuildNetworksUi();
+        UpdateSelectionStatusBar();
+    }
+
+    private void CompleteCloseBranchTarget(int netIdx, string targetNodeId, string targetPin, bool isAfterOutputPin)
+    {
+        if (_plc is null || _closingBranchSource is not { } src) return;
+        if (src.NetIndex != netIdx) return;
+
+        var net = _plc.DraftProgram.Networks[netIdx];
+        PushUndoSnapshot();
+        bool ok = true;
+        try
+        {
+            if (isAfterOutputPin)
+                LadderGraphEditorService.CloseOpenBranchAfterOutputPin(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
+            else
+                LadderGraphEditorService.ConnectPins(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
+        }
+        catch (InvalidOperationException)
+        {
+            ok = false;
+        }
+
+        _closingBranchSource = null;
+        CloseBranchBanner.IsVisible = false;
+
+        if (ok)
+        {
+            NotifyModified();
+            RebuildNetworksUi();
+            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
+                ? "[OK] Đã đóng nhánh song song thành công."
+                : "[OK] Closed parallel branch.";
+        }
+        else
+        {
+            RebuildNetworksUi();
+            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
+                ? "[WARN] Không thể nối nhánh tại vị trí này (có thể gây vòng lặp)."
+                : "[WARN] Cannot close branch at this target (would create a cycle).";
+        }
+    }
+
+    private void OnDeleteSelectionClick(object? sender, RoutedEventArgs e)
+    {
+        if (_plc is null || _plc.DraftProgram.Networks.Count == 0) return;
+        _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1);
+        var net = _plc.DraftProgram.Networks[_selectedNetworkIndex];
+
+        if (_selectedGraphNode is not null)
+        {
+            PushUndoSnapshot();
+            LadderGraphEditorService.RemoveNode(net, _selectedGraphNode.Id);
+            ClearGraphSubSelection();
+            _selectedGraphNode = net.ResolveEffectiveGraph().Nodes.LastOrDefault();
+            NotifyModified();
+            RebuildNetworksUi();
+            UpdateSelectionStatusBar();
+        }
+        else if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
+        {
+            PushUndoSnapshot();
+            var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+            graph.Connections.RemoveAll(c => c.Id == _selectedConnectionId);
+            _selectedConnectionId = null;
+            NotifyModified();
+            RebuildNetworksUi();
+            UpdateSelectionStatusBar();
+        }
+    }
+
+    // =========================================================================
+    // KẾT XUẤT ĐỒ THỊ 2D CHUẨN SIEMENS TIA PORTAL (LADDERGRAPHLAYOUTENGINE)
+    // =========================================================================
 
     private void RebuildNetworksUi()
     {
         NetworksHost.Children.Clear();
+        _liveOnlineUpdaters.Clear();
         if (_plc is null) return;
 
+        var pal = GetPalette();
         bool live = _onlineMonitoring && _plc.IsPowered && _plc.CpuState == PlcCpuState.Run;
+        var nets = _plc.DraftProgram.Networks;
+        double minCanvasW = Math.Max(540, Bounds.Width - 44);
 
-        for (int idx = 0; idx < _plc.DraftProgram.Networks.Count; idx++)
+        for (int i = 0; i < nets.Count; i++)
         {
-            int capturedIdx = idx;
-            var nw = _plc.DraftProgram.Networks[idx];
-            bool isSel = idx == _selectedNetworkIndex;
+            int netIdx = i;
+            var net = nets[i];
+            var graph = net.ResolveEffectiveGraph();
+            bool isSelNet = netIdx == _selectedNetworkIndex;
 
             var card = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Background = ComponentRenderer.CreateSolid("#111827"),
-                BorderBrush = ComponentRenderer.CreateSolid(isSel ? "#38BDF8" : "#273449"),
-                BorderThickness = new Thickness(isSel ? 1.8 : 1.0),
-                Padding = new Thickness(12, 9)
+                CornerRadius = new CornerRadius(8),
+                Background = ComponentRenderer.CreateSolid(pal.CanvasBg),
+                BorderBrush = ComponentRenderer.CreateSolid(isSelNet ? pal.SelectionBlue : pal.CanvasBorder),
+                BorderThickness = new Thickness(isSelNet ? 1.8 : 1.0),
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
-            var vbox = new StackPanel { Spacing = 8 };
+            var vbox = new StackPanel { Spacing = 0 };
 
-            var hdr = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
-            var selectBtn = new Button
+            // 1. Header Network chuẩn TIA Portal: [▾] Network N: [Title sửa trực tiếp] [Nhân bản] [Xóa]
+            var hdrBar = new Border
             {
-                Content = $"NW {idx + 1}",
-                Height = 30,
-                Padding = new Thickness(10, 0),
-                CornerRadius = new CornerRadius(7),
-                FontSize = 11.5,
-                FontWeight = FontWeight.Bold,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid(isSel ? "#0284C7" : "#1E293B"),
-                Foreground = Brushes.White
+                Background = ComponentRenderer.CreateSolid(pal.CardHeaderBg),
+                CornerRadius = new CornerRadius(7, 7, 0, 0),
+                Padding = new Thickness(8, 5)
             };
-            selectBtn.Click += (_, _) => { _selectedNetworkIndex = capturedIdx; RebuildNetworksUi(); };
-            Grid.SetColumn(selectBtn, 0);
+            var hdrGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), ColumnSpacing = 6 };
 
-            var titleBox = new TextBlock
+            var btnCollapse = new Button
             {
-                Text = nw.Title,
-                FontSize = 12.5,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = ComponentRenderer.CreateSolid("#E2E8F0"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(titleBox, 1);
-
-            var delNwBtn = new Button
-            {
-                Content = AppIcon.FromResource("Icon.Trash", size: 15, foreground: Brushes.White),
-                Height = 30,
-                Width = 32,
+                Content = net.IsCollapsed ? "▸" : "▾",
+                Width = 28,
+                Height = 28,
                 Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(5),
+                FontSize = 13,
+                FontWeight = FontWeight.Bold,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#7F1D1D"),
-                Foreground = Brushes.White
+                Background = Brushes.Transparent,
+                Foreground = ComponentRenderer.CreateSolid(pal.CardHeaderFg)
             };
-            delNwBtn.Click += (_, _) =>
+            btnCollapse.Click += (_, _) =>
             {
-                if (_plc.DraftProgram.Networks.Count > 1)
+                net.IsCollapsed = !net.IsCollapsed;
+                RebuildNetworksUi();
+            };
+            Grid.SetColumn(btnCollapse, 0);
+
+            var nwBadge = new Button
+            {
+                Content = $"Network {netIdx + 1}:",
+                Height = 28,
+                Padding = new Thickness(8, 0),
+                CornerRadius = new CornerRadius(5),
+                FontSize = 12,
+                FontWeight = FontWeight.Bold,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = ComponentRenderer.CreateSolid(isSelNet ? "#0284C7" : (pal.IsLight ? "#CBD5E1" : "#334155")),
+                Foreground = ComponentRenderer.CreateSolid(isSelNet ? "#FFFFFF" : pal.CardHeaderFg)
+            };
+            nwBadge.Click += (_, _) =>
+            {
+                _selectedNetworkIndex = netIdx;
+                ClearGraphSubSelection();
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+            };
+            Grid.SetColumn(nwBadge, 1);
+
+            var tbTitle = new TextBox
+            {
+                Text = net.Title,
+                Watermark = "Tiêu đề Network...",
+                FontSize = 12,
+                FontWeight = FontWeight.SemiBold,
+                MinHeight = 28,
+                Padding = new Thickness(6, 3),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = ComponentRenderer.CreateSolid(pal.CardHeaderFg),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            tbTitle.GotFocus += (_, _) => _selectedNetworkIndex = netIdx;
+            tbTitle.LostFocus += (_, _) =>
+            {
+                string t = (tbTitle.Text ?? string.Empty).Trim();
+                if (t != net.Title)
                 {
-                    _plc.DraftProgram.Networks.RemoveAt(capturedIdx);
-                    _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1);
-                    _plc.HasPendingDownload = true;
-                    ProgramModified?.Invoke();
-                    RebuildNetworksUi();
+                    PushUndoSnapshot();
+                    net.Title = t;
+                    NotifyModified();
                 }
             };
-            Grid.SetColumn(delNwBtn, 2);
+            Grid.SetColumn(tbTitle, 2);
 
-            hdr.Children.Add(selectBtn);
-            hdr.Children.Add(titleBox);
-            hdr.Children.Add(delNwBtn);
-            vbox.Children.Add(hdr);
-
-            var rungScroll = new ScrollViewer
+            var btnDup = new Button
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+                Content = "⧉",
+                Width = 30,
+                Height = 28,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                FontSize = 13,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = ComponentRenderer.CreateSolid(pal.IsLight ? "#CBD5E1" : "#334155"),
+                Foreground = ComponentRenderer.CreateSolid(pal.CardHeaderFg)
             };
-            var rungRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-            rungRow.Children.Add(new Border
+            btnDup.Click += (_, _) =>
             {
-                Width = 4,
-                Height = 52,
-                CornerRadius = new CornerRadius(2),
-                Background = ComponentRenderer.CreateSolid(live ? "#22C55E" : "#38BDF8"),
-                Margin = new Thickness(0, 0, 4, 0)
-            });
+                PushUndoSnapshot();
+                var copy = net.Clone(regenerateIds: true);
+                nets.Insert(netIdx + 1, copy);
+                _selectedNetworkIndex = netIdx + 1;
+                ClearGraphSubSelection();
+                NotifyModified();
+                RebuildNetworksUi();
+            };
+            Grid.SetColumn(btnDup, 3);
 
-            BuildBranchUi(rungRow, nw.MainBranch, live);
-
-            if (nw.MainBranch.Nodes.Count == 0)
+            var btnDel = new Button
             {
-                rungRow.Children.Add(new TextBlock
+                Content = AppIcon.FromResource("Icon.Trash", size: 14, foreground: Brushes.White),
+                Width = 30,
+                Height = 28,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = ComponentRenderer.CreateSolid("#991B1B"),
+                Foreground = Brushes.White
+            };
+            btnDel.Click += (_, _) =>
+            {
+                if (nets.Count <= 1) return;
+                PushUndoSnapshot();
+                nets.RemoveAt(netIdx);
+                _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
+                ClearGraphSubSelection();
+                NotifyModified();
+                RebuildNetworksUi();
+            };
+            Grid.SetColumn(btnDel, 4);
+
+            hdrGrid.Children.Add(btnCollapse);
+            hdrGrid.Children.Add(nwBadge);
+            hdrGrid.Children.Add(tbTitle);
+            hdrGrid.Children.Add(btnDup);
+            hdrGrid.Children.Add(btnDel);
+            hdrBar.Child = hdrGrid;
+            vbox.Children.Add(hdrBar);
+
+            if (!net.IsCollapsed)
+            {
+                // 2. Ô Comment chuẩn TIA Portal
+                var cmtBorder = new Border
                 {
-                    Text = "-- (Chọn NW rồi chạm lệnh phía trên để chèn) --",
-                    FontSize = 11.5,
-                    Foreground = ComponentRenderer.CreateSolid("#64748B"),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(8, 0)
-                });
+                    Background = ComponentRenderer.CreateSolid(pal.CommentBg),
+                    BorderBrush = ComponentRenderer.CreateSolid(pal.CommentBorder),
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(10, 3)
+                };
+                var tbCmt = new TextBox
+                {
+                    Text = net.Comment,
+                    Watermark = "Comment",
+                    FontSize = 11,
+                    MinHeight = 24,
+                    Padding = new Thickness(2, 2),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#475569" : "#94A3B8")
+                };
+                tbCmt.LostFocus += (_, _) =>
+                {
+                    string c = (tbCmt.Text ?? string.Empty).Trim();
+                    if (c != net.Comment)
+                    {
+                        PushUndoSnapshot();
+                        net.Comment = c;
+                        NotifyModified();
+                    }
+                };
+                cmtBorder.Child = tbCmt;
+                vbox.Children.Add(cmtBorder);
+
+                // 3. Khung Canvas 2D cuộn ngang mượt mà cho mạch nhiều khối nối tầng
+                var layout = LadderGraphLayoutEngine.ComputeLayout(graph, minCanvasW);
+                var canvas = new Canvas
+                {
+                    Width = Math.Max(minCanvasW, layout.Width),
+                    Height = Math.Max(118, layout.Height),
+                    Background = ComponentRenderer.CreateSolid(pal.CanvasBg)
+                };
+
+                RenderNetworkGraphCanvas(canvas, netIdx, net, graph, layout, live, pal);
+
+                var hScroll = new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = canvas
+                };
+                vbox.Children.Add(hScroll);
             }
 
-            rungScroll.Content = rungRow;
-            vbox.Children.Add(rungScroll);
             card.Child = vbox;
             NetworksHost.Children.Add(card);
         }
     }
 
-    private void BuildBranchUi(StackPanel host, LadderBranch branch, bool live)
+    private void RenderNetworkGraphCanvas(
+        Canvas canvas,
+        int netIdx,
+        LadderNetwork net,
+        LadderNetworkGraph graph,
+        LadderNetworkLayout layout,
+        bool isOnline,
+        MobileTiaPalette pal)
     {
         if (_plc is null) return;
 
-        foreach (var node in branch.Nodes)
+        // 1. Thanh nguồn trái (Left Power Rail)
+        var railLine = new Line
         {
-            if (node.Kind == LadderElementKind.ParallelBlock && node.Branches is { Count: > 0 })
+            StartPoint = new Point(layout.RailX, layout.RailTopY),
+            EndPoint = new Point(layout.RailX, layout.RailBottomY),
+            StrokeThickness = 3.0,
+            Stroke = ComponentRenderer.CreateSolid(isOnline ? pal.WireOnlineTrue : pal.WireOffline)
+        };
+        canvas.Children.Add(railLine);
+        _liveOnlineUpdaters.Add(on =>
+            railLine.Stroke = ComponentRenderer.CreateSolid(on ? pal.WireOnlineTrue : pal.WireOffline));
+
+        // Nếu Network rỗng -> hiển thị nút chạm gợi ý chèn ngay từ thanh nguồn trái
+        if (graph.Nodes.Count == 0)
+        {
+            var emptyWire = new Line
             {
-                var parBorder = new Border
+                StartPoint = new Point(layout.RailX, 56),
+                EndPoint = new Point(layout.RailX + 180, 56),
+                StrokeThickness = 2.0,
+                Stroke = ComponentRenderer.CreateSolid(pal.WireOffline)
+            };
+            canvas.Children.Add(emptyWire);
+
+            var hintBtn = new Button
+            {
+                Content = "+ Chạm vào đây rồi chọn lệnh ở thanh dưới",
+                Height = 32,
+                Padding = new Thickness(12, 0),
+                CornerRadius = new CornerRadius(7),
+                FontSize = 11.5,
+                Background = ComponentRenderer.CreateSolid(pal.IsLight ? "#EFF6FF" : "#1E293B"),
+                Foreground = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                BorderBrush = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                BorderThickness = new Thickness(1)
+            };
+            hintBtn.Click += (_, _) =>
+            {
+                _selectedNetworkIndex = netIdx;
+                ClearGraphSubSelection();
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+            };
+            Canvas.SetLeft(hintBtn, layout.RailX + 26);
+            Canvas.SetTop(hintBtn, 40);
+            canvas.Children.Add(hintBtn);
+            return;
+        }
+
+        // 2. Các dây nối trực giao (Orthogonal Wires) — chạm chọn được (vùng hit 18px)
+        foreach (var wire in layout.Wires)
+        {
+            string connId = wire.Connection.Id;
+            bool isSelWire = _selectedConnectionId == connId && _selectedNetworkIndex == netIdx;
+            var pts = new Points();
+            foreach (var sp in wire.Points)
+                pts.Add(new Point(sp.X, sp.Y));
+
+            bool wireActive = isOnline && _plc.Runtime.LiveConnectionStates.TryGetValue(connId, out bool act) && act;
+
+            var visPoly = new Polyline
+            {
+                Points = pts,
+                StrokeThickness = isSelWire ? 3.2 : 2.1,
+                Stroke = ComponentRenderer.CreateSolid(
+                    isSelWire ? pal.SelectionBlue
+                    : (isOnline ? (wireActive ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline)),
+                StrokeDashArray = (!isSelWire && isOnline && !wireActive) ? DashedFalseArray : null
+            };
+            canvas.Children.Add(visPoly);
+
+            // Vùng chạm cảm ứng rộng 18px dọc theo dây
+            var hitPoly = new Polyline
+            {
+                Points = pts,
+                StrokeThickness = 18.0,
+                Stroke = Brushes.Transparent,
+                Cursor = new Cursor(StandardCursorType.Hand)
+            };
+            hitPoly.PointerPressed += (_, e) =>
+            {
+                e.Handled = true;
+                _selectedNetworkIndex = netIdx;
+                ClearGraphSubSelection();
+                _selectedConnectionId = connId;
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+            };
+            canvas.Children.Add(hitPoly);
+
+            // Con trỏ chọn trên dây (chấm tròn xanh +) để người dùng thấy rõ vị trí sẽ chèn lệnh
+            if (isSelWire)
+            {
+                var cursorDot = new Border
                 {
-                    BorderBrush = ComponentRenderer.CreateSolid("#475569"),
-                    BorderThickness = new Thickness(2, 0, 2, 0),
-                    Padding = new Thickness(4, 2),
-                    Margin = new Thickness(2, 0)
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(8),
+                    Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                    Child = new TextBlock
+                    {
+                        Text = "+",
+                        FontSize = 11,
+                        FontWeight = FontWeight.Bold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
                 };
-                var parStack = new StackPanel { Spacing = 4 };
-                foreach (var sub in node.Branches)
-                {
-                    var subRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    BuildBranchUi(subRow, sub, live);
-                    parStack.Children.Add(subRow);
-                }
-                parBorder.Child = parStack;
-                host.Children.Add(parBorder);
+                Canvas.SetLeft(cursorDot, wire.MidPoint.X - 8);
+                Canvas.SetTop(cursorDot, wire.MidPoint.Y - 8);
+                canvas.Children.Add(cursorDot);
+            }
+
+            _liveOnlineUpdaters.Add(on =>
+            {
+                if (_plc is null) return;
+                bool selNow = _selectedConnectionId == connId && _selectedNetworkIndex == netIdx;
+                if (selNow) return;
+                bool actNow = on && _plc.Runtime.LiveConnectionStates.TryGetValue(connId, out bool a) && a;
+                visPoly.Stroke = ComponentRenderer.CreateSolid(on ? (actNow ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline);
+                visPoly.StrokeDashArray = (on && !actNow) ? DashedFalseArray : null;
+            });
+        }
+
+        // 3. Các nút (BranchJunction, Contact/Coil, FunctionBox)
+        bool isClosingThisNet = _closingBranchSource is { } cbs && cbs.NetIndex == netIdx;
+        foreach (var nl in layout.Nodes)
+        {
+            if (nl.IsJunction || nl.Node.Kind == LadderElementKind.BranchJunction)
+            {
+                RenderJunctionNode(canvas, nl, isOnline, pal);
                 continue;
             }
 
-            bool pIn = live && _plc.Runtime.LiveNodePowerIn.TryGetValue(node.Id, out bool vi) && vi;
-            bool pOut = live && _plc.Runtime.LiveNodePowerOut.TryGetValue(node.Id, out bool vo) && vo;
-            _plc.Runtime.LiveNodeStatusText.TryGetValue(node.Id, out string? liveTxt);
+            if (!nl.IsInlineGlyph)
+                RenderFunctionBoxNode(canvas, netIdx, nl, isOnline, isClosingThisNet, pal);
+            else
+                RenderInlineNode(canvas, netIdx, nl, isOnline, isClosingThisNet, pal);
+        }
 
-            host.Children.Add(new Border
+        // 4. Biểu tượng mũi tên xanh Đóng nhánh (») ở cuối nhánh hở (giống Ảnh 5 & 6 TIA Portal)
+        foreach (var anchor in layout.OpenBranches)
+        {
+            var stub = new Line
             {
-                Width = 14,
-                Height = 2.5,
-                Background = ComponentRenderer.CreateSolid(pIn ? "#22C55E" : "#475569"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                StartPoint = new Point(anchor.X - 18, anchor.Y),
+                EndPoint = new Point(anchor.X, anchor.Y),
+                StrokeThickness = 2.0,
+                Stroke = ComponentRenderer.CreateSolid(pal.WireOffline)
+            };
+            canvas.Children.Add(stub);
 
-            var capturedBranch = branch;
-            var capturedNode = node;
-            var (glyph, accent) = FormatNodeGlyph(node);
-            var (abs, sym) = _plc.DraftProgram.FormatDisplayPair(node.Address, node.SymbolName);
-            string topLabel = !string.IsNullOrWhiteSpace(sym) ? sym : (!string.IsNullOrWhiteSpace(abs) ? abs : node.Param1);
-            string subLabel = !string.IsNullOrWhiteSpace(liveTxt) && live
-                ? liveTxt!
-                : (!string.IsNullOrWhiteSpace(node.OutputAddress) ? $"OUT: {node.OutputAddress}" : node.Param1);
-
-            var boxContent = new StackPanel { Spacing = 1, HorizontalAlignment = HorizontalAlignment.Center };
-            if (!string.IsNullOrWhiteSpace(topLabel))
+            bool isThisSrc = _closingBranchSource is { } c && c.NetIndex == netIdx && c.TailNodeId == anchor.TailNodeId;
+            var closeBtn = new Button
             {
-                boxContent.Children.Add(new TextBlock
-                {
-                    Text = topLabel,
-                    FontSize = 10,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = ComponentRenderer.CreateSolid("#93C5FD"),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-            }
-            boxContent.Children.Add(new TextBlock
-            {
-                Text = glyph,
+                Content = "»",
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
                 FontSize = 13,
                 FontWeight = FontWeight.Bold,
-                FontFamily = AppFonts.JetBrainsMono,
-                Foreground = ComponentRenderer.CreateSolid(pOut ? "#4ADE80" : accent),
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
-            if (!string.IsNullOrWhiteSpace(subLabel) && subLabel != topLabel)
-            {
-                boxContent.Children.Add(new TextBlock
-                {
-                    Text = subLabel,
-                    FontSize = 9.5,
-                    FontFamily = AppFonts.JetBrainsMono,
-                    Foreground = ComponentRenderer.CreateSolid(pOut ? "#86EFAC" : "#94A3B8"),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-            }
-
-            var nodeBtn = new Button
-            {
-                Content = boxContent,
-                MinWidth = 76,
-                Padding = new Thickness(9, 6),
-                CornerRadius = new CornerRadius(8),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid(pOut ? "#14532D" : "#182234"),
-                BorderBrush = ComponentRenderer.CreateSolid(pOut ? "#4ADE80" : "#334155"),
-                BorderThickness = new Thickness(pOut ? 1.8 : 1.0)
+                Background = ComponentRenderer.CreateSolid(isThisSrc ? "#F59E0B" : "#1D4ED8"),
+                Foreground = Brushes.White,
+                BorderBrush = ComponentRenderer.CreateSolid("#93C5FD"),
+                BorderThickness = new Thickness(1)
             };
-            nodeBtn.Click += (_, _) => OpenNodeEditor(capturedBranch, capturedNode);
-            host.Children.Add(nodeBtn);
-
-            host.Children.Add(new Border
+            closeBtn.Click += (_, _) =>
             {
-                Width = 14,
-                Height = 2.5,
-                Background = ComponentRenderer.CreateSolid(pOut ? "#22C55E" : "#475569"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                if (isThisSrc)
+                {
+                    _closingBranchSource = null;
+                    CloseBranchBanner.IsVisible = false;
+                    RebuildNetworksUi();
+                }
+                else
+                {
+                    BeginCloseBranchTargeting(netIdx, anchor.TailNodeId, anchor.TailPin);
+                }
+            };
+            Canvas.SetLeft(closeBtn, anchor.X - 2);
+            Canvas.SetTop(closeBtn, anchor.Y - 12);
+            canvas.Children.Add(closeBtn);
         }
     }
 
-    private static (string Glyph, string AccentHex) FormatNodeGlyph(LadderNode node) => node.Kind switch
-    {
-        LadderElementKind.ContactNO => ("-| |-", "#38BDF8"),
-        LadderElementKind.ContactNC => ("-|/|-", "#FB923C"),
-        LadderElementKind.CoilOut => ("-( )-", "#4ADE80"),
-        LadderElementKind.CoilSet => ("-(S)-", "#22C55E"),
-        LadderElementKind.CoilReset => ("-(R)-", "#EF4444"),
-        LadderElementKind.TimerTON => ("TON", "#D946EF"),
-        LadderElementKind.TimerTOF => ("TOF", "#C026D3"),
-        LadderElementKind.TimerTP => ("TP", "#E879F9"),
-        LadderElementKind.CounterCTU => ("CTU", "#F59E0B"),
-        LadderElementKind.CounterCTD => ("CTD", "#F97316"),
-        LadderElementKind.Move => ("MOV", "#38BDF8"),
-        LadderElementKind.MathAdd => ("ADD", "#60A5FA"),
-        LadderElementKind.MathSub => ("SUB", "#60A5FA"),
-        LadderElementKind.CmpEqual => ("==", "#FACC15"),
-        LadderElementKind.CmpNotEqual => ("<>", "#FACC15"),
-        LadderElementKind.CmpGreater => (">", "#FACC15"),
-        LadderElementKind.CmpLess => ("<", "#FACC15"),
-        _ => (PlcInstructionCatalog.Get(node.Kind)?.Symbol ?? node.Kind.ToString(), "#E2E8F0")
-    };
-
-    private void OpenNodeEditor(LadderBranch branch, LadderNode node)
+    private void RenderJunctionNode(Canvas canvas, LadderNodeLayout nl, bool isOnline, MobileTiaPalette pal)
     {
         if (_plc is null) return;
-        _editingBranch = branch;
-        _editingNode = node;
-
-        TxtNodeEditTitle.Text = $"{PlcInstructionCatalog.Get(node.Kind)?.Symbol ?? node.Kind.ToString()} - Edit";
-        TxtEditNodeAddr.Text = node.Address;
-        TxtEditNodeP1.Text = node.Param1;
-        TxtEditNodeP2.Text = node.Param2;
-        TxtEditNodeOut.Text = node.OutputAddress;
-
-        QuickTagChipsHost.Children.Clear();
-        foreach (var tag in _plc.DraftProgram.Tags)
+        string nodeId = nl.Node.Id;
+        bool active = isOnline && _plc.Runtime.LiveNodePowerOut.TryGetValue(nodeId, out bool v) && v;
+        var dot = new Ellipse
         {
-            string addr = tag.Address;
-            var chip = new Button
+            Width = 8,
+            Height = 8,
+            Fill = ComponentRenderer.CreateSolid(isOnline ? (active ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline)
+        };
+        Canvas.SetLeft(dot, nl.X + nl.Width * 0.5 - 4);
+        Canvas.SetTop(dot, nl.PrimaryFlowY - 4);
+        canvas.Children.Add(dot);
+
+        _liveOnlineUpdaters.Add(on =>
+        {
+            if (_plc is null) return;
+            bool a = on && _plc.Runtime.LiveNodePowerOut.TryGetValue(nodeId, out bool ov) && ov;
+            dot.Fill = ComponentRenderer.CreateSolid(on ? (a ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline);
+        });
+    }
+
+    private void RenderInlineNode(
+        Canvas canvas,
+        int netIdx,
+        LadderNodeLayout nl,
+        bool isOnline,
+        bool isClosingThisNet,
+        MobileTiaPalette pal)
+    {
+        if (_plc is null) return;
+        var node = nl.Node;
+        bool isSelected = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+        bool pOut = isOnline && _plc.Runtime.LiveNodePowerOut.TryGetValue(node.Id, out bool vo) && vo;
+
+        // Nhãn địa chỉ (%M0.0) & tên biến ("ON") phía trên tiếp điểm / cuộn dây
+        var (absAddr, symName) = _plc.DraftProgram.FormatDisplayPair(node.Operand, node.SymbolName);
+        var labelStack = new StackPanel
+        {
+            Width = Math.Max(nl.Width + 24, 98),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Spacing = 0
+        };
+        if (!string.IsNullOrWhiteSpace(absAddr))
+        {
+            labelStack.Children.Add(new TextBlock
             {
-                Content = $"{tag.Name} ({addr})",
-                Height = 28,
-                Padding = new Thickness(8, 0),
-                CornerRadius = new CornerRadius(6),
+                Text = absAddr,
                 FontSize = 10.5,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#1E293B"),
-                Foreground = ComponentRenderer.CreateSolid("#93C5FD")
+                FontWeight = FontWeight.Bold,
+                FontFamily = AppFonts.JetBrainsMono,
+                Foreground = ComponentRenderer.CreateSolid(pal.AddrTeal),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
+            });
+        }
+        if (!string.IsNullOrWhiteSpace(symName))
+        {
+            string cleanSym = PlcAddressHelper.StripQuotes(symName);
+            labelStack.Children.Add(new TextBlock
+            {
+                Text = $"\"{cleanSym}\"",
+                FontSize = 10,
+                Foreground = ComponentRenderer.CreateSolid(pal.SymbolFg),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
+            });
+        }
+        Canvas.SetLeft(labelStack, nl.X + nl.Width * 0.5 - labelStack.Width * 0.5);
+        Canvas.SetTop(labelStack, Math.Max(2, nl.PrimaryFlowY - 40));
+        canvas.Children.Add(labelStack);
+
+        // Khung tương tác cảm ứng cho ký hiệu tiếp điểm / cuộn dây
+        string glyph = FormatInlineGlyph(node.Kind);
+        var glyphBorder = new Border
+        {
+            Width = nl.Width,
+            Height = 32,
+            CornerRadius = new CornerRadius(5),
+            Background = ComponentRenderer.CreateSolid(isSelected
+                ? (pal.IsLight ? "#DBEAFE" : "#1E3A8A")
+                : pal.CanvasBg),
+            BorderBrush = ComponentRenderer.CreateSolid(isSelected ? pal.SelectionBlue : "Transparent"),
+            BorderThickness = new Thickness(isSelected ? 1.8 : 0),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        var glyphText = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = AppFonts.JetBrainsMono,
+            FontSize = 14,
+            FontWeight = FontWeight.Bold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ComponentRenderer.CreateSolid(
+                isOnline ? (pOut ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline)
+        };
+        glyphBorder.Child = glyphText;
+
+        glyphBorder.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            if (isSelected)
+            {
+                // Chạm lần 2 vào phần tử đang chọn -> mở Modal chỉnh sửa + Contact Switcher + Tag Picker
+                OpenGraphNodeEditor(node, "__OPERAND__");
+            }
+            else
+            {
+                _selectedNetworkIndex = netIdx;
+                ClearGraphSubSelection();
+                _selectedGraphNode = node;
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+            }
+        };
+
+        Canvas.SetLeft(glyphBorder, nl.X);
+        Canvas.SetTop(glyphBorder, nl.PrimaryFlowY - 16);
+        canvas.Children.Add(glyphBorder);
+
+        // Nút bút chì nhỏ khi đang chọn để người dùng chạm nhanh mở sửa / đổi loại tiếp điểm
+        if (isSelected)
+        {
+            var editChip = new Button
+            {
+                Content = LadderGraphEditorService.IsSwitchableContact(node.Kind) ? "▾ Sửa" : "✎ Sửa",
+                Height = 22,
+                Padding = new Thickness(6, 0),
+                CornerRadius = new CornerRadius(4),
+                FontSize = 10,
+                FontWeight = FontWeight.Bold,
+                Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                Foreground = Brushes.White
             };
-            chip.Click += (_, _) => TxtEditNodeAddr.Text = addr;
-            QuickTagChipsHost.Children.Add(chip);
+            editChip.Click += (_, _) => OpenGraphNodeEditor(node, "__OPERAND__");
+            Canvas.SetLeft(editChip, nl.X + nl.Width * 0.5 - 24);
+            Canvas.SetTop(editChip, nl.PrimaryFlowY + 18);
+            canvas.Children.Add(editChip);
         }
 
+        _liveOnlineUpdaters.Add(on =>
+        {
+            if (_plc is null) return;
+            bool outNow = on && _plc.Runtime.LiveNodePowerOut.TryGetValue(node.Id, out bool o) && o;
+            glyphText.Foreground = ComponentRenderer.CreateSolid(
+                on ? (outNow ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline);
+        });
+
+        // Điểm đích đóng nhánh khi đang ở chế độ Đóng nhánh
+        if (isClosingThisNet && _closingBranchSource is { } src && src.TailNodeId != node.Id)
+        {
+            foreach (var pin in nl.LeftPins.Concat(nl.RightPins))
+            {
+                if (pin.Category != PlcPinCategory.BooleanFlow) continue;
+                bool isRight = pin.Side == LadderPinVisualSide.Right;
+                AddCloseBranchDot(canvas, netIdx, node.Id, pin.PinName, pin.AnchorX, pin.AnchorY, isRight);
+            }
+        }
+    }
+
+    private void RenderFunctionBoxNode(
+        Canvas canvas,
+        int netIdx,
+        LadderNodeLayout nl,
+        bool isOnline,
+        bool isClosingThisNet,
+        MobileTiaPalette pal)
+    {
+        if (_plc is null) return;
+        var node = nl.Node;
+        var meta = PlcInstructionCatalog.Get(node.Kind);
+        bool isSelected = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+        string primaryOutPin = PlcPinSchema.GetPrimaryFlowOutputPin(node.Kind);
+        bool boxActive = isOnline && _plc.Runtime.GetLivePinState(node.Id, primaryOutPin);
+
+        // 1. Instance DB Header phía trên hộp (VD: T#0MS pill + %DB1 + "T1")
+        if (node.RequiresInstanceDb || !string.IsNullOrWhiteSpace(node.Operand))
+        {
+            var topStack = new StackPanel { Width = nl.Width + 24, Spacing = 1, HorizontalAlignment = HorizontalAlignment.Center };
+
+            // Pill giá trị live (VD: T#0MS / 0) phía trên %DB giống Ảnh 3 & 4 TIA Portal
+            var livePillText = new TextBlock
+            {
+                Text = GetTopOnlineBadgeText(node),
+                FontFamily = AppFonts.JetBrainsMono,
+                FontSize = 9.5,
+                FontWeight = FontWeight.Bold,
+                Foreground = ComponentRenderer.CreateSolid(pal.LiveBadgeFg),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var livePill = new Border
+            {
+                Background = ComponentRenderer.CreateSolid(pal.LiveBadgeBg),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                IsVisible = isOnline && !string.IsNullOrWhiteSpace(livePillText.Text),
+                Child = livePillText
+            };
+            topStack.Children.Add(livePill);
+
+            _liveOnlineUpdaters.Add(on =>
+            {
+                string txt = on ? GetTopOnlineBadgeText(node) : string.Empty;
+                livePillText.Text = txt;
+                livePill.IsVisible = on && !string.IsNullOrWhiteSpace(txt);
+            });
+
+            var (absDb, symDb) = _plc.DraftProgram.FormatDisplayPair(node.Operand, node.SymbolName);
+            if (!string.IsNullOrWhiteSpace(absDb))
+            {
+                topStack.Children.Add(new TextBlock
+                {
+                    Text = absDb,
+                    FontFamily = AppFonts.JetBrainsMono,
+                    FontSize = 10.5,
+                    FontWeight = FontWeight.Bold,
+                    Foreground = ComponentRenderer.CreateSolid(pal.AddrTeal),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
+            if (!string.IsNullOrWhiteSpace(symDb))
+            {
+                string cleanSymDb = PlcAddressHelper.StripQuotes(symDb);
+                topStack.Children.Add(new TextBlock
+                {
+                    Text = $"\"{cleanSymDb}\"",
+                    FontSize = 10,
+                    Foreground = ComponentRenderer.CreateSolid(pal.SymbolFg),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
+
+            topStack.PointerPressed += (_, e) =>
+            {
+                e.Handled = true;
+                OpenGraphNodeEditor(node, "__OPERAND__");
+            };
+            Canvas.SetLeft(topStack, nl.X - 12);
+            Canvas.SetTop(topStack, Math.Max(2, nl.Y - 46));
+            canvas.Children.Add(topStack);
+        }
+
+        // 2. Thân hộp đứng chuẩn TIA Portal (#D8DCE4 Light / #1E293B Dark)
+        var boxRect = new Rectangle
+        {
+            Width = nl.Width,
+            Height = nl.Height,
+            Fill = ComponentRenderer.CreateSolid(pal.BoxFill),
+            Stroke = ComponentRenderer.CreateSolid(
+                isSelected ? pal.SelectionBlue
+                : (isOnline ? (boxActive ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.BoxBorderOffline)),
+            StrokeThickness = isSelected ? 2.4 : (isOnline ? 1.8 : 1.3),
+            StrokeDashArray = (!isSelected && isOnline && !boxActive) ? DashedFalseArray : null,
+            RadiusX = 2,
+            RadiusY = 2
+        };
+        Canvas.SetLeft(boxRect, nl.X);
+        Canvas.SetTop(boxRect, nl.Y);
+        canvas.Children.Add(boxRect);
+
+        _liveOnlineUpdaters.Add(on =>
+        {
+            if (_plc is null) return;
+            bool selNow = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+            if (selNow) return;
+            bool actNow = on && _plc.Runtime.GetLivePinState(node.Id, primaryOutPin);
+            boxRect.Stroke = ComponentRenderer.CreateSolid(on ? (actNow ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.BoxBorderOffline);
+            boxRect.StrokeThickness = on ? 1.8 : 1.3;
+            boxRect.StrokeDashArray = (on && !actNow) ? DashedFalseArray : null;
+        });
+
+        // Header tên khối hàm (TON, MUL, CTU, RS, ADD...) + hộp con DataType (Time / Auto (DInt))
+        var hdrPanel = new Border
+        {
+            Width = nl.Width - 2,
+            Height = 36,
+            Background = ComponentRenderer.CreateSolid(pal.BoxHeaderFill),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        var hdrStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 1 };
+        hdrStack.Children.Add(new TextBlock
+        {
+            Text = meta?.BoxHeader ?? node.Kind.ToString(),
+            FontFamily = AppFonts.JetBrainsMono,
+            FontSize = 11.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = ComponentRenderer.CreateSolid(pal.BoxText),
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        string dtLabel = GetBoxSubHeaderTypeLabel(node);
+        if (!string.IsNullOrWhiteSpace(dtLabel))
+        {
+            hdrStack.Children.Add(new Border
+            {
+                BorderBrush = ComponentRenderer.CreateSolid(pal.BoxBorderOffline),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(5, 0),
+                CornerRadius = new CornerRadius(2),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = dtLabel,
+                    FontSize = 9.5,
+                    Foreground = ComponentRenderer.CreateSolid(pal.BoxText),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            });
+        }
+        hdrPanel.Child = hdrStack;
+        hdrPanel.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            if (isSelected)
+            {
+                OpenGraphNodeEditor(node, "__OPERAND__");
+            }
+            else
+            {
+                _selectedNetworkIndex = netIdx;
+                ClearGraphSubSelection();
+                _selectedGraphNode = node;
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+            }
+        };
+        Canvas.SetLeft(hdrPanel, nl.X + 1);
+        Canvas.SetTop(hdrPanel, nl.Y + 1);
+        canvas.Children.Add(hdrPanel);
+
+        // 3. Các chân trái / phải (BooleanFlow + ValueParameter với đoạn dây cam + nhãn giá trị ngoài hộp)
+        foreach (var pin in nl.LeftPins.Concat(nl.RightPins))
+        {
+            string pinName = pin.PinName;
+            bool isLeft = pin.Side == LadderPinVisualSide.Left;
+            bool isBoolFlow = pin.Category == PlcPinCategory.BooleanFlow;
+
+            // Tên chân bên trong hộp
+            var pinLbl = new TextBlock
+            {
+                Text = pinName,
+                FontFamily = AppFonts.JetBrainsMono,
+                FontSize = 10.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = ComponentRenderer.CreateSolid(pal.BoxText)
+            };
+            Canvas.SetLeft(pinLbl, isLeft ? nl.X + 5 : nl.X + nl.Width - Math.Max(22, pinName.Length * 7.2) - 4);
+            Canvas.SetTop(pinLbl, pin.AnchorY - 7.5);
+            canvas.Children.Add(pinLbl);
+
+            if (isBoolFlow)
+            {
+                bool isSelPin = _selectedPinTarget is { } pt &&
+                                pt.NodeId == node.Id &&
+                                pt.PinName == pinName &&
+                                _selectedNetworkIndex == netIdx;
+
+                // Cổng chạm cảm ứng chọn chân BooleanFlow (để nối tiếp điểm/nhánh vào R, S1, CU, CD, LD, IN, EN hoặc tách nhánh từ Q, QU, QD, ENO)
+                var portBtn = new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    Background = ComponentRenderer.CreateSolid(isSelPin ? pal.SelectionBlue : "Transparent"),
+                    BorderBrush = ComponentRenderer.CreateSolid(isSelPin ? "#FFFFFF" : (pal.IsLight ? "#64748B" : "#475569")),
+                    BorderThickness = new Thickness(isSelPin ? 2.0 : 1.0),
+                    Opacity = isSelPin ? 1.0 : 0.45,
+                    Cursor = new Cursor(StandardCursorType.Hand)
+                };
+                portBtn.PointerPressed += (_, e) =>
+                {
+                    e.Handled = true;
+                    _selectedNetworkIndex = netIdx;
+                    ClearGraphSubSelection();
+                    _selectedPinTarget = (node.Id, pinName, pin.Side);
+                    RebuildNetworksUi();
+                    UpdateSelectionStatusBar();
+                };
+                Canvas.SetLeft(portBtn, pin.AnchorX - 9);
+                Canvas.SetTop(portBtn, pin.AnchorY - 9);
+                canvas.Children.Add(portBtn);
+
+                // Điểm đóng nhánh khi đang bật chế độ Đóng nhánh
+                if (isClosingThisNet && _closingBranchSource is { } src && src.TailNodeId != node.Id)
+                {
+                    AddCloseBranchDot(canvas, netIdx, node.Id, pinName, pin.AnchorX, pin.AnchorY, isAfterOutputPin: !isLeft);
+                }
+            }
+            else
+            {
+                // Chân ValueParameter (PT, ET, PV, CV, IN1, IN2, OUT): đoạn dây cam + nhãn Tag/Hằng số + live badge
+                double stubLen = 14;
+                var stubLine = new Line
+                {
+                    StartPoint = new Point(isLeft ? pin.AnchorX - stubLen : pin.AnchorX, pin.AnchorY),
+                    EndPoint = new Point(isLeft ? pin.AnchorX : pin.AnchorX + stubLen, pin.AnchorY),
+                    StrokeThickness = 1.8,
+                    Stroke = ComponentRenderer.CreateSolid(pal.ParamStub)
+                };
+                canvas.Children.Add(stubLine);
+
+                string expr = node.GetPinExpression(pinName);
+                RenderExternalParamLabel(canvas, node, pinName, expr, isLeft, pin.AnchorX, pin.AnchorY, stubLen, isOnline, pal);
+            }
+        }
+    }
+
+    private void RenderExternalParamLabel(
+        Canvas canvas,
+        LadderGraphNode node,
+        string pinName,
+        string expr,
+        bool isLeft,
+        double anchorX,
+        double anchorY,
+        double stubLen,
+        bool isOnline,
+        MobileTiaPalette pal)
+    {
+        if (_plc is null) return;
+
+        bool isEmpty = string.IsNullOrWhiteSpace(expr) || expr == "...";
+        bool isLiteral = !isEmpty && OperandResolver.TryParseLiteral(expr, out _);
+        var (abs, sym) = !isEmpty && !isLiteral
+            ? _plc.DraftProgram.FormatDisplayPair(expr, node.Pins.TryGetValue(pinName, out var b) ? b.SymbolName : string.Empty)
+            : (string.Empty, string.Empty);
+
+        var stack = new StackPanel
+        {
+            Width = 104,
+            Spacing = 0,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+
+        // Live Value Pill phía trên chân tham số khi Online Monitoring (giống Ảnh 3 & 4 TIA Portal)
+        var liveTxt = new TextBlock
+        {
+            Text = isOnline ? FormatOnlinePinBadge(node, pinName, expr) : string.Empty,
+            FontFamily = AppFonts.JetBrainsMono,
+            FontSize = 9,
+            FontWeight = FontWeight.Bold,
+            Foreground = ComponentRenderer.CreateSolid(pal.LiveBadgeFg)
+        };
+        var liveBorder = new Border
+        {
+            Background = ComponentRenderer.CreateSolid(pal.LiveBadgeBg),
+            CornerRadius = new CornerRadius(2),
+            Padding = new Thickness(4, 0.5),
+            HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            IsVisible = isOnline && !string.IsNullOrWhiteSpace(liveTxt.Text),
+            Child = liveTxt
+        };
+        stack.Children.Add(liveBorder);
+
+        _liveOnlineUpdaters.Add(on =>
+        {
+            string val = on ? FormatOnlinePinBadge(node, pinName, expr) : string.Empty;
+            liveTxt.Text = val;
+            liveBorder.IsVisible = on && !string.IsNullOrWhiteSpace(val);
+        });
+
+        if (isEmpty)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = pinName is PlcPinNames.Et ? "T#0ms" : "...",
+                FontFamily = AppFonts.JetBrainsMono,
+                FontSize = 10,
+                Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#64748B" : "#94A3B8"),
+                HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            });
+        }
+        else if (isLiteral)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = expr,
+                FontFamily = AppFonts.JetBrainsMono,
+                FontSize = 10.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = ComponentRenderer.CreateSolid(pal.LiteralBlue),
+                HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            });
+        }
+        else
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(abs) ? expr : abs,
+                FontFamily = AppFonts.JetBrainsMono,
+                FontSize = 10,
+                FontWeight = FontWeight.Bold,
+                Foreground = ComponentRenderer.CreateSolid(pal.AddrTeal),
+                HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            });
+            if (!string.IsNullOrWhiteSpace(sym))
+            {
+                string cleanSym = PlcAddressHelper.StripQuotes(sym);
+                stack.Children.Add(new TextBlock
+                {
+                    Text = $"\"{cleanSym}\"",
+                    FontSize = 9.5,
+                    Foreground = ComponentRenderer.CreateSolid(pal.SymbolFg),
+                    HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
+                });
+            }
+        }
+
+        // Chạm vào chân tham số -> mở thẳng Modal Pin & Tag Picker focus đúng chân này!
+        stack.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            OpenGraphNodeEditor(node, pinName);
+        };
+
+        double leftPos = isLeft ? anchorX - stubLen - 108 : anchorX + stubLen + 4;
+        Canvas.SetLeft(stack, Math.Max(4, leftPos));
+        Canvas.SetTop(stack, anchorY - 12);
+        canvas.Children.Add(stack);
+    }
+
+    private void AddCloseBranchDot(
+        Canvas canvas,
+        int netIdx,
+        string targetNodeId,
+        string targetPin,
+        double x,
+        double y,
+        bool isAfterOutputPin)
+    {
+        var btn = new Button
+        {
+            Content = "●",
+            Width = 22,
+            Height = 22,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(11),
+            FontSize = 11,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = ComponentRenderer.CreateSolid("#2563EB"),
+            Foreground = Brushes.White,
+            BorderBrush = Brushes.White,
+            BorderThickness = new Thickness(1.5)
+        };
+        btn.Click += (_, _) => CompleteCloseBranchTarget(netIdx, targetNodeId, targetPin, isAfterOutputPin);
+        Canvas.SetLeft(btn, x - 11);
+        Canvas.SetTop(btn, y - 11);
+        canvas.Children.Add(btn);
+    }
+
+    private string GetBoxSubHeaderTypeLabel(LadderGraphNode node)
+    {
+        if (node.Kind is LadderElementKind.TimerTON or LadderElementKind.TimerTOF or LadderElementKind.TimerTP or LadderElementKind.TimerTONR)
+            return "Time";
+        if (node.Kind is LadderElementKind.CounterCTU or LadderElementKind.CounterCTD or LadderElementKind.CounterCTUD)
+            return string.IsNullOrWhiteSpace(node.DataType) ? "Int" : node.DataType;
+        if (PlcInstructionCatalog.SupportsDataTypeSelector(node.Kind))
+            return string.IsNullOrWhiteSpace(node.DataType) ? "Auto (DInt)" : $"Auto ({node.DataType})";
+        return string.Empty;
+    }
+
+    private string GetTopOnlineBadgeText(LadderGraphNode node)
+    {
+        if (_plc is null) return string.Empty;
+        if (_plc.Runtime.LiveNodeStatusText.TryGetValue(node.Id, out string? status) && !string.IsNullOrWhiteSpace(status))
+            return status.ToUpperInvariant();
+        return string.Empty;
+    }
+
+    private string FormatOnlinePinBadge(LadderGraphNode node, string pinName, string expr)
+    {
+        if (_plc is null) return string.Empty;
+        if (string.IsNullOrWhiteSpace(expr) || expr == "...")
+        {
+            if (pinName == PlcPinNames.Et && _plc.Runtime.LiveNodeStatusText.TryGetValue(node.Id, out string? et))
+                return et;
+            return string.Empty;
+        }
+        if (OperandResolver.TryParseLiteral(expr, out _))
+            return string.Empty;
+        return _plc.Runtime.FormatLiveValueForAddress(_plc.LoadedProgram, expr);
+    }
+
+    private static string FormatInlineGlyph(LadderElementKind kind) => kind switch
+    {
+        LadderElementKind.ContactNO => "-| |-",
+        LadderElementKind.ContactNC => "-|/|-",
+        LadderElementKind.EdgePositive => "-|P|-",
+        LadderElementKind.EdgeNegative => "-|N|-",
+        LadderElementKind.InvertRLO => "-|NOT|-",
+        LadderElementKind.CoilOut => "-( )-",
+        LadderElementKind.CoilNegate => "-(/)-",
+        LadderElementKind.CoilSet => "-(S)-",
+        LadderElementKind.CoilReset => "-(R)-",
+        LadderElementKind.CoilEdgePositive => "-(P)-",
+        LadderElementKind.CoilEdgeNegative => "-(N)-",
+        _ => PlcInstructionCatalog.Get(kind)?.Symbol ?? kind.ToString()
+    };
+
+    private void UpdateSelectionStatusBar()
+    {
+        if (_plc is null) return;
+        bool isVi = LocalizationManager.CurrentLanguage == "vi";
+        if (_closingBranchSource is not null)
+        {
+            TxtPlcStatusBar.Text = isVi
+                ? "Đang đóng nhánh: chạm vào chấm xanh trên chân bất kỳ (hoặc sau chân Q/ENO)."
+                : "Closing branch: tap a blue target dot on any input pin or after Q/ENO.";
+        }
+        else if (_selectedPinTarget is { } pt)
+        {
+            TxtPlcStatusBar.Text = isVi
+                ? $"Con trỏ chân: {pt.PinName} ({(pt.Side == LadderPinVisualSide.Left ? "Đầu vào" : "Đầu ra")}) — Chạm lệnh phía dưới để nối trực tiếp."
+                : $"Pin selected: {pt.PinName} — Tap an instruction below to connect.";
+        }
+        else if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
+        {
+            TxtPlcStatusBar.Text = isVi
+                ? "Đang chọn đoạn dây dẫn — Chạm lệnh để chèn giữa dây, bấm Mở nhánh hoặc Xóa."
+                : "Wire selected — Tap an instruction to insert on wire, Open Branch, or Delete.";
+        }
+        else if (_selectedGraphNode is not null)
+        {
+            var meta = PlcInstructionCatalog.Get(_selectedGraphNode.Kind);
+            TxtPlcStatusBar.Text = isVi
+                ? $"Đang chọn [{meta?.Symbol ?? _selectedGraphNode.Kind.ToString()}] {_selectedGraphNode.Operand} — Chạm lần nữa để sửa/gán Tag."
+                : $"Selected [{meta?.Symbol ?? _selectedGraphNode.Kind.ToString()}] {_selectedGraphNode.Operand} — Tap again to edit/pick Tag.";
+        }
+        else
+        {
+            TxtPlcStatusBar.Text = $"{_plc.DisplayName} — Network {_selectedNetworkIndex + 1}/{_plc.DraftProgram.Networks.Count} • {_plc.DraftProgram.Tags.Count} Tags";
+        }
+    }
+
+    // =========================================================================
+    // MODAL CHỈNH SỬA NODE, ĐỔI LOẠI TIẾP ĐIỂM & TAG PICKER ĐỘNG
+    // =========================================================================
+
+    /// <summary>
+    /// Mở trực tiếp bảng chọn Tag &amp; tham số cho một nút/chân cụ thể (hỗ trợ kiểm thử giao diện &amp; snapshot).
+    /// </summary>
+    public void OpenNodePinEditorById(string nodeId, string focusPinKey)
+    {
+        if (_plc is null) return;
+        for (int i = 0; i < _plc.DraftProgram.Networks.Count; i++)
+        {
+            var node = _plc.DraftProgram.Networks[i].ResolveEffectiveGraph().FindNode(nodeId);
+            if (node is not null)
+            {
+                _selectedNetworkIndex = i;
+                ClearGraphSubSelection();
+                _selectedGraphNode = node;
+                RebuildNetworksUi();
+                OpenGraphNodeEditor(node, focusPinKey);
+                return;
+            }
+        }
+    }
+
+    private void OpenGraphNodeEditor(LadderGraphNode node, string focusPinKey)
+    {
+        if (_plc is null) return;
+        _editingGraphNode = node;
+        _dynamicPinBoxes.Clear();
+        DynamicPinEditorsHost.Children.Clear();
+
+        var meta = PlcInstructionCatalog.Get(node.Kind);
+        TxtNodeEditTitle.Text = $"{meta?.BoxHeader ?? node.Kind.ToString()} ({meta?.Symbol ?? node.Kind.ToString()})";
+
+        // 1. Bộ chuyển đổi nhanh tiếp điểm tại chỗ (--||--, --|/|--, --|P|--, --|N|--) giống Ảnh 7
+        ContactSwitchChipsHost.Children.Clear();
+        bool isSwitchable = LadderGraphEditorService.IsSwitchableContact(node.Kind);
+        ContactSwitchRow.IsVisible = isSwitchable;
+        if (isSwitchable)
+        {
+            var contactOptions = new (LadderElementKind Kind, string Label)[]
+            {
+                (LadderElementKind.ContactNO, "--||--"),
+                (LadderElementKind.ContactNC, "--|/|--"),
+                (LadderElementKind.EdgePositive, "--|P|--"),
+                (LadderElementKind.EdgeNegative, "--|N|--")
+            };
+            foreach (var (cKind, cLbl) in contactOptions)
+            {
+                bool active = node.Kind == cKind;
+                var chip = new Button
+                {
+                    Content = cLbl,
+                    Height = 34,
+                    Padding = new Thickness(10, 0),
+                    CornerRadius = new CornerRadius(7),
+                    FontFamily = AppFonts.JetBrainsMono,
+                    FontSize = 12,
+                    FontWeight = FontWeight.Bold,
+                    Background = ComponentRenderer.CreateSolid(active ? "#0284C7" : "#1E293B"),
+                    Foreground = Brushes.White,
+                    BorderBrush = ComponentRenderer.CreateSolid(active ? "#38BDF8" : "#334155"),
+                    BorderThickness = new Thickness(1)
+                };
+                chip.Click += (_, _) =>
+                {
+                    if (_editingGraphNode is null) return;
+                    PushUndoSnapshot();
+                    LadderGraphEditorService.SwitchContactKind(_editingGraphNode, cKind);
+                    NotifyModified();
+                    OpenGraphNodeEditor(_editingGraphNode, "__OPERAND__");
+                    RebuildNetworksUi();
+                };
+                ContactSwitchChipsHost.Children.Add(chip);
+            }
+        }
+
+        // 2. DataType selector nếu khối hỗ trợ
+        bool hasDt = PlcInstructionCatalog.SupportsDataTypeSelector(node.Kind);
+        NodeDataTypeRow.IsVisible = hasDt;
+        if (hasDt)
+        {
+            CboEditDataType.Items.Clear();
+            var dts = PlcInstructionCatalog.GetSupportedDataTypesForInstruction(node.Kind);
+            foreach (string dt in dts) CboEditDataType.Items.Add(dt);
+            string curDt = string.IsNullOrWhiteSpace(node.DataType) ? dts[0] : node.DataType;
+            CboEditDataType.SelectedItem = dts.FirstOrDefault(x => x.Equals(curDt, StringComparison.OrdinalIgnoreCase)) ?? dts[0];
+        }
+
+        // 3. Trường Operand / Instance DB (nếu có)
+        if (!string.IsNullOrWhiteSpace(node.Operand) || meta?.AddrLabel is not null || node.RequiresInstanceDb)
+        {
+            string lbl = node.RequiresInstanceDb ? "Instance DB:" : $"{meta?.AddrLabel ?? "Address"}:";
+            AddDynamicPinRow("__OPERAND__", lbl, node.Operand, "%I0.0, %Q0.0, %M0.0, %DB1");
+        }
+
+        // 4. Toàn bộ chân ValueParameter từ PlcPinSchema (PT, ET, PV, CV, IN1, IN2, IN, OUT...)
+        foreach (var pin in PlcPinSchema.GetValueParameterPins(node.Kind))
+        {
+            string hint = pin.Name switch
+            {
+                PlcPinNames.Pt => "T#3s hoặc %MD12",
+                PlcPinNames.Pv => "5 hoặc %MW10",
+                _ => $"{pin.DefaultDataType} hoặc Tag (%MW/%MD)"
+            };
+            AddDynamicPinRow(pin.Name, $"{pin.Name} ({pin.DefaultDataType}):", node.GetPinExpression(pin.Name), hint);
+        }
+
+        // Chọn ô đang focus cho Tag Picker
+        _activePickerPinKey = _dynamicPinBoxes.ContainsKey(focusPinKey)
+            ? focusPinKey
+            : (_dynamicPinBoxes.Keys.FirstOrDefault() ?? "__OPERAND__");
+        HighlightActivePinBox();
+
+        // 5. Xây dựng Tag Picker chips từ PLC Tags + System/Clock + DB members + hằng số nhanh
+        BuildQuickTagAndConstChips();
+
         NodeEditorOverlay.IsVisible = true;
+    }
+
+    private void AddDynamicPinRow(string pinKey, string label, string currentValue, string watermark)
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("118,*"), ColumnSpacing = 8 };
+        var lbl = new TextBlock
+        {
+            Text = label,
+            FontSize = 11.5,
+            Foreground = ComponentRenderer.CreateSolid("#CBD5E1"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var tb = new TextBox
+        {
+            Text = currentValue,
+            Watermark = watermark,
+            FontFamily = AppFonts.JetBrainsMono,
+            FontSize = 12
+        };
+        tb.GotFocus += (_, _) =>
+        {
+            _activePickerPinKey = pinKey;
+            HighlightActivePinBox();
+        };
+        Grid.SetColumn(lbl, 0);
+        Grid.SetColumn(tb, 1);
+        row.Children.Add(lbl);
+        row.Children.Add(tb);
+        DynamicPinEditorsHost.Children.Add(row);
+        _dynamicPinBoxes[pinKey] = tb;
+    }
+
+    private void HighlightActivePinBox()
+    {
+        foreach (var (k, tb) in _dynamicPinBoxes)
+            tb.BorderBrush = ComponentRenderer.CreateSolid(k == _activePickerPinKey ? "#38BDF8" : "#334155");
+
+        string dispPin = _activePickerPinKey == "__OPERAND__" ? "Address / DB" : _activePickerPinKey;
+        TxtActivePinPickerHint.Text = LocalizationManager.CurrentLanguage == "vi"
+            ? $"Chạm Tag hoặc hằng số để điền vào [{dispPin}]:"
+            : $"Tap a Tag or constant to fill [{dispPin}]:";
+    }
+
+    private void BuildQuickTagAndConstChips()
+    {
+        QuickTagChipsHost.Children.Clear();
+        QuickConstChipsHost.Children.Clear();
+        if (_plc is null) return;
+
+        // Ưu tiên đẩy các Tag phù hợp kiểu chân đang chọn (VD: Time/DInt cho PT/ET) lên đầu danh sách Tag Picker!
+        bool preferTimeOrNumeric = _activePickerPinKey is PlcPinNames.Pt or PlcPinNames.Et or PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out;
+        var orderedTags = _plc.DraftProgram.Tags
+            .OrderByDescending(t => preferTimeOrNumeric
+                ? (t.DataType is "Time" or "DInt" or "Int" or "Word" or "Real" ? 1 : 0)
+                : (t.DataType == "Bool" ? 1 : 0))
+            .ToList();
+
+        foreach (var tag in orderedTags)
+        {
+            string addr = tag.Address;
+            string disp = string.IsNullOrWhiteSpace(tag.Name) ? addr : $"\"{tag.Name}\" ({addr})";
+            AddChipButton(QuickTagChipsHost, disp, "#1E293B", "#93C5FD", () => ApplyQuickPickerValue(addr));
+        }
+        // System & Clock Memory
+        foreach (var sys in _plc.DraftProgram.GetSystemAndClockTags())
+        {
+            string sym = $"\"{sys.Name}\"";
+            AddChipButton(QuickTagChipsHost, $"{sys.Name} ({sys.Address})", "#1E293B", "#FBBF24", () => ApplyQuickPickerValue(sym));
+        }
+
+        // Hằng số thông dụng (Time / Int / DInt / Bool)
+        foreach (string c in new[] { "T#1s", "T#3s", "T#5s", "T#10s", "1000", "5", "1", "0" })
+        {
+            string captured = c;
+            AddChipButton(QuickConstChipsHost, captured, "#172554", "#60A5FA", () => ApplyQuickPickerValue(captured));
+        }
+    }
+
+    private static void AddChipButton(StackPanel host, string text, string bgHex, string fgHex, Action onClick)
+    {
+        var chip = new Button
+        {
+            Content = new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                FontFamily = AppFonts.JetBrainsMono,
+                Foreground = ComponentRenderer.CreateSolid(fgHex),
+                VerticalAlignment = VerticalAlignment.Center
+            },
+            Height = 30,
+            Padding = new Thickness(9, 0),
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = ComponentRenderer.CreateSolid(bgHex),
+            BorderBrush = ComponentRenderer.CreateSolid("#334155"),
+            BorderThickness = new Thickness(1)
+        };
+        chip.Click += (_, _) => onClick();
+        host.Children.Add(chip);
+    }
+
+    private void ApplyQuickPickerValue(string value)
+    {
+        if (_dynamicPinBoxes.TryGetValue(_activePickerPinKey, out var tb))
+            tb.Text = value;
     }
 
     private void OnCloseNodeEditClick(object? sender, RoutedEventArgs e)
     {
         NodeEditorOverlay.IsVisible = false;
-        _editingBranch = null;
-        _editingNode = null;
+        _editingGraphNode = null;
     }
 
     private void OnSaveNodeEditClick(object? sender, RoutedEventArgs e)
     {
-        if (_plc is null || _editingNode is null) return;
-        _editingNode.Address = PlcAddressHelper.NormalizeAddress(TxtEditNodeAddr.Text);
-        _editingNode.Param1 = (TxtEditNodeP1.Text ?? string.Empty).Trim();
-        _editingNode.Param2 = (TxtEditNodeP2.Text ?? string.Empty).Trim();
-        _editingNode.OutputAddress = PlcAddressHelper.NormalizeAddress(TxtEditNodeOut.Text);
+        if (_plc is null || _editingGraphNode is null) return;
+        PushUndoSnapshot();
 
-        var matchTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
-            string.Equals(t.Address, _editingNode.Address, StringComparison.OrdinalIgnoreCase));
-        _editingNode.SymbolName = matchTag?.Name ?? string.Empty;
+        if (NodeDataTypeRow.IsVisible && CboEditDataType.SelectedItem is string dt)
+            _editingGraphNode.DataType = dt;
 
-        _plc.HasPendingDownload = true;
+        foreach (var (pinKey, tb) in _dynamicPinBoxes)
+        {
+            string raw = (tb.Text ?? string.Empty).Trim();
+            if (pinKey == "__OPERAND__")
+            {
+                string norm = PlcAddressHelper.NormalizeAddress(raw);
+                _editingGraphNode.Operand = norm;
+                var matchTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
+                    string.Equals(PlcProgramModel.NormalizeAddress(t.Address), norm, StringComparison.OrdinalIgnoreCase));
+                _editingGraphNode.SymbolName = matchTag?.Name ?? _editingGraphNode.SymbolName;
+            }
+            else
+            {
+                LadderGraphEditorService.SetPinBinding(_editingGraphNode, pinKey, raw, _plc.DraftProgram);
+            }
+        }
+
         NodeEditorOverlay.IsVisible = false;
-        ProgramModified?.Invoke();
+        _editingGraphNode = null;
+        NotifyModified();
         RebuildNetworksUi();
+        UpdateSelectionStatusBar();
     }
 
     private void OnDeleteNodeClick(object? sender, RoutedEventArgs e)
     {
-        if (_plc is null || _editingBranch is null || _editingNode is null) return;
-        _editingBranch.Nodes.Remove(_editingNode);
-        _plc.HasPendingDownload = true;
+        if (_plc is null || _editingGraphNode is null) return;
+        if (_plc.DraftProgram.Networks.Count == 0) return;
+
+        PushUndoSnapshot();
+        var net = _plc.DraftProgram.Networks[Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1)];
+        LadderGraphEditorService.RemoveNode(net, _editingGraphNode.Id);
+        if (_selectedGraphNode?.Id == _editingGraphNode.Id)
+            ClearGraphSubSelection();
+
         NodeEditorOverlay.IsVisible = false;
-        ProgramModified?.Invoke();
+        _editingGraphNode = null;
+        NotifyModified();
         RebuildNetworksUi();
+        UpdateSelectionStatusBar();
     }
 
     // =========================================================================
@@ -563,13 +2093,16 @@ public partial class PlcLadderView : UserControl
     private void OnAddTagClick(object? sender, RoutedEventArgs e)
     {
         if (_plc is null) return;
+        PushUndoSnapshot();
         string name = (TxtNewTagName.Text ?? string.Empty).Trim();
         string dt = (CboNewTagType.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Bool";
         string addr = PlcAddressHelper.NormalizeAddress(TxtNewTagAddr.Text);
 
         if (string.IsNullOrWhiteSpace(addr))
         {
-            string? lastAddr = _plc.DraftProgram.Tags.LastOrDefault()?.Address;
+            string? lastAddr = _plc.DraftProgram.Tags
+                .LastOrDefault(t => !PlcProgramModel.NormalizeAddress(t.Address).StartsWith("%DB", StringComparison.OrdinalIgnoreCase))
+                ?.Address;
             addr = string.IsNullOrWhiteSpace(lastAddr) ? "%M0.0" : PlcAddressHelper.ComputeNextAddress(lastAddr, dt);
         }
         if (string.IsNullOrWhiteSpace(name))
@@ -587,8 +2120,7 @@ public partial class PlcLadderView : UserControl
         TxtNewTagAddr.Text = PlcAddressHelper.ComputeNextAddress(addr, dt);
         TxtNewTagComment.Text = string.Empty;
 
-        _plc.HasPendingDownload = true;
-        ProgramModified?.Invoke();
+        NotifyModified();
         RebuildTagsUi();
     }
 
@@ -597,6 +2129,7 @@ public partial class PlcLadderView : UserControl
         TagsHost.Children.Clear();
         if (_plc is null) return;
 
+        var pal = GetPalette();
         bool live = _onlineMonitoring && _plc.IsPowered;
 
         for (int i = 0; i < _plc.DraftProgram.Tags.Count; i++)
@@ -607,15 +2140,15 @@ public partial class PlcLadderView : UserControl
 
             var row = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("150,95,70,100,*,Auto"),
+                ColumnDefinitions = new ColumnDefinitions("150,95,75,100,*,Auto"),
                 ColumnSpacing = 8
             };
 
-            row.Children.Add(MakeCell(tag.Name, "#F8FAFC", FontWeight.Bold, 0));
-            row.Children.Add(MakeCell(tag.Address, "#38BDF8", FontWeight.SemiBold, 1, mono: true));
-            row.Children.Add(MakeCell(tag.DataType, "#94A3B8", FontWeight.Normal, 2));
-            row.Children.Add(MakeCell(liveVal, live && liveVal == "TRUE" ? "#4ADE80" : "#FACC15", FontWeight.Bold, 3, mono: true));
-            row.Children.Add(MakeCell(tag.Comment, "#94A3B8", FontWeight.Normal, 4));
+            row.Children.Add(MakeCell(tag.Name, pal.IsLight ? "#111827" : "#F8FAFC", FontWeight.Bold, 0));
+            row.Children.Add(MakeCell(tag.Address, pal.AddrTeal, FontWeight.SemiBold, 1, mono: true));
+            row.Children.Add(MakeCell(tag.DataType, pal.IsLight ? "#475569" : "#94A3B8", FontWeight.Normal, 2));
+            row.Children.Add(MakeCell(liveVal, live && liveVal.StartsWith("TRUE") ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"), FontWeight.Bold, 3, mono: true));
+            row.Children.Add(MakeCell(tag.Comment, pal.IsLight ? "#64748B" : "#94A3B8", FontWeight.Normal, 4));
 
             var delBtn = new Button
             {
@@ -631,9 +2164,9 @@ public partial class PlcLadderView : UserControl
             };
             delBtn.Click += (_, _) =>
             {
+                PushUndoSnapshot();
                 _plc.DraftProgram.Tags.RemoveAt(capturedIdx);
-                _plc.HasPendingDownload = true;
-                ProgramModified?.Invoke();
+                NotifyModified();
                 RebuildTagsUi();
             };
             Grid.SetColumn(delBtn, 5);
@@ -642,8 +2175,8 @@ public partial class PlcLadderView : UserControl
             TagsHost.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Background = ComponentRenderer.CreateSolid("#111827"),
-                BorderBrush = ComponentRenderer.CreateSolid("#273449"),
+                Background = ComponentRenderer.CreateSolid(pal.CanvasBg),
+                BorderBrush = ComponentRenderer.CreateSolid(pal.CanvasBorder),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 7),
                 Child = row
@@ -723,10 +2256,15 @@ public partial class PlcLadderView : UserControl
         TxtBack.Text = isVi ? "Mạch đi dây" : "Wiring";
         TxtCompile.Text = isVi ? "Biên dịch" : "Compile";
         TxtDownload.Text = isVi ? "Nạp PLC" : "Download";
+        TxtOpenBranch.Text = isVi ? "⑂ Mở nhánh" : "⑂ Open Br";
+        TxtCloseBranch.Text = isVi ? "» Đóng nhánh" : "» Close Br";
+        TxtBlocksBtn.Text = isVi ? "Khối hàm..." : "Blocks...";
+        TxtDeleteSel.Text = isVi ? "Xóa" : "Delete";
         TxtAddTag.Text = isVi ? "Thêm Tag" : "Add Tag";
         TxtDelNode.Text = isVi ? "Xóa lệnh" : "Delete";
         TxtCancelNode.Text = isVi ? "Hủy" : "Cancel";
         TxtSaveNode.Text = isVi ? "Lưu" : "Save";
         TxtDiagTitle.Text = isVi ? "NHẬT KÝ BIÊN DỊCH (COMPILER DIAGNOSTICS)" : "COMPILER DIAGNOSTICS";
+        ApplyThemeChrome();
     }
 }

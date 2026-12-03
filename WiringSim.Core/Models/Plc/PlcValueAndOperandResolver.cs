@@ -735,29 +735,72 @@ public static partial class OperandResolver
         // 2. Thử phân giải địa chỉ tuyệt đối trực tiếp (%I0.0, %Q0.0:P, %MW2, %MW2.x3, %DB1.DBW0, %DB1.Q)
         if (TryResolveAbsolute(trimmed, out var absResult))
         {
-            if (absResult.IsValid && program is not null &&
-                program.IsAddressInSystemOrClockMemory(absResult.Area, absResult.ByteOffset, absResult.BitOffset, absResult.AccessSizeBytes))
+            if (absResult.IsValid && program is not null)
             {
-                string sysName = program.ResolveTagName(absResult.NormalizedText);
-                return new ResolvedOperand
+                if (program.IsAddressInSystemOrClockMemory(absResult.Area, absResult.ByteOffset, absResult.BitOffset, absResult.AccessSizeBytes))
                 {
-                    IsValid = true,
-                    RawText = absResult.RawText,
-                    NormalizedText = absResult.NormalizedText,
-                    Area = absResult.Area,
-                    IsImmediate = absResult.IsImmediate,
-                    ByteOffset = absResult.ByteOffset,
-                    BitOffset = absResult.BitOffset,
-                    AccessSizeBytes = absResult.AccessSizeBytes,
-                    SliceKind = absResult.SliceKind,
-                    SliceIndex = absResult.SliceIndex,
-                    InferredType = absResult.InferredType,
-                    IsReadable = absResult.IsReadable,
-                    IsWritable = false,
-                    ResolvedTagName = sysName,
-                    IsSystemOrClockBit = true,
-                    SystemClockKey = sysName
-                };
+                    string sysName = program.ResolveTagName(absResult.NormalizedText);
+                    return new ResolvedOperand
+                    {
+                        IsValid = true,
+                        RawText = absResult.RawText,
+                        NormalizedText = absResult.NormalizedText,
+                        Area = absResult.Area,
+                        IsImmediate = absResult.IsImmediate,
+                        ByteOffset = absResult.ByteOffset,
+                        BitOffset = absResult.BitOffset,
+                        AccessSizeBytes = absResult.AccessSizeBytes,
+                        SliceKind = absResult.SliceKind,
+                        SliceIndex = absResult.SliceIndex,
+                        InferredType = absResult.InferredType,
+                        IsReadable = absResult.IsReadable,
+                        IsWritable = false,
+                        ResolvedTagName = sysName,
+                        IsSystemOrClockBit = true,
+                        SystemClockKey = sysName
+                    };
+                }
+
+                // Tra cứu bảng Tags theo địa chỉ chuẩn hóa để kế thừa DataType & ResolvedTagName (chỉ khi không phải Slice Access)
+                if (absResult.SliceKind == PlcSliceKind.None && !absResult.IsDbInstance && absResult.Area != PlcMemoryArea.DbMember)
+                {
+                    string baseAddr = absResult.NormalizedText.EndsWith(":P", StringComparison.OrdinalIgnoreCase)
+                        ? absResult.NormalizedText[..^2]
+                        : absResult.NormalizedText;
+                    var matchedTag = FindTagByNormalizedAddress(program, baseAddr);
+                    if (matchedTag is not null)
+                    {
+                        PlcDataType resolvedDt = absResult.InferredType;
+                        if (PlcDataTypeHelper.TryParse(matchedTag.DataType, out var declaredDt) &&
+                            IsTagDataTypeCompatibleWithAccess(declaredDt, absResult.AccessSizeBytes))
+                        {
+                            if (declaredDt == PlcDataType.LReal && !IsLRealWithinBounds(absResult.Area, absResult.ByteOffset, out string lrRange))
+                                return ResolvedOperand.Invalid(trimmed, LocalizationManager.Format("Str.Plc.ErrAddrOutOfRange", trimmed, lrRange));
+                            resolvedDt = declaredDt;
+                        }
+
+                        return new ResolvedOperand
+                        {
+                            IsValid = true,
+                            RawText = absResult.RawText,
+                            NormalizedText = absResult.NormalizedText,
+                            Area = absResult.Area,
+                            IsImmediate = absResult.IsImmediate,
+                            ByteOffset = absResult.ByteOffset,
+                            BitOffset = absResult.BitOffset,
+                            AccessSizeBytes = absResult.AccessSizeBytes,
+                            DbNumber = absResult.DbNumber,
+                            DbMember = absResult.DbMember,
+                            IsDbInstance = absResult.IsDbInstance,
+                            SliceKind = absResult.SliceKind,
+                            SliceIndex = absResult.SliceIndex,
+                            InferredType = resolvedDt,
+                            IsReadable = absResult.IsReadable,
+                            IsWritable = absResult.IsWritable,
+                            ResolvedTagName = matchedTag.Name
+                        };
+                    }
+                }
             }
             return absResult;
         }
@@ -832,9 +875,17 @@ public static partial class OperandResolver
         {
             string cleanName = PlcAddressHelper.StripQuotes(symWork);
 
-            // 5A. System & Clock Memory (nếu đang bật)
-            var sysTag = program.GetSystemAndClockTags().FirstOrDefault(t =>
-                t.Name.Equals(cleanName, StringComparison.OrdinalIgnoreCase));
+            // 5A. System & Clock Memory (nếu đang bật — dùng danh sách cache không cấp phát rác)
+            PlcTagEntry? sysTag = null;
+            var sysTags = program.GetSystemAndClockTagsCached();
+            for (int i = 0; i < sysTags.Count; i++)
+            {
+                if (sysTags[i].Name.Equals(cleanName, StringComparison.OrdinalIgnoreCase))
+                {
+                    sysTag = sysTags[i];
+                    break;
+                }
+            }
             if (sysTag is not null)
             {
                 string addrToResolve = symbolicImm ? sysTag.Address + ":P" : sysTag.Address;
@@ -871,6 +922,11 @@ public static partial class OperandResolver
                     PlcDataType declaredDt = PlcDataTypeHelper.TryParse(tag.DataType, out var parsedDt)
                         ? parsedDt
                         : tagAbs.InferredType;
+                    if (tagAbs.IsValid && declaredDt == PlcDataType.LReal &&
+                        !IsLRealWithinBounds(tagAbs.Area, tagAbs.ByteOffset, out string lrRange))
+                    {
+                        return ResolvedOperand.Invalid(trimmed, LocalizationManager.Format("Str.Plc.ErrAddrOutOfRange", trimmed, lrRange));
+                    }
                     bool inSysClk = tagAbs.IsValid &&
                         program.IsAddressInSystemOrClockMemory(tagAbs.Area, tagAbs.ByteOffset, tagAbs.BitOffset, tagAbs.AccessSizeBytes);
 
@@ -927,6 +983,42 @@ public static partial class OperandResolver
             !string.IsNullOrWhiteSpace(t.Name) &&
             t.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(t.Address));
+
+    private static PlcTagEntry? FindTagByNormalizedAddress(PlcProgramModel program, string normalizedAddr) =>
+        program.Tags.FirstOrDefault(t =>
+            !string.IsNullOrWhiteSpace(t.Address) &&
+            PlcProgramModel.NormalizeAddress(t.Address).Equals(normalizedAddr, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsTagDataTypeCompatibleWithAccess(PlcDataType declaredDt, int accessSizeBytes) => accessSizeBytes switch
+    {
+        0 => declaredDt == PlcDataType.Bool,
+        1 => PlcDataTypeHelper.ByteSize(declaredDt) == 1,
+        2 => PlcDataTypeHelper.ByteSize(declaredDt) == 2,
+        4 => PlcDataTypeHelper.ByteSize(declaredDt) == 4 || declaredDt is PlcDataType.LReal or PlcDataType.String or PlcDataType.DTL,
+        _ => false
+    };
+
+    private static bool IsLRealWithinBounds(PlcMemoryArea area, int byteOffset, out string validRange)
+    {
+        switch (area)
+        {
+            case PlcMemoryArea.M:
+                validRange = $"%MD0–%MD{MaxMemoryBytes - 8}";
+                return byteOffset >= 0 && byteOffset + 8 <= MaxMemoryBytes;
+            case PlcMemoryArea.DB:
+                validRange = $"DBD0–DBD{MaxDbBytes - 8}";
+                return byteOffset >= 0 && byteOffset + 8 <= MaxDbBytes;
+            case PlcMemoryArea.I:
+                validRange = "%ID0–%ID64";
+                return byteOffset >= 0 && byteOffset + 8 <= 72;
+            case PlcMemoryArea.Q:
+                validRange = "%QD0–%QD12";
+                return byteOffset >= 0 && byteOffset + 8 <= 20;
+            default:
+                validRange = "%MD0–%MD192";
+                return false;
+        }
+    }
 
     private static ResolvedOperand BuildSlicedOperand(
         string rawText,
@@ -1419,21 +1511,29 @@ public static partial class PlcExpressionEvaluator
 
         public Parser(string src, IReadOnlyList<double> inputs, bool ignoreDomainErrors, bool integerDivision)
         {
-            _src = src.Replace(" ", "", StringComparison.Ordinal).Replace("\t", "", StringComparison.Ordinal).ToUpperInvariant();
+            _src = src.ToUpperInvariant();
             _inputs = inputs;
             _ignoreDomainErrors = ignoreDomainErrors;
             _integerDivision = integerDivision;
         }
 
+        private void SkipWhitespace()
+        {
+            while (_pos < _src.Length && char.IsWhiteSpace(_src[_pos]))
+                _pos++;
+        }
+
         public bool ParseRoot(out double val)
         {
             val = 0.0;
-            if (string.IsNullOrEmpty(_src))
+            SkipWhitespace();
+            if (_pos >= _src.Length)
             {
                 Error = LocalizationManager.Get("Str.Plc.CalcErrEmpty");
                 return false;
             }
             if (!ParseAddSub(out val)) return false;
+            SkipWhitespace();
             if (_pos != _src.Length)
             {
                 Error = LocalizationManager.Format("Str.Plc.CalcErrUnexpected", _src[_pos..]);
@@ -1445,8 +1545,11 @@ public static partial class PlcExpressionEvaluator
         private bool ParseAddSub(out double val)
         {
             if (!ParseMulDiv(out val)) return false;
-            while (_pos < _src.Length && (_src[_pos] is '+' or '-'))
+            while (true)
             {
+                SkipWhitespace();
+                if (_pos >= _src.Length || _src[_pos] is not ('+' or '-'))
+                    break;
                 char op = _src[_pos++];
                 if (!ParseMulDiv(out double rhs)) return false;
                 val = op == '+' ? val + rhs : val - rhs;
@@ -1456,19 +1559,28 @@ public static partial class PlcExpressionEvaluator
 
         private bool MatchKeywordOperator(string kw)
         {
+            SkipWhitespace();
             if (_pos + kw.Length > _src.Length) return false;
             if (!MemoryExtensions.Equals(_src.AsSpan(_pos, kw.Length), kw.AsSpan(), StringComparison.Ordinal))
                 return false;
-            // Đảm bảo ký tự ngay sau từ khóa không phải chữ cái thuộc định danh khác (trừ IN/số/ngoặc)
-            if (_pos + kw.Length < _src.Length && _src[_pos + kw.Length] == '_') return false;
+            // Đảm bảo ký tự ngay sau từ khóa không nối liền chữ cái/chữ số/gạch dưới của định danh khác
+            if (_pos + kw.Length < _src.Length)
+            {
+                char next = _src[_pos + kw.Length];
+                if (char.IsLetterOrDigit(next) || next == '_')
+                    return false;
+            }
             return true;
         }
 
         private bool ParseMulDiv(out double val)
         {
             if (!ParseUnary(out val)) return false;
-            while (_pos < _src.Length)
+            while (true)
             {
+                SkipWhitespace();
+                if (_pos >= _src.Length) break;
+
                 char op;
                 if (_src[_pos] is '*' or '/')
                 {
@@ -1494,8 +1606,9 @@ public static partial class PlcExpressionEvaluator
                 }
                 else if (op == '%')
                 {
-                    if (!_ignoreDomainErrors && rhs == 0.0) return false;
-                    val = rhs == 0.0 ? 0.0 : Math.Truncate(val) % Math.Truncate(rhs);
+                    double truncRhs = Math.Truncate(rhs);
+                    if (!_ignoreDomainErrors && truncRhs == 0.0) return false;
+                    val = truncRhs == 0.0 ? 0.0 : Math.Truncate(val) % truncRhs;
                 }
                 else
                 {
@@ -1507,6 +1620,7 @@ public static partial class PlcExpressionEvaluator
 
         private bool ParseUnary(out double val)
         {
+            SkipWhitespace();
             if (_pos < _src.Length && _src[_pos] == '+')
             {
                 _pos++;
@@ -1525,6 +1639,7 @@ public static partial class PlcExpressionEvaluator
         private bool ParsePower(out double val)
         {
             if (!ParsePrimary(out val)) return false;
+            SkipWhitespace();
             if (_pos + 1 < _src.Length && _src[_pos] == '*' && _src[_pos + 1] == '*')
             {
                 _pos += 2;
@@ -1539,6 +1654,7 @@ public static partial class PlcExpressionEvaluator
         private bool ParsePrimary(out double val)
         {
             val = 0.0;
+            SkipWhitespace();
             if (_pos >= _src.Length)
             {
                 Error = LocalizationManager.Get("Str.Plc.CalcErrSyntax");
@@ -1549,6 +1665,7 @@ public static partial class PlcExpressionEvaluator
             {
                 _pos++;
                 if (!ParseAddSub(out val)) return false;
+                SkipWhitespace();
                 if (_pos >= _src.Length || _src[_pos] != ')')
                 {
                     Error = LocalizationManager.Get("Str.Plc.CalcErrMissingParen");
@@ -1575,10 +1692,12 @@ public static partial class PlcExpressionEvaluator
                 }
 
                 // Hàm 1 tham số: FUNC(expr)
+                SkipWhitespace();
                 if (_pos < _src.Length && _src[_pos] == '(')
                 {
                     _pos++;
                     if (!ParseAddSub(out double arg)) return false;
+                    SkipWhitespace();
                     if (_pos >= _src.Length || _src[_pos] != ')')
                     {
                         Error = LocalizationManager.Get("Str.Plc.CalcErrMissingParen");

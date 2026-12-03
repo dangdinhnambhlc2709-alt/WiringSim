@@ -523,7 +523,9 @@ public sealed class LadderNode
 }
 
 /// <summary>
-/// Một Network (Mạng lệnh) trong chương trình OB1 chuẩn IEC 61131-3.
+/// Một Network (Mạng lệnh) trong chương trình OB1 chuẩn IEC 61131-3 / Siemens TIA Portal.
+/// - Schema v2.0 sử dụng đồ thị có hướng Graph (LadderNetworkGraph) làm nguồn sự thật chính.
+/// - MainBranch vẫn được giữ để tương thích ngược với tệp v1 cũ và lớp UI trước Giai đoạn 4.
 /// </summary>
 public sealed class LadderNetwork
 {
@@ -531,7 +533,30 @@ public sealed class LadderNetwork
     public string Title { get; set; } = "Network";
     public string Comment { get; set; } = string.Empty;
     public bool IsCollapsed { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LadderNetworkGraph? Graph { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LadderBranch MainBranch { get; set; } = new();
+
+    /// <summary>
+    /// Trả về đồ thị có hướng hiệu lực của Network:
+    /// - Ưu tiên Graph nếu đã tồn tại (kể cả khi người dùng vừa xóa hết phần tử trong Network -> không hồi sinh từ MainBranch cũ).
+    /// - Nếu Network chỉ có MainBranch (v1 cũ / Preset), tự động chuyển sang Graph và xóa trắng MainBranch để tránh hồi sinh.
+    /// </summary>
+    public LadderNetworkGraph ResolveEffectiveGraph()
+    {
+        if (Graph is not null)
+            return Graph;
+        if (MainBranch is { Nodes.Count: > 0 })
+        {
+            Graph = LadderGraphMigration.ConvertBranchToGraph(MainBranch);
+            MainBranch.Nodes.Clear();
+            return Graph;
+        }
+        return new LadderNetworkGraph();
+    }
 
     public LadderNetwork Clone(bool regenerateIds = false) => new()
     {
@@ -539,7 +564,8 @@ public sealed class LadderNetwork
         Title = Title,
         Comment = Comment,
         IsCollapsed = IsCollapsed,
-        MainBranch = MainBranch.Clone(regenerateIds)
+        Graph = Graph?.Clone(regenerateIds),
+        MainBranch = MainBranch?.Clone(regenerateIds) ?? new LadderBranch()
     };
 }
 
@@ -548,6 +574,7 @@ public sealed class LadderNetwork
 /// </summary>
 public sealed class PlcProgramModel
 {
+    public string SchemaVersion { get; set; } = LadderGraphMigration.CurrentSchemaVersion;
     public List<PlcTagEntry> Tags { get; set; } = new();
     public List<LadderNetwork> Networks { get; set; } = new();
 
@@ -607,9 +634,16 @@ public sealed class PlcProgramModel
         (7, "Clock_0.5Hz", 0.5)
     ];
 
-    public List<PlcTagEntry> GetSystemAndClockTags()
+    private List<PlcTagEntry>? _cachedSysClkTags;
+    private (bool EnSys, int SysByte, bool EnClk, int ClkByte) _cachedSysClkKey;
+
+    internal IReadOnlyList<PlcTagEntry> GetSystemAndClockTagsCached()
     {
-        var list = new List<PlcTagEntry>();
+        var key = (EnableSystemMemory, SystemMemoryByte, EnableClockMemory, ClockMemoryByte);
+        if (_cachedSysClkTags is not null && _cachedSysClkKey == key)
+            return _cachedSysClkTags;
+
+        var list = new List<PlcTagEntry>(12);
         if (EnableSystemMemory)
         {
             int sb = Math.Clamp(SystemMemoryByte, 0, OperandResolver.MaxMemoryBytes - 1);
@@ -643,7 +677,75 @@ public sealed class PlcProgramModel
                 });
             }
         }
+
+        _cachedSysClkKey = key;
+        _cachedSysClkTags = list;
         return list;
+    }
+
+    public List<PlcTagEntry> GetSystemAndClockTags() => new(GetSystemAndClockTagsCached());
+
+    /// <summary>
+    /// Tra cứu nhanh Tag theo tên không cấp phát bộ nhớ rác (dùng cho OperandResolver &amp; Runtime).
+    /// </summary>
+    public PlcTagEntry? FindTagByNameFast(string cleanName)
+    {
+        if (string.IsNullOrWhiteSpace(cleanName)) return null;
+        for (int i = 0; i < Tags.Count; i++)
+        {
+            if (Tags[i].Name.Equals(cleanName, StringComparison.OrdinalIgnoreCase))
+                return Tags[i];
+        }
+        var sys = GetSystemAndClockTagsCached();
+        for (int i = 0; i < sys.Count; i++)
+        {
+            if (sys[i].Name.Equals(cleanName, StringComparison.OrdinalIgnoreCase))
+                return sys[i];
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Tra cứu nhanh Tag theo địa chỉ tuyệt đối chuẩn hóa không cấp phát bộ nhớ rác.
+    /// </summary>
+    public PlcTagEntry? FindTagByAddressFast(string normalizedAddress)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedAddress)) return null;
+        for (int i = 0; i < Tags.Count; i++)
+        {
+            var t = Tags[i];
+            if (t.Address.Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase) ||
+                NormalizeAddress(t.Address).Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase))
+                return t;
+        }
+        var sys = GetSystemAndClockTagsCached();
+        for (int i = 0; i < sys.Count; i++)
+        {
+            if (sys[i].Address.Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase))
+                return sys[i];
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Tính dấu chữ ký nhanh (0-alloc) cho bảng Tags và cấu hình System/Clock Memory để phát hiện thay đổi cache tức thì.
+    /// </summary>
+    internal int ComputeTagAndSysClkSignature()
+    {
+        var hc = new HashCode();
+        hc.Add(EnableSystemMemory);
+        hc.Add(SystemMemoryByte);
+        hc.Add(EnableClockMemory);
+        hc.Add(ClockMemoryByte);
+        hc.Add(Tags.Count);
+        for (int i = 0; i < Tags.Count; i++)
+        {
+            var t = Tags[i];
+            hc.Add(t.Name, StringComparer.OrdinalIgnoreCase);
+            hc.Add(t.Address, StringComparer.OrdinalIgnoreCase);
+            hc.Add(t.DataType, StringComparer.OrdinalIgnoreCase);
+        }
+        return hc.ToHashCode();
     }
 
     public string ResolveTagName(string address, string explicitSymbol = "")
@@ -661,9 +763,12 @@ public sealed class PlcProgramModel
         if (tag is not null && !string.IsNullOrWhiteSpace(tag.Name))
             return tag.Name;
 
-        var sysTag = GetSystemAndClockTags().FirstOrDefault(t => NormalizeAddress(t.Address).Equals(lookupAddr, StringComparison.OrdinalIgnoreCase));
-        if (sysTag is not null)
-            return sysTag.Name;
+        var sysTags = GetSystemAndClockTagsCached();
+        for (int i = 0; i < sysTags.Count; i++)
+        {
+            if (sysTags[i].Address.Equals(lookupAddr, StringComparison.OrdinalIgnoreCase))
+                return sysTags[i].Name;
+        }
 
         // Hỗ trợ ngược %DB2.Q -> tra tên DB2 ("T1")
         if (lookupAddr.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && lookupAddr.Contains('.'))
@@ -877,7 +982,34 @@ public sealed class PlcProgramModel
             }
         }
 
-        foreach (var net in EnumerateAllNetworks()) WalkBranch(net.MainBranch);
+        void WalkGraph(LadderNetworkGraph? graph)
+        {
+            if (graph is null) return;
+            foreach (var gn in graph.Nodes)
+            {
+                if (PlcAddressHelper.StripQuotes(gn.SymbolName).Equals(oldClean, StringComparison.OrdinalIgnoreCase))
+                {
+                    gn.SymbolName = newClean;
+                    updated++;
+                }
+                gn.Operand = RewriteOperand(gn.Operand);
+                foreach (var kv in gn.Pins)
+                {
+                    if (PlcAddressHelper.StripQuotes(kv.Value.SymbolName).Equals(oldClean, StringComparison.OrdinalIgnoreCase))
+                    {
+                        kv.Value.SymbolName = newClean;
+                        updated++;
+                    }
+                    kv.Value.Expression = RewriteOperand(kv.Value.Expression);
+                }
+            }
+        }
+
+        foreach (var net in EnumerateAllNetworks())
+        {
+            if (net.MainBranch is not null) WalkBranch(net.MainBranch);
+            WalkGraph(net.Graph);
+        }
         foreach (var w in WatchEntries) w.Expression = RewriteOperand(w.Expression);
         foreach (var f in ForceEntries) f.Address = RewriteOperand(f.Address);
         return updated;
@@ -992,7 +1124,33 @@ public sealed class PlcProgramModel
             }
         }
 
-        foreach (var net in EnumerateAllNetworks()) ScanBranch(net.MainBranch);
+        void ScanGraph(LadderNetworkGraph? graph)
+        {
+            if (graph is null) return;
+            foreach (var gn in graph.Nodes)
+            {
+                if (!gn.RequiresInstanceDb) continue;
+                string norm = NormalizeAddress(gn.Operand);
+                if (norm.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && !norm.Contains('.') && seen.Add(norm))
+                {
+                    string fallbackName = !string.IsNullOrWhiteSpace(gn.SymbolName)
+                        ? PlcAddressHelper.StripQuotes(gn.SymbolName)
+                        : norm.TrimStart('%');
+                    result.Add(new PlcTagEntry
+                    {
+                        Name = fallbackName,
+                        Address = norm,
+                        DataType = PlcPinSchema.GetInstanceDbDataType(gn.Kind)
+                    });
+                }
+            }
+        }
+
+        foreach (var net in EnumerateAllNetworks())
+        {
+            if (net.MainBranch is not null) ScanBranch(net.MainBranch);
+            ScanGraph(net.Graph);
+        }
         return result;
     }
 
@@ -1016,7 +1174,23 @@ public sealed class PlcProgramModel
             }
         }
 
-        foreach (var net in EnumerateAllNetworks()) Scan(net.MainBranch);
+        void ScanGraphDbs(LadderNetworkGraph? graph)
+        {
+            if (graph is null) return;
+            foreach (var gn in graph.Nodes)
+            {
+                if (!gn.RequiresInstanceDb) continue;
+                string a = NormalizeAddress(gn.Operand);
+                if (a.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && int.TryParse(a[3..], out int num))
+                    used.Add(num);
+            }
+        }
+
+        foreach (var net in EnumerateAllNetworks())
+        {
+            if (net.MainBranch is not null) Scan(net.MainBranch);
+            ScanGraphDbs(net.Graph);
+        }
         foreach (var tag in Tags)
         {
             string a = NormalizeAddress(tag.Address);
@@ -1066,6 +1240,7 @@ public sealed class PlcProgramModel
 
     public PlcProgramModel Clone() => new()
     {
+        SchemaVersion = SchemaVersion,
         Tags = Tags.Select(t => t.Clone()).ToList(),
         Networks = Networks.Select(n => n.Clone()).ToList(),
         AdditionalBlocks = AdditionalBlocks.Select(b => b.Clone()).ToList(),

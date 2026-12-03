@@ -103,6 +103,7 @@ public sealed class PlcHscChannelState
     public int ReferenceValue { get; set; } = 100;
     public int Direction { get; set; } = 1; // +1 = Up, -1 = Down
     public bool PrevInputState { get; set; }
+    public bool PrevEn { get; set; }
     public bool ReferenceReached { get; set; }
     public int StatusWord { get; set; }
 }
@@ -124,6 +125,7 @@ public sealed class PlcPidCompactState
     public double Td { get; set; } = 0.0;     // Derivative time (s)
     public double IntegralTerm { get; set; }
     public double PrevError { get; set; }
+    public bool WasActive { get; set; }
     public double OutputMin { get; set; } = 0.0;
     public double OutputMax { get; set; } = 100.0;
     public uint ErrorBits { get; set; }
@@ -386,14 +388,14 @@ public sealed class PlcModbusNetworkContext
 
 /// <summary>
 /// Bộ xuất / nhập chương trình PLC dạng văn bản có cấu trúc dễ đọc (Structured Document — .plctxt),
-/// hỗ trợ lưu trữ Git / kiểm soát phiên bản toàn bộ Tags, Blocks (OB1, OB100, FC, FB), Networks và Force Table.
+/// hỗ trợ lưu trữ Git / kiểm soát phiên bản toàn bộ Tags, Blocks (OB1, OB100, FC, FB), Networks (V2 Graph + tương thích ngược V1) và Force Table.
 /// </summary>
 public static class PlcStructuredTextSerializer
 {
     public static string ExportToText(PlcProgramModel program)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("PLC_PROGRAM_TEXT V1");
+        sb.AppendLine("PLC_PROGRAM_TEXT V2");
         sb.AppendLine($"CONFIG SystemMemory={program.EnableSystemMemory}:{program.SystemMemoryByte} ClockMemory={program.EnableClockMemory}:{program.ClockMemoryByte} WatchdogMs={program.MaxCycleTimeMs} StopOutput={program.StopOutputMode}");
         sb.AppendLine();
 
@@ -414,7 +416,7 @@ public static class PlcStructuredTextSerializer
             sb.AppendLine();
         }
 
-        // Xuất OB1 chính + toàn bộ các khối bổ sung (OB100, FC, FB)
+        // Xuất OB1 chính + toàn bộ các khối bổ sung (OB100, FC, FB) theo Graph V2
         WriteBlock(sb, new PlcCodeBlock
         {
             Name = "Main",
@@ -431,48 +433,57 @@ public static class PlcStructuredTextSerializer
 
     private static void WriteBlock(StringBuilder sb, PlcCodeBlock blk)
     {
-        sb.AppendLine($"BEGIN_BLOCK {blk.Kind} {blk.Number} \"{Escape(blk.Name)}\"");
+        string commentAttr = !string.IsNullOrEmpty(blk.Comment) ? $" Comment=\"{Escape(blk.Comment)}\"" : string.Empty;
+        sb.AppendLine($"BEGIN_BLOCK {blk.Kind} {blk.Number} \"{Escape(blk.Name)}\"{commentAttr}");
         for (int i = 0; i < blk.Networks.Count; i++)
         {
             var net = blk.Networks[i];
             sb.AppendLine($"  BEGIN_NETWORK \"{Escape(net.Title)}\"");
-            WriteBranch(sb, net.MainBranch, "    ");
+            if (!string.IsNullOrEmpty(net.Comment))
+                sb.AppendLine($"    COMMENT \"{Escape(net.Comment)}\"");
+            WriteGraph(sb, net.ResolveEffectiveGraph(), "    ");
             sb.AppendLine("  END_NETWORK");
         }
         sb.AppendLine("END_BLOCK");
         sb.AppendLine();
     }
 
-    private static void WriteBranch(StringBuilder sb, LadderBranch branch, string indent)
+    private static void WriteGraph(StringBuilder sb, LadderNetworkGraph graph, string indent)
     {
-        foreach (var n in branch.Nodes)
+        sb.AppendLine($"{indent}BEGIN_GRAPH");
+        foreach (var n in graph.Nodes)
         {
-            if (n.Kind == LadderElementKind.ParallelBlock && n.Branches is not null)
+            var fields = new List<string>
             {
-                sb.AppendLine($"{indent}BEGIN_PARALLEL");
-                foreach (var sub in n.Branches)
+                $"GNODE {n.Kind}",
+                $"Id=\"{Escape(n.Id)}\"",
+                $"Row={n.LayoutRow}",
+                $"Col={n.LayoutColumn}"
+            };
+            if (!string.IsNullOrEmpty(n.Operand)) fields.Add($"Op=\"{Escape(n.Operand)}\"");
+            if (!string.IsNullOrEmpty(n.SymbolName)) fields.Add($"Sym=\"{Escape(n.SymbolName)}\"");
+            if (!string.IsNullOrEmpty(n.DataType)) fields.Add($"Type=\"{Escape(n.DataType)}\"");
+            if (!string.IsNullOrEmpty(n.Expression)) fields.Add($"Expr=\"{Escape(n.Expression)}\"");
+            sb.AppendLine($"{indent}  {string.Join(" ", fields)}");
+
+            foreach (var kv in n.Pins.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var pFields = new List<string>
                 {
-                    sb.AppendLine($"{indent}  BEGIN_BRANCH");
-                    WriteBranch(sb, sub, indent + "    ");
-                    sb.AppendLine($"{indent}  END_BRANCH");
-                }
-                sb.AppendLine($"{indent}END_PARALLEL");
-            }
-            else
-            {
-                var fields = new List<string> { $"NODE {n.Kind}" };
-                if (!string.IsNullOrEmpty(n.Address)) fields.Add($"Addr=\"{Escape(n.Address)}\"");
-                if (!string.IsNullOrEmpty(n.SymbolName)) fields.Add($"Sym=\"{Escape(n.SymbolName)}\"");
-                if (!string.IsNullOrEmpty(n.DataType)) fields.Add($"Type=\"{Escape(n.DataType)}\"");
-                if (!string.IsNullOrEmpty(n.Param1)) fields.Add($"P1=\"{Escape(n.Param1)}\"");
-                if (!string.IsNullOrEmpty(n.Param2)) fields.Add($"P2=\"{Escape(n.Param2)}\"");
-                if (!string.IsNullOrEmpty(n.ExtraParam)) fields.Add($"Ex=\"{Escape(n.ExtraParam)}\"");
-                if (!string.IsNullOrEmpty(n.OutputAddress)) fields.Add($"Out=\"{Escape(n.OutputAddress)}\"");
-                if (n.ExtraInputs is { Count: > 0 }) fields.Add($"ExIn=\"{Escape(string.Join(";", n.ExtraInputs))}\"");
-                if (n.ExtraOutputs is { Count: > 0 }) fields.Add($"ExOut=\"{Escape(string.Join(";", n.ExtraOutputs))}\"");
-                sb.AppendLine(indent + string.Join(" ", fields));
+                    $"GPIN \"{Escape(n.Id)}\" \"{Escape(kv.Key)}\""
+                };
+                if (!string.IsNullOrEmpty(kv.Value.Expression)) pFields.Add($"Expr=\"{Escape(kv.Value.Expression)}\"");
+                if (!string.IsNullOrEmpty(kv.Value.SymbolName)) pFields.Add($"Sym=\"{Escape(kv.Value.SymbolName)}\"");
+                if (kv.Value.Negated) pFields.Add("Neg=True");
+                sb.AppendLine($"{indent}    {string.Join(" ", pFields)}");
             }
         }
+
+        foreach (var c in graph.Connections)
+        {
+            sb.AppendLine($"{indent}  GCONN Id=\"{Escape(c.Id)}\" From=\"{Escape(c.FromNodeId)}\" FromPin=\"{Escape(c.FromPin)}\" To=\"{Escape(c.ToNodeId)}\" ToPin=\"{Escape(c.ToPin)}\"");
+        }
+        sb.AppendLine($"{indent}END_GRAPH");
     }
 
     public static bool TryImportFromText(string text, out PlcProgramModel program, out string error)
@@ -488,16 +499,26 @@ public static class PlcStructuredTextSerializer
         var lines = text.Replace("\r\n", "\n").Split('\n');
         bool inTags = false;
         bool inForce = false;
+        bool inGraph = false;
+        bool sawGraphV2 = false;
         PlcCodeBlock? currentBlock = null;
         LadderNetwork? currentNet = null;
         var branchStack = new Stack<LadderBranch>();
         var parallelStack = new Stack<LadderNode>();
+        var graphNodesById = new Dictionary<string, LadderGraphNode>(StringComparer.OrdinalIgnoreCase);
 
         for (int lineNo = 0; lineNo < lines.Length; lineNo++)
         {
             string line = lines[lineNo].Trim();
-            if (string.IsNullOrEmpty(line) || line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith("PLC_PROGRAM_TEXT", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(line) || line.StartsWith("//", StringComparison.Ordinal))
                 continue;
+
+            if (line.StartsWith("PLC_PROGRAM_TEXT", StringComparison.OrdinalIgnoreCase))
+            {
+                if (line.Contains("V2", StringComparison.OrdinalIgnoreCase))
+                    sawGraphV2 = true;
+                continue;
+            }
 
             if (line.StartsWith("CONFIG ", StringComparison.OrdinalIgnoreCase))
             {
@@ -590,6 +611,11 @@ public static class PlcStructuredTextSerializer
                     return false;
                 }
                 currentBlock = new PlcCodeBlock { Kind = bk, Number = bNum, Name = Unescape(tokens[2]) };
+                foreach (string t in tokens.Skip(3))
+                {
+                    if (t.StartsWith("Comment=", StringComparison.OrdinalIgnoreCase))
+                        currentBlock.Comment = Unescape(TrimQuotes(t[8..]));
+                }
                 continue;
             }
 
@@ -610,6 +636,8 @@ public static class PlcStructuredTextSerializer
             {
                 string title = line.Length > 13 ? Unescape(TrimQuotes(line[13..].Trim())) : "Network";
                 currentNet = new LadderNetwork { Title = title };
+                inGraph = false;
+                graphNodesById.Clear();
                 branchStack.Clear();
                 parallelStack.Clear();
                 branchStack.Push(currentNet.MainBranch);
@@ -624,11 +652,121 @@ public static class PlcStructuredTextSerializer
                     else program.Networks.Add(currentNet);
                     currentNet = null;
                 }
+                inGraph = false;
+                graphNodesById.Clear();
                 branchStack.Clear();
                 parallelStack.Clear();
                 continue;
             }
 
+            if (currentNet is not null && line.StartsWith("COMMENT ", StringComparison.OrdinalIgnoreCase))
+            {
+                currentNet.Comment = Unescape(TrimQuotes(line[8..].Trim()));
+                continue;
+            }
+
+            // ---- Định dạng V2 (DAG Graph: BEGIN_GRAPH / GNODE / GPIN / GCONN / END_GRAPH) ----
+            if (currentNet is not null && line.Equals("BEGIN_GRAPH", StringComparison.OrdinalIgnoreCase))
+            {
+                currentNet.Graph = new LadderNetworkGraph();
+                inGraph = true;
+                sawGraphV2 = true;
+                graphNodesById.Clear();
+                continue;
+            }
+
+            if (line.Equals("END_GRAPH", StringComparison.OrdinalIgnoreCase))
+            {
+                inGraph = false;
+                continue;
+            }
+
+            if (inGraph && currentNet?.Graph is not null)
+            {
+                if (line.StartsWith("GNODE ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var tokens = Tokenize(line[6..]);
+                    if (tokens.Count == 0 || !Enum.TryParse<LadderElementKind>(tokens[0], true, out var kind))
+                    {
+                        error = $"Line {lineNo + 1}: Unknown GNODE kind.";
+                        return false;
+                    }
+                    var gNode = new LadderGraphNode { Kind = kind };
+                    foreach (string tok in tokens.Skip(1))
+                    {
+                        int eq = tok.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = tok[..eq];
+                        string v = Unescape(TrimQuotes(tok[(eq + 1)..]));
+                        switch (k)
+                        {
+                            case "Id": gNode.Id = v; break;
+                            case "Row": if (int.TryParse(v, out int r)) gNode.LayoutRow = r; break;
+                            case "Col": if (int.TryParse(v, out int c)) gNode.LayoutColumn = c; break;
+                            case "Op": gNode.Operand = v; break;
+                            case "Sym": gNode.SymbolName = v; break;
+                            case "Type": gNode.DataType = v; break;
+                            case "Expr": gNode.Expression = v; break;
+                        }
+                    }
+                    currentNet.Graph.Nodes.Add(gNode);
+                    graphNodesById[gNode.Id] = gNode;
+                    continue;
+                }
+
+                if (line.StartsWith("GPIN ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var tokens = Tokenize(line[5..]);
+                    if (tokens.Count >= 2 && graphNodesById.TryGetValue(Unescape(tokens[0]), out var targetNode))
+                    {
+                        string pinName = Unescape(tokens[1]);
+                        string expr = string.Empty;
+                        string sym = string.Empty;
+                        bool neg = false;
+                        foreach (string tok in tokens.Skip(2))
+                        {
+                            int eq = tok.IndexOf('=');
+                            if (eq <= 0) continue;
+                            string k = tok[..eq];
+                            string v = Unescape(TrimQuotes(tok[(eq + 1)..]));
+                            switch (k)
+                            {
+                                case "Expr": expr = v; break;
+                                case "Sym": sym = v; break;
+                                case "Neg": bool.TryParse(v, out neg); break;
+                            }
+                        }
+                        targetNode.SetPin(pinName, expr, sym, neg);
+                    }
+                    continue;
+                }
+
+                if (line.StartsWith("GCONN ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var tokens = Tokenize(line[6..]);
+                    var conn = new LadderConnection();
+                    foreach (string tok in tokens)
+                    {
+                        int eq = tok.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = tok[..eq];
+                        string v = Unescape(TrimQuotes(tok[(eq + 1)..]));
+                        switch (k)
+                        {
+                            case "Id": if (!string.IsNullOrWhiteSpace(v)) conn.Id = v; break;
+                            case "From": conn.FromNodeId = v; break;
+                            case "FromPin": conn.FromPin = v; break;
+                            case "To": conn.ToNodeId = v; break;
+                            case "ToPin": conn.ToPin = v; break;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(conn.FromNodeId) && !string.IsNullOrWhiteSpace(conn.ToNodeId))
+                        currentNet.Graph.Connections.Add(conn);
+                    continue;
+                }
+            }
+
+            // ---- Tương thích ngược định dạng V1 (MainBranch: BEGIN_PARALLEL / BEGIN_BRANCH / NODE) ----
             if (line.Equals("BEGIN_PARALLEL", StringComparison.OrdinalIgnoreCase))
             {
                 if (branchStack.Count == 0) continue;
@@ -690,6 +828,9 @@ public static class PlcStructuredTextSerializer
                 branchStack.Peek().Nodes.Add(node);
             }
         }
+
+        if (sawGraphV2)
+            program.SchemaVersion = LadderGraphMigration.CurrentSchemaVersion;
 
         return true;
     }

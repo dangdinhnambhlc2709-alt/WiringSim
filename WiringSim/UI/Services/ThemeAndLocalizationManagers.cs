@@ -102,8 +102,10 @@ public static class ThemeManager
 
         if (Application.Current is not null)
         {
-            string uriStr = useDark ? "Themes/ThemeDark.xaml" : "Themes/ThemeLight.xaml";
-            var newDict = new ResourceDictionary { Source = new Uri(uriStr, UriKind.Relative) };
+            string uriStr = useDark
+                ? "pack://application:,,,/WiringSim;component/Themes/ThemeDark.xaml"
+                : "pack://application:,,,/WiringSim;component/Themes/ThemeLight.xaml";
+            var newDict = new ResourceDictionary { Source = new Uri(uriStr, UriKind.Absolute) };
 
             var merged = Application.Current.Resources.MergedDictionaries;
             int existingIdx = -1;

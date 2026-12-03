@@ -38,7 +38,7 @@ public sealed class PlcCounterDbState
 /// - Hỗ trợ hằng số thời gian T#... ở Timer PT, Comparator và Math; hằng số 2#/8#/16#; hậu tố :P; thành viên DB &amp; Slice (.x/.b/.w).
 /// - Kiểm tra biểu thức CALCULATE, chân mở rộng IN3..INn, Empty box chưa phân giải, trùng %DB, đích nhảy LABEL / vòng lặp vô hạn.
 /// </summary>
-public static class PlcProgramCompiler
+public static partial class PlcProgramCompiler
 {
     public static bool TryParseTimeSeconds(string? raw, out double seconds) =>
         OperandResolver.TryParseTimeSeconds(raw, out seconds);
@@ -197,7 +197,10 @@ public static class PlcProgramCompiler
         return true;
     }
 
-    public static PlcCompileResult Compile(PlcProgramModel program)
+    public static PlcCompileResult Compile(PlcProgramModel program) =>
+        CompileGraphProgram(program);
+
+    private static PlcCompileResult CompileLegacyBranchInternal(PlcProgramModel program)
     {
         var result = new PlcCompileResult();
 
@@ -895,19 +898,31 @@ public sealed partial class PlcRuntimeEngine
     private PlcProgramModel? _activeProgram;
     private string? _pendingJumpLabel;
     private bool _returnRequested;
+    private bool _inScanCycle;
+
+    // Bộ đệm Zero-GC dùng lại xuyên suốt các vòng quét
+    private readonly System.Diagnostics.Stopwatch _cpuScanWatch = new();
+    private readonly Dictionary<string, ResolvedOperand> _operandCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (bool Ok, double Seconds)> _timeSecondsCache = new(StringComparer.Ordinal);
+    private PlcProgramModel? _cachedOperandProgram;
+    private int _cachedOperandSig;
+    private readonly List<double> _scratchDoubles = new(8);
+    private readonly List<uint> _scratchUints = new(8);
 
     // Trạng thái System & Clock Memory + Startup (STOP→RUN) + DiagStatusUpdate 1-scan
     private bool _isFirstScanPending = true;
     private bool _needsStartupClear;
     private bool _diagStatusChangedThisScan;
     private double _clockElapsedSeconds;
+    private readonly Dictionary<string, double> _runtimeMeasureStamps = new(StringComparer.OrdinalIgnoreCase);
 
-    private void SetRuntimeError(int code)
+    private void SetRuntimeError(int code, bool isSystemDiagnostic = false)
     {
         if (LastErrorCode != code)
         {
             LastErrorCode = code;
-            _diagStatusChangedThisScan = true;
+            if (isSystemDiagnostic)
+                _diagStatusChangedThisScan = true;
         }
     }
 
@@ -933,6 +948,11 @@ public sealed partial class PlcRuntimeEngine
         TimerDbs.Clear();
         CounterDbs.Clear();
         EdgeDbPrevState.Clear();
+        _runtimeMeasureStamps.Clear();
+        _operandCache.Clear();
+        _timeSecondsCache.Clear();
+        _cachedOperandProgram = null;
+        _cachedOperandSig = 0;
         ResetExtendedState(clearDiagnostics: false);
         LastErrorCode = 0;
         _diagStatusChangedThisScan = false;
@@ -955,12 +975,16 @@ public sealed partial class PlcRuntimeEngine
         // Xác định mặt nạ các bit/byte %M được đánh dấu Retain = true
         byte[] retainMaskM = new byte[_memoryM.Length];
         var retainedDbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var retainedAddrs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var tag in program.Tags)
         {
             if (!tag.Retain || string.IsNullOrWhiteSpace(tag.Address)) continue;
             var op = OperandResolver.Resolve(tag.Address, program);
             if (!op.IsValid) continue;
+
+            if (!string.IsNullOrWhiteSpace(op.NormalizedText))
+                retainedAddrs.Add(op.NormalizedText);
 
             if (op.Area == PlcMemoryArea.M)
             {
@@ -971,7 +995,8 @@ public sealed partial class PlcRuntimeEngine
                 }
                 else
                 {
-                    for (int b = op.ByteOffset; b < op.ByteOffset + op.AccessSizeBytes && b < retainMaskM.Length; b++)
+                    int retainBytes = op.InferredType == PlcDataType.LReal ? 8 : op.AccessSizeBytes;
+                    for (int b = op.ByteOffset; b < op.ByteOffset + retainBytes && b < retainMaskM.Length; b++)
                         retainMaskM[b] = 0xFF;
                 }
             }
@@ -992,6 +1017,24 @@ public sealed partial class PlcRuntimeEngine
             EdgeDbPrevState.Remove(key);
         foreach (int dbNum in _rawDbs.Keys.Where(n => !retainedDbs.Contains($"%DB{n}")).ToList())
             _rawDbs.Remove(dbNum);
+
+        // Xóa sạch phần tử không Retain của các kho mở rộng (String, DTL, PID, PWM, HSC, Modbus) và bảng bảo vệ I/O phần cứng
+        foreach (string key in StringStore.Keys.Where(k => !retainedAddrs.Contains(k)).ToList())
+            StringStore.Remove(key);
+        foreach (string key in DtlStore.Keys.Where(k => !retainedAddrs.Contains(k)).ToList())
+            DtlStore.Remove(key);
+        foreach (string key in PidDbs.Keys.Where(k => !retainedDbs.Contains(k)).ToList())
+            PidDbs.Remove(key);
+        foreach (string key in ModbusDbs.Keys.Where(k => !retainedDbs.Contains(k)).ToList())
+            ModbusDbs.Remove(key);
+
+        PwmChannels.Clear();
+        HscChannels.Clear();
+        _protectedPwmDqIndices.Clear();
+        _protectedHscDiIndices.Clear();
+        Array.Clear(_pwmWidthWords);
+        Array.Clear(_hscCurrentValues);
+        _runtimeMeasureStamps.Clear();
     }
 
     public void ClearOutputsAndOverlay()
@@ -1003,9 +1046,23 @@ public sealed partial class PlcRuntimeEngine
 
     public void ClearLiveOverlay()
     {
-        LiveNodePowerIn.Clear();
-        LiveNodePowerOut.Clear();
-        LiveNodeStatusText.Clear();
+        if (LiveNodePowerIn.Count > 0) LiveNodePowerIn.Clear();
+        if (LiveNodePowerOut.Count > 0) LiveNodePowerOut.Clear();
+        if (LiveNodeStatusText.Count > 0) LiveNodeStatusText.Clear();
+        if (LivePinStates.Count > 0) LivePinStates.Clear();
+        if (LiveConnectionStates.Count > 0) LiveConnectionStates.Clear();
+    }
+
+    private void EnsureOperandCacheValid(PlcProgramModel? program)
+    {
+        int sig = program?.ComputeTagAndSysClkSignature() ?? 0;
+        if (!ReferenceEquals(program, _cachedOperandProgram) || sig != _cachedOperandSig)
+        {
+            _operandCache.Clear();
+            _timeSecondsCache.Clear();
+            _cachedOperandProgram = program;
+            _cachedOperandSig = sig;
+        }
     }
 
     /// <summary>
@@ -1014,8 +1071,9 @@ public sealed partial class PlcRuntimeEngine
     public void ExecuteScanCycle(PlcProgramModel program, double deltaSeconds)
     {
         _activeProgram = program;
+        EnsureOperandCacheValid(program);
         ClearLiveOverlay();
-        double dt = Math.Clamp(deltaSeconds, 0.0, 0.25);
+        double dt = Math.Clamp(deltaSeconds, 0.0, 60.0);
         LastCycleSeconds = dt > 0 ? dt : 0.05;
         CpuStopRequested = false;
         _returnRequested = false;
@@ -1023,44 +1081,62 @@ public sealed partial class PlcRuntimeEngine
         _retriggerCount = 0;
         _effectiveMaxJumps = MaxJumpsPerScan;
 
-        bool runStartup = _needsStartupClear;
-        if (_needsStartupClear)
+        _inScanCycle = true;
+        try
         {
-            _needsStartupClear = false;
-            ApplyStartupMemoryClear(program);
+            bool runStartup = _needsStartupClear;
+            if (_needsStartupClear)
+            {
+                _needsStartupClear = false;
+                ApplyStartupMemoryClear(program);
+            }
+
+            // =========================================================================
+            // PHA 1: ĐỌC NGÕ VÀO VẬT LÝ VÀO BẢNG ĐỆM I & CẬP NHẬT SYSTEM/CLOCK MEMORY
+            // =========================================================================
+            Phase1_UpdateProcessImageInputsAndSystemMemory(program, dt);
+
+            // Chạy khối OB100 (Startup) đúng 1 lần khi chuyển STOP → RUN
+            if (runStartup)
+            {
+                ExecuteStartupBlocks(program, dt);
+            }
+
+            // =========================================================================
+            // PHA 2: THỰC THI TUẦN TỰ NETWORK 1 .. NETWORK N (OB1 + CALL FC/FB + WATCHDOG)
+            // =========================================================================
+            _cpuScanWatch.Restart();
+            if (!CpuStopRequested)
+            {
+                ExecuteNetworkList(program.Networks, dt);
+            }
+            _cpuScanWatch.Stop();
+            double maxWatchdogMs = Math.Clamp(program.MaxCycleTimeMs, 1, 6000) * (_retriggerCount + 1);
+            if (!CpuStopRequested && _cpuScanWatch.Elapsed.TotalMilliseconds > maxWatchdogMs)
+            {
+                SetRuntimeError(0x8090, isSystemDiagnostic: true);
+                LogDiagnostic(0x8090, PlcDiagSeverity.Error, "Watchdog",
+                    $"Cycle execution time ({_cpuScanWatch.Elapsed.TotalMilliseconds:0.0}ms) exceeded MaxCycleTimeMs ({maxWatchdogMs:0}ms).");
+                CpuStopRequested = true;
+            }
+
+            // Cập nhật phân hệ phần cứng tốc độ cao (HSC & PWM)
+            UpdateHardwareTechnologySubsystems(dt);
+
+            // =========================================================================
+            // PHA 3: XUẤT BẢNG ĐỆM Q RA NGÕ RA VẬT LÝ DQ (CÓ TÔN TRỌNG FORCE Q)
+            // =========================================================================
+            Phase3_WriteProcessImageToPhysicalOutputs();
+
+            // =========================================================================
+            // PHA 4: HẬU XỬ LÝ VÒNG QUÉT (XÓA CỜ FIRSTSCAN & DIAGSTATUSUPDATE 1-SCAN)
+            // =========================================================================
+            Phase4_PostScan();
         }
-
-        // =========================================================================
-        // PHA 1: ĐỌC NGÕ VÀO VẬT LÝ VÀO BẢNG ĐỆM I & CẬP NHẬT SYSTEM/CLOCK MEMORY
-        // =========================================================================
-        Phase1_UpdateProcessImageInputsAndSystemMemory(program, dt);
-
-        // Chạy khối OB100 (Startup) đúng 1 lần khi chuyển STOP → RUN
-        if (runStartup)
+        finally
         {
-            ExecuteStartupBlocks(program, dt);
+            _inScanCycle = false;
         }
-
-        // =========================================================================
-        // PHA 2: THỰC THI TUẦN TỰ NETWORK 1 .. NETWORK N (OB1 + CALL FC/FB + WATCHDOG)
-        // =========================================================================
-        if (!CpuStopRequested)
-        {
-            ExecuteNetworkList(program.Networks, dt);
-        }
-
-        // Cập nhật phân hệ phần cứng tốc độ cao (HSC & PWM)
-        UpdateHardwareTechnologySubsystems(dt);
-
-        // =========================================================================
-        // PHA 3: XUẤT BẢNG ĐỆM Q RA NGÕ RA VẬT LÝ DQ (CÓ TÔN TRỌNG FORCE Q)
-        // =========================================================================
-        Phase3_WriteProcessImageToPhysicalOutputs();
-
-        // =========================================================================
-        // PHA 4: HẬU XỬ LÝ VÒNG QUÉT (XÓA CỜ FIRSTSCAN & DIAGSTATUSUPDATE 1-SCAN)
-        // =========================================================================
-        Phase4_PostScan();
     }
 
     private void Phase1_UpdateProcessImageInputsAndSystemMemory(PlcProgramModel program, double dt)
@@ -1158,7 +1234,7 @@ public sealed partial class PlcRuntimeEngine
 
             if (node.Kind == LadderElementKind.ParallelBlock)
             {
-                LiveNodePowerIn[node.Id] = currentPower;
+                if (CollectLiveOverlay) LiveNodePowerIn[node.Id] = currentPower;
                 bool anyOut = false;
                 if (node.Branches is not null)
                 {
@@ -1169,14 +1245,14 @@ public sealed partial class PlcRuntimeEngine
                         if (CpuStopRequested || _returnRequested || _pendingJumpLabel is not null) break;
                     }
                 }
-                LiveNodePowerOut[node.Id] = anyOut;
+                if (CollectLiveOverlay) LiveNodePowerOut[node.Id] = anyOut;
                 currentPower = anyOut;
                 continue;
             }
 
-            LiveNodePowerIn[node.Id] = currentPower;
+            if (CollectLiveOverlay) LiveNodePowerIn[node.Id] = currentPower;
             bool outPower = EvaluateNode(node, currentPower, dt);
-            LiveNodePowerOut[node.Id] = outPower;
+            if (CollectLiveOverlay) LiveNodePowerOut[node.Id] = outPower;
             currentPower = outPower;
         }
 
@@ -1227,7 +1303,7 @@ public sealed partial class PlcRuntimeEngine
                     for (int k = 0; k < count; k++)
                         WriteBitLinear(op.Area, startLinear + k, targetVal, op.IsImmediate);
                 }
-                LiveNodeStatusText[node.Id] = $"N={count}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"N={count}";
                 return powerIn;
             }
 
@@ -1240,7 +1316,7 @@ public sealed partial class PlcRuntimeEngine
                 if (s) q = true;
                 if (r1) q = false;
                 WriteBit(node.Address, q);
-                LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
                 return q;
             }
 
@@ -1253,7 +1329,7 @@ public sealed partial class PlcRuntimeEngine
                 if (r) q = false;
                 if (s1) q = true;
                 WriteBit(node.Address, q);
-                LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
                 return q;
             }
 
@@ -1294,7 +1370,7 @@ public sealed partial class PlcRuntimeEngine
                 bool prev;
                 if (string.IsNullOrWhiteSpace(node.Param1))
                 {
-                    string memKey = $"__CP_{node.Id}";
+                    string memKey = ScopeInstanceDbKey($"__CP_{node.Id}");
                     prev = EdgeDbPrevState.GetValueOrDefault(memKey);
                     EdgeDbPrevState[memKey] = powerIn;
                 }
@@ -1314,7 +1390,7 @@ public sealed partial class PlcRuntimeEngine
                 bool prev;
                 if (string.IsNullOrWhiteSpace(node.Param1))
                 {
-                    string memKey = $"__CN_{node.Id}";
+                    string memKey = ScopeInstanceDbKey($"__CN_{node.Id}");
                     prev = EdgeDbPrevState.GetValueOrDefault(memKey);
                     EdgeDbPrevState[memKey] = powerIn;
                 }
@@ -1348,12 +1424,12 @@ public sealed partial class PlcRuntimeEngine
             case LadderElementKind.RTrig:
             case LadderElementKind.FTrig:
             {
-                string dbKey = ResolveRuntimeAddress(node.Address);
+                string dbKey = ScopeInstanceDbKey(ResolveRuntimeAddress(node.Address));
                 bool prev = EdgeDbPrevState.GetValueOrDefault(dbKey);
                 EdgeDbPrevState[dbKey] = powerIn;
                 bool q = node.Kind == LadderElementKind.RTrig ? (powerIn && !prev) : (!powerIn && prev);
                 EdgeDbPrevState[$"{dbKey}.Q"] = q;
-                LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = q ? "Q=1" : "Q=0";
                 return q;
             }
 
@@ -1372,7 +1448,7 @@ public sealed partial class PlcRuntimeEngine
 
             case LadderElementKind.CoilRT:
             {
-                string dbKey = ResolveRuntimeAddress(node.Address);
+                string dbKey = ScopeInstanceDbKey(ResolveRuntimeAddress(node.Address));
                 if (powerIn && TimerDbs.TryGetValue(dbKey, out var st))
                 {
                     st.ElapsedSeconds = 0.0;
@@ -1385,7 +1461,7 @@ public sealed partial class PlcRuntimeEngine
 
             case LadderElementKind.CoilPT:
             {
-                string dbKey = ResolveRuntimeAddress(node.Address);
+                string dbKey = ScopeInstanceDbKey(ResolveRuntimeAddress(node.Address));
                 if (powerIn && TryReadTimeSeconds(node.Param1, out double newPt))
                 {
                     if (!TimerDbs.TryGetValue(dbKey, out var st))
@@ -1437,7 +1513,7 @@ public sealed partial class PlcRuntimeEngine
                         LadderElementKind.CmpLess => a < b,
                         _ => false
                     };
-                LiveNodeStatusText[node.Id] = isTime
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = isTime
                     ? $"{OperandResolver.FormatTimeMs(v1.AsTimeMs)} / {OperandResolver.FormatTimeMs(v2.AsTimeMs)}"
                     : $"{FmtNum(a)} / {FmtNum(b)}";
                 return powerIn && cmp;
@@ -1461,7 +1537,7 @@ public sealed partial class PlcRuntimeEngine
                 bool ok = !hasNaN && (node.Kind == LadderElementKind.InRange
                     ? (val >= min && val <= max)
                     : (val < min || val > max));
-                LiveNodeStatusText[node.Id] = isTime
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = isTime
                     ? $"{OperandResolver.FormatTimeMs(vVal.AsTimeMs)} [{OperandResolver.FormatTimeMs(vMin.AsTimeMs)}..{OperandResolver.FormatTimeMs(vMax.AsTimeMs)}]"
                     : $"{FmtNum(val)} [{FmtNum(min)}..{FmtNum(max)}]";
                 return powerIn && ok;
@@ -1484,7 +1560,7 @@ public sealed partial class PlcRuntimeEngine
                 string t2 = ResolveOp(node.Param2).InferredType.ToString();
                 bool same = string.Equals(t1, t2, StringComparison.OrdinalIgnoreCase);
                 bool res = node.Kind is LadderElementKind.VarEqType or LadderElementKind.VarEqElemType ? same : !same;
-                LiveNodeStatusText[node.Id] = $"{t1}/{t2}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"{t1}/{t2}";
                 return powerIn && res;
             }
 
@@ -1517,7 +1593,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node, PlcDataType.Real);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
@@ -1527,12 +1603,12 @@ public sealed partial class PlcRuntimeEngine
                     !PlcValue.TryFromDouble(calcRes, targetDt, out var typedRes))
                 {
                     SetRuntimeError(0x8200);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
 
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1544,7 +1620,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
@@ -1566,12 +1642,12 @@ public sealed partial class PlcRuntimeEngine
                 if (!PlcValue.TryFromDouble(acc, targetDt, out var typedRes))
                 {
                     SetRuntimeError(0x8203); // Overflow
-                    LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
                     return false;
                 }
 
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1583,26 +1659,28 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
                 double a = ReadNumber(node.Param1, targetDt);
                 double b = ReadNumber(node.Param2, targetDt);
-                if ((node.Kind is LadderElementKind.MathDiv or LadderElementKind.MathMod) && b == 0.0)
+                bool isDivZero = (node.Kind == LadderElementKind.MathDiv && b == 0.0) ||
+                                 (node.Kind == LadderElementKind.MathMod && Math.Truncate(b) == 0.0);
+                if (isDivZero)
                 {
-                    // Chuẩn IEC Part 1: DIV/MOD chia cho 0 -> OUT = 0, ENO = FALSE
+                    // Chuẩn IEC Part 1: DIV (b == 0) / MOD (Truncate(b) == 0) -> OUT = 0, ENO = FALSE, mã lỗi 0x8201
                     if (PlcValue.TryFromDouble(0.0, targetDt, out var zeroVal))
                         WriteTypedValue(node.OutputAddress, zeroVal);
-                    SetRuntimeError(0x8201); // Division by zero
-                    LiveNodeStatusText[node.Id] = "DIV0 (ENO=0)";
+                    SetRuntimeError(0x8201); // Division by zero (instruction ENO=0, không bật DiagStatusUpdate hệ thống)
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DIV0 (ENO=0)";
                     return false;
                 }
 
                 double res = node.Kind switch
                 {
                     LadderElementKind.MathSub => a - b,
-                    LadderElementKind.MathDiv => targetDt == PlcDataType.Real ? (a / b) : Math.Truncate(a / b),
+                    LadderElementKind.MathDiv => PlcDataTypeHelper.IsFloatingPoint(targetDt) ? (a / b) : Math.Truncate(a / b),
                     LadderElementKind.MathMod => Math.Truncate(a) % Math.Truncate(b),
                     LadderElementKind.MathExpt => Math.Pow(a, b),
                     _ => 0.0
@@ -1611,12 +1689,12 @@ public sealed partial class PlcRuntimeEngine
                 if (!PlcValue.TryFromDouble(res, targetDt, out var typedRes))
                 {
                     SetRuntimeError(0x8203);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
 
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1625,7 +1703,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
@@ -1638,7 +1716,7 @@ public sealed partial class PlcRuntimeEngine
                     if (mn > mx && PlcValue.TryFromDouble(val, targetDt, out var passthroughVal))
                         WriteTypedValue(node.OutputAddress, passthroughVal);
                     SetRuntimeError(0x8204);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
                 double clamped = Math.Clamp(val, mn, mx);
@@ -1648,7 +1726,7 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1658,7 +1736,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
                 double cur = ReadNumber(node.OutputAddress, targetDt);
@@ -1669,7 +1747,7 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1691,7 +1769,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node, defaultDt);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
@@ -1717,11 +1795,11 @@ public sealed partial class PlcRuntimeEngine
                 if (!PlcValue.TryFromDouble(res, targetDt, out var typedRes))
                 {
                     SetRuntimeError(0x8202);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1735,16 +1813,14 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"→ {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"→ {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
                 var v = ReadTypedValue(node.Param1, targetDt);
                 PlcValue MoveConvert(PlcValue src, PlcDataType dstType)
                 {
                     if (src.TryConvertTo(dstType, out var c)) return c;
-                    // Nếu cùng độ rộng byte (VD: Word 16#FFFF -> Int), bảo toàn nguyên mẫu bit theo chuẩn MOVE
-                    if (PlcDataTypeHelper.ByteSize(src.DataType) == PlcDataTypeHelper.ByteSize(dstType))
-                        return PlcValue.FromRawBits(src.AsRawUInt32, dstType);
+                    // Nếu không ép kiểu số học trực tiếp được (VD: Word 16#FFFF -> Int), bảo toàn nguyên mẫu bit theo chuẩn MOVE
                     return PlcValue.FromRawBits(src.AsRawUInt32, dstType);
                 }
 
@@ -1764,7 +1840,7 @@ public sealed partial class PlcRuntimeEngine
                     }
                 }
 
-                LiveNodeStatusText[node.Id] = $"{v.Format(PlcWatchFormat.Auto)} → {converted1.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"{v.Format(PlcWatchFormat.Auto)} → {converted1.Format(PlcWatchFormat.Auto)}";
                 return true; // Chuẩn IEC: MOVE luôn xuất ENO = TRUE khi EN = TRUE
             }
 
@@ -1777,12 +1853,12 @@ public sealed partial class PlcRuntimeEngine
                 int count = Math.Clamp((int)Math.Round(ReadNumber(node.Param2)), 0, 32);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"BLK×{count}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"BLK×{count}";
                     return false;
                 }
                 if (count == 0)
                 {
-                    LiveNodeStatusText[node.Id] = "BLK×0";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "BLK×0";
                     return true;
                 }
                 var srcOp = ResolveOp(node.Param1);
@@ -1790,9 +1866,9 @@ public sealed partial class PlcRuntimeEngine
                 if (!srcOp.IsValid || !dstOp.IsValid || srcOp.AccessSizeBytes <= 0 || dstOp.AccessSizeBytes <= 0 || !dstOp.IsWritable)
                     return false;
 
-                // Đọc vào bộ đệm tạm trước khi ghi để an toàn khi vùng nguồn & đích chồng lấn (overlapping)
+                // Đọc vào bộ đệm tạm trên stack (0 heap alloc) trước khi ghi để an toàn khi vùng nguồn & đích chồng lấn
                 int step = srcOp.AccessSizeBytes;
-                uint[] tmpBuf = new uint[count];
+                Span<uint> tmpBuf = stackalloc uint[count];
                 for (int k = 0; k < count; k++)
                 {
                     if (!TryReadRawBytes(srcOp.Area, srcOp.DbNumber, srcOp.ByteOffset + k * step, step, srcOp.IsImmediate, out tmpBuf[k]))
@@ -1809,7 +1885,7 @@ public sealed partial class PlcRuntimeEngine
                         return false;
                     }
                 }
-                LiveNodeStatusText[node.Id] = $"BLK×{count}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"BLK×{count}";
                 return true;
             }
 
@@ -1819,7 +1895,7 @@ public sealed partial class PlcRuntimeEngine
                 int count = Math.Clamp((int)Math.Round(ReadNumber(node.Param2)), 1, 32);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"×{count}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"×{count}";
                     return false;
                 }
                 var dstOp = ResolveOp(node.OutputAddress);
@@ -1834,7 +1910,7 @@ public sealed partial class PlcRuntimeEngine
                     if (!TryWriteRawBytes(dstOp.Area, dstOp.DbNumber, dstOp.ByteOffset + k * step, step, dstOp.IsImmediate, raw))
                         return false;
                 }
-                LiveNodeStatusText[node.Id] = $"{conv.Format(PlcWatchFormat.Auto)}×{count}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"{conv.Format(PlcWatchFormat.Auto)}×{count}";
                 return true;
             }
 
@@ -1851,7 +1927,7 @@ public sealed partial class PlcRuntimeEngine
                     for (int k = 0; k < bits; k++)
                         WriteBitLinear(dstOp.Area, startBit + k, ((wordVal >> k) & 1u) != 0, dstOp.IsImmediate);
                 }
-                LiveNodeStatusText[node.Id] = $"16#{wordVal:X}→{bits}b";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"16#{wordVal:X}→{bits}b";
                 return true;
             }
 
@@ -1872,7 +1948,7 @@ public sealed partial class PlcRuntimeEngine
                     PlcDataType targetDt = ResolveBoxTargetType(node, PlcDataType.Word);
                     WriteTypedValue(node.OutputAddress, PlcValue.FromRawBits(acc, targetDt));
                 }
-                LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress)}";
                 return true;
             }
 
@@ -1890,7 +1966,7 @@ public sealed partial class PlcRuntimeEngine
                 };
                 var res = PlcValue.FromRawBits(swapped, targetDt);
                 WriteTypedValue(node.OutputAddress, res);
-                LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
                 return true;
             }
 
@@ -1918,7 +1994,7 @@ public sealed partial class PlcRuntimeEngine
                 if (!TryReadRawBytes(baseOp.Area, baseOp.DbNumber, baseOp.ByteOffset + idx * baseOp.AccessSizeBytes, baseOp.AccessSizeBytes, baseOp.IsImmediate, out uint raw))
                     return false;
                 WriteTypedValue(node.OutputAddress, PlcValue.FromRawBits(raw, baseOp.InferredType));
-                LiveNodeStatusText[node.Id] = $"[{idx}]={FormatAddressLiveShort(node.OutputAddress)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"[{idx}]={FormatAddressLiveShort(node.OutputAddress)}";
                 return true;
             }
 
@@ -1932,7 +2008,7 @@ public sealed partial class PlcRuntimeEngine
                 if (!val.TryConvertTo(baseOp.InferredType, out var conv)) return false;
                 if (!TryWriteRawBytes(baseOp.Area, baseOp.DbNumber, baseOp.ByteOffset + idx * baseOp.AccessSizeBytes, baseOp.AccessSizeBytes, baseOp.IsImmediate, conv.AsRawUInt32))
                     return false;
-                LiveNodeStatusText[node.Id] = $"[{idx}]←{conv.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"[{idx}]←{conv.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -1948,7 +2024,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
 
@@ -1962,12 +2038,12 @@ public sealed partial class PlcRuntimeEngine
                         if (!PlcProtocolAndBcdHelper.TryIntToBcd16(srcInt, out ushort bcd16))
                         {
                             SetRuntimeError(0x8207);
-                            LiveNodeStatusText[node.Id] = "BCD ERR";
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "BCD ERR";
                             return false;
                         }
                         var bVal = PlcValue.FromWord(bcd16);
                         WriteTypedValue(node.OutputAddress, bVal);
-                        LiveNodeStatusText[node.Id] = bVal.Format(PlcWatchFormat.Hex);
+                        if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = bVal.Format(PlcWatchFormat.Hex);
                         return true;
                     }
                     if (targetDt == PlcDataType.Bcd32)
@@ -1976,12 +2052,12 @@ public sealed partial class PlcRuntimeEngine
                         if (!PlcProtocolAndBcdHelper.TryDIntToBcd32(srcDInt, out uint bcd32))
                         {
                             SetRuntimeError(0x8207);
-                            LiveNodeStatusText[node.Id] = "BCD ERR";
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "BCD ERR";
                             return false;
                         }
                         var bVal = PlcValue.FromDWord(bcd32);
                         WriteTypedValue(node.OutputAddress, bVal);
-                        LiveNodeStatusText[node.Id] = bVal.Format(PlcWatchFormat.Hex);
+                        if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = bVal.Format(PlcWatchFormat.Hex);
                         return true;
                     }
                     if (srcOp.IsValid && (srcOp.InferredType == PlcDataType.Bcd16 ||
@@ -1992,11 +2068,11 @@ public sealed partial class PlcRuntimeEngine
                             !PlcValue.TryFromDouble(dec16, targetDt, out var outDec16))
                         {
                             SetRuntimeError(0x8207);
-                            LiveNodeStatusText[node.Id] = "BCD ERR";
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "BCD ERR";
                             return false;
                         }
                         WriteTypedValue(node.OutputAddress, outDec16);
-                        LiveNodeStatusText[node.Id] = $"= {outDec16.Format(PlcWatchFormat.Auto)}";
+                        if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {outDec16.Format(PlcWatchFormat.Auto)}";
                         return true;
                     }
                     if (srcOp.IsValid && (srcOp.InferredType == PlcDataType.Bcd32 ||
@@ -2007,11 +2083,11 @@ public sealed partial class PlcRuntimeEngine
                             !PlcValue.TryFromDouble(dec32, targetDt, out var outDec32))
                         {
                             SetRuntimeError(0x8207);
-                            LiveNodeStatusText[node.Id] = "BCD ERR";
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "BCD ERR";
                             return false;
                         }
                         WriteTypedValue(node.OutputAddress, outDec32);
-                        LiveNodeStatusText[node.Id] = $"= {outDec32.Format(PlcWatchFormat.Auto)}";
+                        if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {outDec32.Format(PlcWatchFormat.Auto)}";
                         return true;
                     }
                 }
@@ -2036,7 +2112,7 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedRes);
-                LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedRes.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -2045,7 +2121,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType inDt = PlcDataTypeHelper.TryParse(node.DataType, out var parsedNormDt) ? parsedNormDt : PlcDataType.Int;
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {ReadNumber(node.OutputAddress, PlcDataType.Real):0.000}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {ReadNumber(node.OutputAddress, PlcDataType.Real):0.000}";
                     return false;
                 }
                 double val = ReadNumber(node.Param1, inDt);
@@ -2054,7 +2130,7 @@ public sealed partial class PlcRuntimeEngine
                 if (max <= min || double.IsNaN(val) || double.IsInfinity(val) || double.IsNaN(min) || double.IsNaN(max))
                 {
                     SetRuntimeError(0x8208);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
                 double norm = (val - min) / (max - min);
@@ -2064,7 +2140,7 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedNorm);
-                LiveNodeStatusText[node.Id] = $"= {typedNorm.AsDouble:0.000}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedNorm.AsDouble:0.000}";
                 return true;
             }
 
@@ -2073,7 +2149,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node, PlcDataType.Real);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
                 double val = ReadNumber(node.Param1, PlcDataType.Real);
@@ -2082,18 +2158,18 @@ public sealed partial class PlcRuntimeEngine
                 if (max <= min || double.IsNaN(val) || double.IsInfinity(val))
                 {
                     SetRuntimeError(0x8208);
-                    LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
                 double scaled = val * (max - min) + min;
                 if (!PlcValue.TryFromDouble(scaled, targetDt, out var typedScaled))
                 {
                     SetRuntimeError(0x8203);
-                    LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
                     return false;
                 }
                 WriteTypedValue(node.OutputAddress, typedScaled);
-                LiveNodeStatusText[node.Id] = $"= {typedScaled.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {typedScaled.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -2119,7 +2195,7 @@ public sealed partial class PlcRuntimeEngine
                 var lbls = (node.Address ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 if (powerIn && k >= 0 && k < lbls.Length)
                     _pendingJumpLabel = lbls[k];
-                LiveNodeStatusText[node.Id] = $"K={k}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"K={k}";
                 return powerIn;
             }
 
@@ -2139,7 +2215,7 @@ public sealed partial class PlcRuntimeEngine
                         }
                     }
                 }
-                LiveNodeStatusText[node.Id] = $"K={k}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"K={k}";
                 return powerIn;
             }
 
@@ -2176,7 +2252,7 @@ public sealed partial class PlcRuntimeEngine
                 int errCode = LastErrorCode;
                 // Chuẩn IEC: GET_ERROR / GET_ERR_ID trả về mã lỗi Word 16-bit (VD: 16#8204), bảo toàn mẫu bit khi ghi vào %MW
                 WriteTypedValue(node.OutputAddress, PlcValue.FromWord(unchecked((ushort)errCode)));
-                LiveNodeStatusText[node.Id] = $"ERR=16#{errCode:X4}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"ERR=16#{errCode:X4}";
                 // Chuẩn IEC Part 1: GET_ERROR / GET_ERR_ID xóa thông tin lỗi sau khi đã đọc
                 if (errCode != 0)
                 {
@@ -2189,13 +2265,27 @@ public sealed partial class PlcRuntimeEngine
             case LadderElementKind.RuntimeMeasure:
             {
                 if (!powerIn) return false;
-                // Chuẩn IEC Part 1: dùng chân MEM (IN_OUT) lưu mốc thời gian trước và xuất hiệu thời gian giữa 2 lần gọi
-                double prevStamp = ReadNumber(node.Param1, PlcDataType.Real);
+                // Chuẩn IEC Part 1: dùng chân MEM (IN_OUT) lưu mốc thời gian double chính xác (LReal nếu đích là LReal, tránh tràn 4 byte khi dùng mặc định cũ)
+                var memOp = ResolveOp(node.Param1);
+                var outOp = ResolveOp(node.OutputAddress);
+                string memKey = memOp.IsValid ? memOp.NormalizedText : (node.Param1 ?? string.Empty).Trim();
+
+                double prevStamp = _runtimeMeasureStamps.TryGetValue(memKey, out double cachedStamp)
+                    ? cachedStamp
+                    : ReadNumber(node.Param1, memOp.InferredType == PlcDataType.LReal ? PlcDataType.LReal : PlcDataType.Real);
                 double nowStamp = _clockElapsedSeconds;
                 double measured = prevStamp > 0.0 && nowStamp >= prevStamp ? (nowStamp - prevStamp) : LastCycleSeconds;
-                WriteTypedValue(node.Param1, PlcValue.FromReal((float)nowStamp));
-                WriteTypedValue(node.OutputAddress, PlcValue.FromReal((float)measured));
-                LiveNodeStatusText[node.Id] = $"{measured * 1000.0:0.#}ms";
+
+                if (!string.IsNullOrWhiteSpace(memKey))
+                    _runtimeMeasureStamps[memKey] = nowStamp;
+
+                WriteTypedValue(memOp, memOp.InferredType == PlcDataType.LReal
+                    ? PlcValue.FromLReal(nowStamp)
+                    : PlcValue.FromReal((float)nowStamp));
+                WriteTypedValue(outOp, outOp.InferredType == PlcDataType.LReal
+                    ? PlcValue.FromLReal(measured)
+                    : PlcValue.FromReal((float)measured));
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"{measured * 1000.0:0.#}ms";
                 return true;
             }
 
@@ -2209,7 +2299,7 @@ public sealed partial class PlcRuntimeEngine
                 PlcDataType targetDt = ResolveBoxTargetType(node, PlcDataType.Word);
                 if (!powerIn)
                 {
-                    LiveNodeStatusText[node.Id] = FormatAddressLiveHex(node.OutputAddress, targetDt);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = FormatAddressLiveHex(node.OutputAddress, targetDt);
                     return false;
                 }
 
@@ -2228,7 +2318,7 @@ public sealed partial class PlcRuntimeEngine
 
                 var res = PlcValue.FromRawBits(acc, targetDt);
                 WriteTypedValue(node.OutputAddress, res);
-                LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
                 return true;
             }
 
@@ -2239,7 +2329,7 @@ public sealed partial class PlcRuntimeEngine
                 uint raw = ReadTypedValue(node.Param1, targetDt).AsRawUInt32;
                 var res = PlcValue.FromRawBits(~raw, targetDt);
                 WriteTypedValue(node.OutputAddress, res);
-                LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
                 return true;
             }
 
@@ -2251,7 +2341,7 @@ public sealed partial class PlcRuntimeEngine
                 int n = ((int)Math.Round(ReadNumber(node.Param1))) & (bitWidth - 1);
                 var res = PlcValue.FromRawBits(1u << n, targetDt);
                 WriteTypedValue(node.OutputAddress, res);
-                LiveNodeStatusText[node.Id] = $"Bit {n}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"Bit {n}";
                 return true;
             }
 
@@ -2262,13 +2352,13 @@ public sealed partial class PlcRuntimeEngine
                 if (v == 0)
                 {
                     WriteNumber(node.OutputAddress, 0);
-                    LiveNodeStatusText[node.Id] = "Pos=0 (ENO=0)";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "Pos=0 (ENO=0)";
                     return false; // Chuẩn IEC Table 8-171: IN == 0 -> OUT=0, ENO=FALSE
                 }
                 int pos = 0;
                 while (((v >> pos) & 1u) == 0 && pos < 31) pos++;
                 WriteNumber(node.OutputAddress, pos);
-                LiveNodeStatusText[node.Id] = $"Pos={pos}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"Pos={pos}";
                 return true;
             }
 
@@ -2279,7 +2369,7 @@ public sealed partial class PlcRuntimeEngine
                 bool g = ReadBit(node.Address);
                 var chosen = ReadTypedValue(g ? node.Param2 : node.Param1, targetDt);
                 WriteTypedValue(node.OutputAddress, chosen);
-                LiveNodeStatusText[node.Id] = $"= {chosen.Format(PlcWatchFormat.Auto)}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"= {chosen.Format(PlcWatchFormat.Auto)}";
                 return true;
             }
 
@@ -2295,14 +2385,14 @@ public sealed partial class PlcRuntimeEngine
                 {
                     var chosen = ReadTypedValue(muxInputs[k], targetDt);
                     WriteTypedValue(node.OutputAddress, chosen);
-                    LiveNodeStatusText[node.Id] = $"K={k}→{chosen.Format(PlcWatchFormat.Auto)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"K={k}→{chosen.Format(PlcWatchFormat.Auto)}";
                     return true;
                 }
                 if (!string.IsNullOrWhiteSpace(node.ExtraParam))
                 {
                     var fallback = ReadTypedValue(node.ExtraParam, targetDt);
                     WriteTypedValue(node.OutputAddress, fallback);
-                    LiveNodeStatusText[node.Id] = $"ELSE→{fallback.Format(PlcWatchFormat.Auto)}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"ELSE→{fallback.Format(PlcWatchFormat.Auto)}";
                 }
                 return false; // Chuẩn IEC Table 8-179: K vượt giới hạn -> ENO=FALSE
             }
@@ -2322,10 +2412,10 @@ public sealed partial class PlcRuntimeEngine
                 if (!string.IsNullOrWhiteSpace(dst))
                 {
                     WriteTypedValue(dst, v);
-                    LiveNodeStatusText[node.Id] = $"K={k}→OUT{k}";
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"K={k}→OUT{k}";
                     return true;
                 }
-                LiveNodeStatusText[node.Id] = $"K={k} (ENO=0)";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"K={k} (ENO=0)";
                 return false; // Chuẩn IEC: K vượt phạm vi OUT0..OUT2 -> không ghi bừa và ENO=FALSE
             }
 
@@ -2365,7 +2455,7 @@ public sealed partial class PlcRuntimeEngine
 
                 var res = PlcValue.FromRawBits(resBits, targetDt);
                 WriteTypedValue(node.OutputAddress, res);
-                LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = res.Format(PlcWatchFormat.Hex);
                 return true;
             }
 
@@ -2379,8 +2469,9 @@ public sealed partial class PlcRuntimeEngine
 
     private bool EvaluateTimer(LadderNode node, bool powerIn, double dt)
     {
-        string dbKey = ResolveRuntimeAddress(node.Address);
-        if (string.IsNullOrWhiteSpace(dbKey) || dbKey == "<???>") return false;
+        string rawDbKey = ResolveRuntimeAddress(node.Address);
+        if (string.IsNullOrWhiteSpace(rawDbKey) || rawDbKey == "<???>") return false;
+        string dbKey = ScopeInstanceDbKey(rawDbKey);
         if (!TimerDbs.TryGetValue(dbKey, out var st))
             TimerDbs[dbKey] = st = new PlcTimerDbState();
 
@@ -2515,14 +2606,15 @@ public sealed partial class PlcRuntimeEngine
         }
 
         st.PrevIn = powerIn;
-        LiveNodeStatusText[node.Id] = FormatElapsedTime(st.ElapsedSeconds);
+        if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = FormatElapsedTime(st.ElapsedSeconds);
         return st.Q;
     }
 
     private bool EvaluateCounter(LadderNode node, bool powerIn)
     {
-        string dbKey = ResolveRuntimeAddress(node.Address);
-        if (string.IsNullOrWhiteSpace(dbKey) || dbKey == "<???>") return false;
+        string rawDbKey = ResolveRuntimeAddress(node.Address);
+        if (string.IsNullOrWhiteSpace(rawDbKey) || rawDbKey == "<???>") return false;
+        string dbKey = ScopeInstanceDbKey(rawDbKey);
         if (!CounterDbs.TryGetValue(dbKey, out var st))
             CounterDbs[dbKey] = st = new PlcCounterDbState();
 
@@ -2552,7 +2644,7 @@ public sealed partial class PlcRuntimeEngine
                 st.PrevCu = powerIn;
                 st.Qu = st.Cv >= pv;
                 st.Qd = st.Cv <= 0;
-                LiveNodeStatusText[node.Id] = $"CV: {st.Cv}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"CV: {st.Cv}";
                 return st.Qu;
             }
             case LadderElementKind.CounterCTD:
@@ -2565,7 +2657,7 @@ public sealed partial class PlcRuntimeEngine
                 st.PrevCd = powerIn;
                 st.Qd = st.Cv <= 0;
                 st.Qu = st.Cv >= pv;
-                LiveNodeStatusText[node.Id] = $"CV: {st.Cv}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"CV: {st.Cv}";
                 return st.Qd;
             }
             case LadderElementKind.CounterCTUD:
@@ -2587,7 +2679,7 @@ public sealed partial class PlcRuntimeEngine
                 st.PrevCd = cd;
                 st.Qu = st.Cv >= pv;
                 st.Qd = st.Cv <= 0;
-                LiveNodeStatusText[node.Id] = $"CV: {st.Cv}|QD:{(st.Qd ? "1" : "0")}";
+                if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"CV: {st.Cv}|QD:{(st.Qd ? "1" : "0")}";
                 return st.Qu;
             }
         }
@@ -2598,7 +2690,21 @@ public sealed partial class PlcRuntimeEngine
     // TRỢ GIÚP PHÂN GIẢI, ĐỌC / GHI CÓ KIỂU (PlcValue + Slice + :P + DB)
     // =========================================================================
 
-    private ResolvedOperand ResolveOp(string? raw) => OperandResolver.Resolve(raw, _activeProgram);
+    private ResolvedOperand ResolveOp(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+            return OperandResolver.Resolve(raw, _activeProgram);
+
+        if (!_inScanCycle)
+            EnsureOperandCacheValid(_activeProgram);
+
+        if (_operandCache.TryGetValue(raw, out var cached))
+            return cached;
+
+        var resolved = OperandResolver.Resolve(raw, _activeProgram);
+        _operandCache[raw] = resolved;
+        return resolved;
+    }
 
     private string ResolveRuntimeAddress(string? raw)
     {
@@ -2624,15 +2730,15 @@ public sealed partial class PlcRuntimeEngine
 
     private List<double> CollectAllNumericInputs(LadderNode node, PlcDataType dt)
     {
-        var list = new List<double>();
-        if (!string.IsNullOrWhiteSpace(node.Param1)) list.Add(ReadNumber(node.Param1, dt));
-        if (!string.IsNullOrWhiteSpace(node.Param2)) list.Add(ReadNumber(node.Param2, dt));
+        _scratchDoubles.Clear();
+        if (!string.IsNullOrWhiteSpace(node.Param1)) _scratchDoubles.Add(ReadNumber(node.Param1, dt));
+        if (!string.IsNullOrWhiteSpace(node.Param2)) _scratchDoubles.Add(ReadNumber(node.Param2, dt));
         if (node.ExtraInputs is not null)
         {
-            foreach (string s in node.ExtraInputs)
-                list.Add(ReadNumber(s, dt));
+            for (int i = 0; i < node.ExtraInputs.Count; i++)
+                _scratchDoubles.Add(ReadNumber(node.ExtraInputs[i], dt));
         }
-        return list;
+        return _scratchDoubles;
     }
 
     /// <summary>
@@ -2640,36 +2746,62 @@ public sealed partial class PlcRuntimeEngine
     /// </summary>
     private List<double> CollectPositionalNumericInputs(LadderNode node, PlcDataType dt)
     {
-        var list = new List<double>
-        {
-            string.IsNullOrWhiteSpace(node.Param1) ? 0.0 : ReadNumber(node.Param1, dt),
-            string.IsNullOrWhiteSpace(node.Param2) ? 0.0 : ReadNumber(node.Param2, dt)
-        };
+        _scratchDoubles.Clear();
+        _scratchDoubles.Add(string.IsNullOrWhiteSpace(node.Param1) ? 0.0 : ReadNumber(node.Param1, dt));
+        _scratchDoubles.Add(string.IsNullOrWhiteSpace(node.Param2) ? 0.0 : ReadNumber(node.Param2, dt));
         if (node.ExtraInputs is not null)
         {
-            foreach (string s in node.ExtraInputs)
-                list.Add(string.IsNullOrWhiteSpace(s) ? 0.0 : ReadNumber(s, dt));
+            for (int i = 0; i < node.ExtraInputs.Count; i++)
+            {
+                string s = node.ExtraInputs[i];
+                _scratchDoubles.Add(string.IsNullOrWhiteSpace(s) ? 0.0 : ReadNumber(s, dt));
+            }
         }
-        return list;
+        return _scratchDoubles;
     }
 
     private List<uint> CollectAllRawBitInputs(LadderNode node, PlcDataType dt)
     {
-        var list = new List<uint>();
-        if (!string.IsNullOrWhiteSpace(node.Param1)) list.Add(ReadTypedValue(node.Param1, dt).AsRawUInt32);
-        if (!string.IsNullOrWhiteSpace(node.Param2)) list.Add(ReadTypedValue(node.Param2, dt).AsRawUInt32);
+        _scratchUints.Clear();
+        if (!string.IsNullOrWhiteSpace(node.Param1)) _scratchUints.Add(ReadTypedValue(node.Param1, dt).AsRawUInt32);
+        if (!string.IsNullOrWhiteSpace(node.Param2)) _scratchUints.Add(ReadTypedValue(node.Param2, dt).AsRawUInt32);
         if (node.ExtraInputs is not null)
         {
-            foreach (string s in node.ExtraInputs)
-                list.Add(ReadTypedValue(s, dt).AsRawUInt32);
+            for (int i = 0; i < node.ExtraInputs.Count; i++)
+                _scratchUints.Add(ReadTypedValue(node.ExtraInputs[i], dt).AsRawUInt32);
         }
-        return list;
+        return _scratchUints;
     }
 
     private bool TryReadTimeSeconds(string? raw, out double seconds)
     {
-        if (OperandResolver.TryParseTimeSeconds(raw, out seconds))
-            return true;
+        if (string.IsNullOrEmpty(raw))
+        {
+            seconds = 0.0;
+            return false;
+        }
+
+        if (!_inScanCycle)
+            EnsureOperandCacheValid(_activeProgram);
+
+        if (_timeSecondsCache.TryGetValue(raw, out var cachedTime))
+        {
+            if (cachedTime.Ok)
+            {
+                seconds = cachedTime.Seconds;
+                return true;
+            }
+        }
+        else
+        {
+            bool okLit = OperandResolver.TryParseTimeSeconds(raw, out double litSec);
+            _timeSecondsCache[raw] = (okLit, litSec);
+            if (okLit)
+            {
+                seconds = litSec;
+                return true;
+            }
+        }
 
         var op = ResolveOp(raw);
         if (op.IsValid && op.IsReadable)
@@ -2699,7 +2831,8 @@ public sealed partial class PlcRuntimeEngine
 
         if (op.Area == PlcMemoryArea.DbMember)
         {
-            string dbKey = $"%DB{op.DbNumber}";
+            string baseDbKey = PlcDbKeyTable.GetDbKey(op.DbNumber);
+            string dbKey = ScopeInstanceDbKey(baseDbKey);
             if (TimerDbs.TryGetValue(dbKey, out var t))
             {
                 if (op.DbMember == "Q") return t.Q;
@@ -2714,8 +2847,12 @@ public sealed partial class PlcRuntimeEngine
                 if (op.DbMember == "R") return c.R;
                 if (op.DbMember == "LD") return c.Ld;
             }
-            if (op.DbMember == "Q" && EdgeDbPrevState.TryGetValue($"{dbKey}.Q", out bool trigQ))
-                return trigQ;
+            if (op.DbMember == "Q")
+            {
+                string qKey = _fbInstancePrefix.Length == 0 ? PlcDbKeyTable.GetDbQKey(op.DbNumber) : $"{dbKey}.Q";
+                if (EdgeDbPrevState.TryGetValue(qKey, out bool trigQ))
+                    return trigQ;
+            }
             if (op.DbMember == "CLK" && EdgeDbPrevState.TryGetValue(dbKey, out bool trigClk))
                 return trigClk;
             return false;
@@ -2824,7 +2961,7 @@ public sealed partial class PlcRuntimeEngine
 
         if (op.Area == PlcMemoryArea.DbMember)
         {
-            string dbKey = $"%DB{op.DbNumber}";
+            string dbKey = ScopeInstanceDbKey(PlcDbKeyTable.GetDbKey(op.DbNumber));
             if (op.DbMember == "CV" && CounterDbs.TryGetValue(dbKey, out var c))
                 return PlcValue.TryFromDouble(c.Cv, c.DataType, out var cvVal) ? cvVal : PlcValue.FromDInt((int)Math.Clamp(c.Cv, int.MinValue, int.MaxValue));
             if (op.DbMember == "PV" && CounterDbs.TryGetValue(dbKey, out var cp))
@@ -2913,6 +3050,8 @@ public sealed partial class PlcRuntimeEngine
         }
         if ((value.DataType == PlcDataType.LReal || op.InferredType == PlcDataType.LReal) && op.SliceKind == PlcSliceKind.None)
         {
+            if (!CanAccessRawRange(op.Area, op.DbNumber, op.ByteOffset, 8))
+                return;
             ulong bits64 = value.DataType == PlcDataType.LReal
                 ? value.AsRawUInt64
                 : unchecked((ulong)BitConverter.DoubleToInt64Bits(value.AsDouble));
@@ -2946,6 +3085,20 @@ public sealed partial class PlcRuntimeEngine
             WriteTypedValue(op, v);
     }
 
+    private bool CanAccessRawRange(PlcMemoryArea area, int dbNum, int offset, int sizeBytes)
+    {
+        if (offset < 0 || sizeBytes <= 0) return false;
+        byte[]? buf = area switch
+        {
+            PlcMemoryArea.I => _imageI,
+            PlcMemoryArea.Q => _imageQ,
+            PlcMemoryArea.M => _memoryM,
+            PlcMemoryArea.DB => GetOrCreateDbBuffer(dbNum),
+            _ => null
+        };
+        return buf is not null && offset + sizeBytes <= buf.Length;
+    }
+
     private bool TryReadRawBytes(PlcMemoryArea area, int dbNum, int offset, int sizeBytes, bool isImmediate, out uint raw)
     {
         raw = 0;
@@ -2967,47 +3120,51 @@ public sealed partial class PlcRuntimeEngine
 
         if (area == PlcMemoryArea.I && isImmediate)
         {
-            byte ReadPhysicalDiByte(int byteOff)
+            if (offset + sizeBytes > _imageI.Length || sizeBytes is not (1 or 2 or 4))
+                return false;
+
+            byte ReadPhysicalInputByte(int byteOff)
             {
-                byte b = 0;
-                for (int i = 0; i < 8; i++)
+                if (byteOff * 8 < PhysicalDi.Length)
                 {
-                    int idx = byteOff * 8 + i;
-                    bool val = _watchInputBitOverrides.TryGetValue(idx, out bool forced)
-                        ? forced
-                        : (idx < PhysicalDi.Length && PhysicalDi[idx]);
-                    if (val) b |= (byte)(1 << i);
+                    byte b = 0;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        int idx = byteOff * 8 + i;
+                        bool val = _watchInputBitOverrides.TryGetValue(idx, out bool forced)
+                            ? forced
+                            : (idx < PhysicalDi.Length && PhysicalDi[idx]);
+                        if (val) b |= (byte)(1 << i);
+                    }
+                    return b;
                 }
-                return b;
+
+                if (byteOff is 64 or 65)
+                {
+                    short v = _watchAiOverrides.TryGetValue(64, out short f0)
+                        ? f0
+                        : (short)Math.Clamp(PhysicalAi[0], short.MinValue, short.MaxValue);
+                    ushort u = unchecked((ushort)v);
+                    return byteOff == 64 ? (byte)(u >> 8) : (byte)(u & 0xFF);
+                }
+
+                if (byteOff is 66 or 67)
+                {
+                    short v = _watchAiOverrides.TryGetValue(66, out short f1)
+                        ? f1
+                        : (short)Math.Clamp(PhysicalAi[1], short.MinValue, short.MaxValue);
+                    ushort u = unchecked((ushort)v);
+                    return byteOff == 66 ? (byte)(u >> 8) : (byte)(u & 0xFF);
+                }
+
+                return _imageI[byteOff];
             }
 
-            if (sizeBytes == 2 && offset == 64)
-            {
-                short v = _watchAiOverrides.TryGetValue(64, out short f0) ? f0 : (short)Math.Clamp(PhysicalAi[0], short.MinValue, short.MaxValue);
-                raw = unchecked((ushort)v);
-                return true;
-            }
-            if (sizeBytes == 2 && offset == 66)
-            {
-                short v = _watchAiOverrides.TryGetValue(66, out short f1) ? f1 : (short)Math.Clamp(PhysicalAi[1], short.MinValue, short.MaxValue);
-                raw = unchecked((ushort)v);
-                return true;
-            }
-            if (sizeBytes == 1 && offset <= 1)
-            {
-                raw = ReadPhysicalDiByte(offset);
-                return true;
-            }
-            if (sizeBytes == 2 && offset == 0)
-            {
-                raw = (uint)((ReadPhysicalDiByte(0) << 8) | ReadPhysicalDiByte(1));
-                return true;
-            }
-            if (sizeBytes == 4 && offset == 0)
-            {
-                raw = (uint)((ReadPhysicalDiByte(0) << 24) | (ReadPhysicalDiByte(1) << 16));
-                return true;
-            }
+            uint assembled = 0;
+            for (int i = 0; i < sizeBytes; i++)
+                assembled = (assembled << 8) | ReadPhysicalInputByte(offset + i);
+            raw = assembled;
+            return true;
         }
 
         // Ghi thanh ghi độ rộng xung PWM1..PWM4 đã xử lý ở TryWriteRawBytes; ở đây chỉ đọc _imageI/_imageQ/_memoryM/_rawDbs
@@ -3067,9 +3224,22 @@ public sealed partial class PlcRuntimeEngine
                 return false;
         }
 
-        if (area == PlcMemoryArea.Q && isImmediate && offset <= 1)
+        if (area == PlcMemoryArea.Q && isImmediate)
         {
-            Phase3_WriteProcessImageToPhysicalOutputs();
+            // Ghi tức thời :P chỉ cập nhật đúng dải byte [offset .. offset + sizeBytes - 1] ra PhysicalDq, KHÔNG xả sớm các byte khác!
+            int endByte = Math.Min(offset + sizeBytes, _imageQ.Length);
+            for (int b = offset; b < endByte; b++)
+            {
+                for (int bit = 0; bit < 8; bit++)
+                {
+                    int dqIdx = b * 8 + bit;
+                    if (dqIdx >= PhysicalDq.Length) break;
+                    if (_watchOutputBitOverrides.TryGetValue(dqIdx, out bool forcedQ))
+                        PhysicalDq[dqIdx] = forcedQ;
+                    else
+                        PhysicalDq[dqIdx] = ((_imageQ[b] >> bit) & 1) != 0;
+                }
+            }
         }
         return true;
     }
