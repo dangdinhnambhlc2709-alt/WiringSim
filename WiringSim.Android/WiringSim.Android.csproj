@@ -9,8 +9,8 @@
     <AssemblyName>WiringSim.Android</AssemblyName>
     <RootNamespace>WiringSim.Android</RootNamespace>
     <ApplicationId>com.ddnsoftware.wiringsim</ApplicationId>
-    <ApplicationVersion>140</ApplicationVersion>
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>

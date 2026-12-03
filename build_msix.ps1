@@ -1,11 +1,11 @@
 ﻿<#
 .SYNOPSIS
-    Builds and packages WiringSim v1.3.4.0 as an unsigned x64 MSIX package
+    Builds and packages WiringSim v1.4.1.0 as an unsigned x64 MSIX package
     ready for submission to Microsoft Partner Center (Microsoft Store signs it).
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.3.4.0",
+    [string]$Version = "1.4.1.0",
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64"
 )

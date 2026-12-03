@@ -83,3 +83,57 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 | **Lăn chuột / Kéo nền trống** | Phóng to, thu nhỏ (Zoom) và di chuyển vùng nhìn (Pan) |
 
 ---
+
+
+## 📱 WiringSim for Android (v1.0.0) — Phiên bản Di động (Tiếng Việt & English)
+
+![Android](https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)
+![UI](https://img.shields.io/badge/Framework-.NET%2010%20%7C%20Avalonia%20UI-8B44AC?style=flat-square&logo=dotnet)
+![Version](https://img.shields.io/badge/Android%20Release-v1.0.0-0078D6?style=flat-square)
+![Compatibility](https://img.shields.io/badge/Project%20Format-.json%20100%25%20PC%20Compatible-orange?style=flat-square)
+
+### 🇻🇳 Giới thiệu & Tính năng nổi bật (Tiếng Việt)
+
+**WiringSim for Android (`v1.0.0`)** mang trọn vẹn lõi mô phỏng điện công nghiệp và lập trình PLC của WiringSim lên điện thoại & máy tính bảng Android, chia sẻ chung nền tảng tính toán `WiringSim.Core` với bản Windows PC.
+
+* **Giao diện cảm ứng xoay ngang tối ưu không gian vẽ:** Tự động khóa chế độ màn hình ngang toàn màn hình (Immersive Landscape), hỗ trợ vùng an toàn tai thỏ / camera nốt ruồi (Display Cutout) và bố cục thích ứng linh hoạt 2 cột trên điện thoại / 3 cột trên máy tính bảng.
+* **Đi dây cảm ứng thông minh & tự động rẽ nhánh T-Junction:** Kéo thả thiết bị mượt mà, chạm 2 điểm cực để đi dây theo màu pha tiêu chuẩn (`L1 / L2 / L3 / N / PE`), tùy chỉnh tiết diện dây điều khiển / động lực, hỗ trợ dây vuông góc hoặc cong mượt và tự động tạo nút rẽ nhánh chữ T (**T-Junction**) khi đấu vào thân dây.
+* **Tương thích 100% tệp `.json` với bản Windows PC:** Mở, chỉnh sửa và lưu trực tiếp các bản vẽ mạch điện `.json` qua bộ chọn tệp hệ thống Android — hoàn toàn tương thích hai chiều với WiringSim trên Windows.
+* **Tích hợp Mạch nguyên lý IEC 60617, Netlist Check & PLC Ladder:** Chuyển đổi nhanh giữa bảng đấu dây thực tế và **Sơ đồ nguyên lý chuẩn IEC 60617** có **Kiểm tra đối chiếu đấu dây (Netlist Check)**, cùng trình **Lập trình PLC Ladder** (Ladder OB1, PLC Tags, I/O Monitor, biên dịch & nạp chạy trực tiếp trên thiết bị).
+* **Tự động kiểm tra cập nhật qua GitHub Releases:** Tự động kiểm tra bản phát hành Android mới (`android-v*`) trên GitHub Releases và hỗ trợ tải nhanh tệp `.apk` trực tiếp ngay trong ứng dụng.
+
+#### Ảnh chụp màn hình trên Android
+
+**1. Giao diện vẽ mạch & đi dây cảm ứng trên màn hình ngang:**
+
+![WiringSim Android - Wiring Canvas](docs/images/android/android-wiring-canvas.png)
+
+**2. Ngăn kéo Menu chính & Ngăn kéo Thư viện thiết bị:**
+
+![WiringSim Android - Main Menu and Component Library](docs/images/android/android-menu-library.png)
+
+**3. Mạch nguyên lý chuẩn IEC 60617 & Kiểm tra đối chiếu đấu dây (Netlist Check):**
+
+![WiringSim Android - IEC 60617 Schematic and Netlist Check](docs/images/android/android-schematic-plc.png)
+
+#### Cách tải và cài đặt trên Android (`.apk`)
+1. Truy cập mục [**GitHub Releases**](https://github.com/dangdinhnambhlc2709-alt/WiringSim/releases) và chọn bản phát hành **`android-v1.0.0`** (hoặc bản `android-v*` mới nhất).
+2. Tải tệp **`WiringSim-Android-v1.0.0.apk`** về điện thoại hoặc máy tính bảng Android (yêu cầu **Android 7.0 / API 24** trở lên).
+3. Mở tệp `.apk` vừa tải; nếu hệ thống yêu cầu, bật quyền **Cài đặt ứng dụng không xác định** (*Install unknown apps*) cho trình duyệt hoặc trình quản lý tệp, sau đó nhấn **Cài đặt (Install)**.
+
+---
+
+### 🇬🇧 Overview & Key Features (English)
+
+**WiringSim for Android (`v1.0.0`)** brings the full industrial electrical wiring & PLC simulation engine of WiringSim to Android phones and tablets, powered by the shared `WiringSim.Core` engine used by the Windows PC edition.
+
+* **Touch-First Landscape Workspace:** Optimized immersive landscape layout that maximizes canvas area, respects display cutouts / safe areas, and adapts responsively between phones (2-column library) and tablets (3-column library).
+* **Smart Touch Wiring & Automatic T-Junctions:** Drag and place industrial components, tap two terminals to route standard color-coded wires (`L1 / L2 / L3 / N / PE`) with selectable control/power gauges and orthogonal/curved styles, plus automatic **T-Junction** branching when tapping existing wires.
+* **100% `.json` Compatibility with Windows PC:** Open, edit, and save `.json` circuit projects via Android's native Storage Provider with full two-way compatibility with WiringSim for Windows.
+* **Built-In IEC 60617 Schematic, Netlist Check & PLC Ladder:** Switch seamlessly between the physical wiring panel, the **IEC 60617 Schematic Editor** with automated **Wiring Netlist Check**, and the mobile **PLC Ladder Editor** (OB1 Ladder, PLC Tags, I/O Monitor, compile & live simulation).
+* **Automatic GitHub Update Checker:** Checks GitHub Releases (`android-v*`) automatically in the background and lets you download updated `.apk` builds directly.
+
+#### How to Download & Install (`.apk`)
+1. Open the project's [**GitHub Releases**](https://github.com/dangdinhnambhlc2709-alt/WiringSim/releases) page and locate the **`android-v1.0.0`** release (or the latest `android-v*` tag).
+2. Download **`WiringSim-Android-v1.0.0.apk`** on your Android phone or tablet (**Android 7.0 / API 24** or higher).
+3. Tap the downloaded `.apk` file; if prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.

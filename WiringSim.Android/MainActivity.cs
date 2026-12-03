@@ -45,7 +45,7 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
         }
         catch
         {
-            GitHubUpdateService.OverrideCurrentVersion ??= "1.4.0";
+            GitHubUpdateService.OverrideCurrentVersion ??= "1.0.0";
         }
     }
 

@@ -5,6 +5,7 @@ publish/
 publish_msix/
 .tools/
 *.msix
+*.apk
 *.user
 *.suo
 *.cache
