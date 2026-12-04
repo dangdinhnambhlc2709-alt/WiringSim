@@ -125,18 +125,8 @@ public partial class PlcLadderEditorControl : UserControl
         UpdateDisplayModeButtonText();
         UpdatePlcThemeButtonLabel();
 
-        LocalizationManager.LanguageChanged += () =>
-        {
-            BuildInstructionsTree(TbInstructionSearch?.Text ?? string.Empty);
-            UpdateDisplayModeButtonText();
-            RenderFavoritesBar();
-            RefreshAllViews();
-        };
-        ThemeManager.ThemeChanged += () =>
-        {
-            UpdatePlcThemeButtonLabel();
-            RefreshAllViews();
-        };
+        Loaded += OnEditorLoaded;
+        Unloaded += OnEditorUnloaded;
         SizeChanged += (_, _) =>
         {
             if (_isInstructionsVisible && InstructionsColumn is not null)
@@ -148,6 +138,34 @@ public partial class PlcLadderEditorControl : UserControl
         };
     }
 
+    private void OnEditorLoaded(object sender, RoutedEventArgs e)
+    {
+        LocalizationManager.LanguageChanged -= OnEditorLanguageChanged;
+        LocalizationManager.LanguageChanged += OnEditorLanguageChanged;
+        ThemeManager.ThemeChanged -= OnEditorThemeChanged;
+        ThemeManager.ThemeChanged += OnEditorThemeChanged;
+    }
+
+    private void OnEditorUnloaded(object sender, RoutedEventArgs e)
+    {
+        LocalizationManager.LanguageChanged -= OnEditorLanguageChanged;
+        ThemeManager.ThemeChanged -= OnEditorThemeChanged;
+    }
+
+    private void OnEditorLanguageChanged()
+    {
+        BuildInstructionsTree(TbInstructionSearch?.Text ?? string.Empty);
+        UpdateDisplayModeButtonText();
+        RenderFavoritesBar();
+        RefreshAllViews();
+    }
+
+    private void OnEditorThemeChanged()
+    {
+        UpdatePlcThemeButtonLabel();
+        RefreshAllViews();
+    }
+
     public void BindPlc(PlcControllerComponent? plc, bool openTagTable = false)
     {
         _plc = plc;
@@ -156,6 +174,10 @@ public partial class PlcLadderEditorControl : UserControl
         _selectedNode = null;
         _selectedBranch = plc?.DraftProgram.Networks.FirstOrDefault()?.MainBranch;
         ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
+        _autoTargetGraphNode = null;
+        _emptyBoxTargetGraphNode = null;
+        _addrPickerTag = null;
         var firstNet = plc?.DraftProgram.Networks.FirstOrDefault();
         _selectedGraphNode = firstNet is not null ? firstNet.ResolveEffectiveGraph().Nodes.FirstOrDefault() : null;
         _selectedTag = null;
@@ -165,6 +187,30 @@ public partial class PlcLadderEditorControl : UserControl
         CancelInlineEdit(rerender: false);
         CloseAllPopups();
         ClearUndoRedo();
+
+        // Giải phóng toàn bộ Visual Tree & danh sách Live Updaters cũ để tránh rò rỉ tham chiếu khi BindPlc(null) hoặc đổi PLC
+        NetworksContainer.Children.Clear();
+        _liveOnlineUpdaters.Clear();
+        _renderedNodeVisuals.Clear();
+        _renderedPinVisuals.Clear();
+        _nodeSelectionBorders.Clear();
+        _networkCardBorders.Clear();
+        _emptySlotBorders.Clear();
+        _graphRailLines.Clear();
+        _graphEmptyHintBorders.Clear();
+        _graphWireVisuals.Clear();
+        _graphInlineVisuals.Clear();
+        _graphBoxVisuals.Clear();
+        _graphBoolPinDots.Clear();
+        _graphParamPinWraps.Clear();
+        TagRowsStack.Children.Clear();
+        _tagLiveTextBlocks.Clear();
+        WatchRowsStack.Children.Clear();
+        _watchLiveTextBlocks.Clear();
+        _watchTypeTextBlocks.Clear();
+        _watchAddrTextBlocks.Clear();
+        ForceRowsStack.Children.Clear();
+        _forceLiveTextBlocks.Clear();
 
         if (openTagTable)
             RbTabTags.IsChecked = true;
@@ -177,7 +223,6 @@ public partial class PlcLadderEditorControl : UserControl
 
         RebuildBlockSelectorCombo();
         RenderFavoritesBar();
-        EnsureDefaultWatchEntries(plc?.DraftProgram);
         RefreshAllViews();
     }
 
@@ -406,12 +451,14 @@ public partial class PlcLadderEditorControl : UserControl
             _selectedBranch = null;
             _selectedNode = null;
             ClearGraphSubSelection();
+            ClearInPlaceGraphOverlays();
             return;
         }
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
         _selectedBranch = nets[_selectedNetworkIndex].MainBranch;
         _selectedNode = _selectedBranch.Nodes.FirstOrDefault();
         ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         _selectedGraphNode = nets[_selectedNetworkIndex].ResolveEffectiveGraph().Nodes.FirstOrDefault();
     }
 
@@ -477,20 +524,17 @@ public partial class PlcLadderEditorControl : UserControl
                 pasted.SymbolName = $"DB_{dbNum}";
             }
 
-            string fromId = _selectedGraphNode?.Id ?? LadderNetworkGraph.PowerRailNodeId;
-            string fromPin = _selectedGraphNode is not null
-                ? PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind)
+            bool validAnchor = _selectedGraphNode is not null && graph.FindNode(_selectedGraphNode.Id) is not null;
+            string fromId = validAnchor ? _selectedGraphNode!.Id : LadderNetworkGraph.PowerRailNodeId;
+            string fromPin = validAnchor
+                ? PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode!.Kind)
                 : PlcPinNames.Out;
             graph.Nodes.Add(pasted);
-            graph.Connections.Add(new LadderConnection
-            {
-                FromNodeId = fromId,
-                FromPin = fromPin,
-                ToNodeId = pasted.Id,
-                ToPin = PlcPinSchema.GetPrimaryFlowInputPin(pasted.Kind)
-            });
+            graph.AddConnection(fromId, fromPin, pasted.Id, PlcPinSchema.GetPrimaryFlowInputPin(pasted.Kind));
+            graph.IncrementStructureVersion();
 
             ClearGraphSubSelection();
+            ClearInPlaceGraphOverlays();
             _selectedGraphNode = pasted;
             NotifyProgramChanged();
             RenderNetworks();

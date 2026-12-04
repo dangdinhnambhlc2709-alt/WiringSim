@@ -87,6 +87,7 @@ public partial class PlcLadderView : UserControl
     private readonly List<MobileBoxVisual> _boxNodeVisuals = new();
     private readonly List<MobileBoolPinVisual> _boolPinVisuals = new();
     private readonly Dictionary<int, TextBlock> _tagLiveTextBlocks = new();
+    private bool _isRebuildingUi;
 
     // Modal chỉnh sửa Node & Pin động
     private LadderGraphNode? _editingGraphNode;
@@ -104,13 +105,30 @@ public partial class PlcLadderView : UserControl
     {
         InitializeComponent();
         BuildIoChips();
-        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
-        ThemeManager.ThemeChanged += OnThemeChanged;
-        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         ApplySafeAreaInsets(SafeAreaService.Insets);
         ApplyThemeChrome();
         RefreshLocalizedTexts();
         UpdateUndoRedoButtons();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        ThemeManager.ThemeChanged += OnThemeChanged;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
+        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
+        ApplySafeAreaInsets(SafeAreaService.Insets);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
     }
 
     private static MobileTiaPalette GetPalette()
@@ -849,6 +867,19 @@ public partial class PlcLadderView : UserControl
 
     private void RebuildNetworksUi()
     {
+        _isRebuildingUi = true;
+        try
+        {
+            RebuildNetworksUiCore();
+        }
+        finally
+        {
+            _isRebuildingUi = false;
+        }
+    }
+
+    private void RebuildNetworksUiCore()
+    {
         NetworksHost.Children.Clear();
         _liveOnlineUpdaters.Clear();
         _networkCardVisuals.Clear();
@@ -951,12 +982,15 @@ public partial class PlcLadderView : UserControl
                 if (_selectedNetworkIndex != netIdx)
                 {
                     _selectedNetworkIndex = netIdx;
+                    ClearGraphSubSelection();
                     UpdateGraphSelectionInPlace();
                     UpdateSelectionStatusBar();
                 }
             };
             tbTitle.LostFocus += (_, _) =>
             {
+                if (_isRebuildingUi || _plc is null || !_plc.DraftProgram.Networks.Contains(net))
+                    return;
                 string t = (tbTitle.Text ?? string.Empty).Trim();
                 if (t != net.Title)
                 {
@@ -1047,6 +1081,8 @@ public partial class PlcLadderView : UserControl
                 };
                 tbCmt.LostFocus += (_, _) =>
                 {
+                    if (_isRebuildingUi || _plc is null || !_plc.DraftProgram.Networks.Contains(net))
+                        return;
                     string c = (tbCmt.Text ?? string.Empty).Trim();
                     if (c != net.Comment)
                     {

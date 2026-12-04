@@ -490,6 +490,14 @@ public sealed class WiringCanvasControl : FrameworkElement
         _wires.Clear();
         _wireGeometryCache.Clear();
         CancelDraftWire();
+        ReleaseHeldControls();
+        _isPanning = false;
+        _draggingComponent = null;
+        _dragComponentMoved = false;
+        _draggingWaypointIndex = -1;
+        _draggingParallelSegmentIndex = -1;
+        _draggingAh3Dial = null;
+        _pendingWireDragBranchSource = null;
         SetSelection(null, null);
         _hoveredComponent = null;
         _hoveredTerminal = null;
@@ -516,7 +524,16 @@ public sealed class WiringCanvasControl : FrameworkElement
         _wires.Clear();
         _wireGeometryCache.Clear();
         CancelDraftWire();
+        ReleaseHeldControls();
+        _isPanning = false;
+        _draggingComponent = null;
+        _dragComponentMoved = false;
+        _draggingWaypointIndex = -1;
+        _draggingParallelSegmentIndex = -1;
+        _draggingAh3Dial = null;
+        _pendingWireDragBranchSource = null;
         SetSelection(null, null);
+        _hoveredComponent = null;
         _hoveredTerminal = null;
         _hoveredWire = null;
         _activeFault = null;
@@ -1167,7 +1184,9 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (existing is not null)
         {
             existing.ColorPreset = ActiveWireColor;
+            bool widthChanged = Math.Abs(existing.StrokeWidth - ActiveWireStrokeWidth) > 0.01;
             existing.StrokeWidth = ActiveWireStrokeWidth;
+            if (widthChanged) RefreshWireTopology();
             CancelDraftWire();
             CircuitModified?.Invoke();
             InvalidateVisual();
@@ -1257,7 +1276,9 @@ public sealed class WiringCanvasControl : FrameworkElement
                 onStartBranchHere: () => StartBranchFromWire(wire, rightClickPt),
                 onChangeStrokeWidth: newWidth =>
                 {
+                    bool widthChanged = Math.Abs(wire.StrokeWidth - newWidth) > 0.01;
                     wire.StrokeWidth = newWidth;
+                    if (widthChanged) RefreshWireTopology();
                     CircuitModified?.Invoke();
                     InvalidateVisual();
                 });
@@ -1732,7 +1753,10 @@ public sealed class WiringCanvasControl : FrameworkElement
                 _draggingComponent = null;
                 _dragComponentMoved = false;
                 ReleaseMouseCapture();
-                if (_topologyDirty) RefreshWireTopology();
+                if (moved)
+                    RebuildWireRoutes();
+                else if (_topologyDirty)
+                    RefreshWireTopology();
                 if (moved) CircuitModified?.Invoke();
                 InvalidateVisual();
             }
@@ -1748,6 +1772,8 @@ public sealed class WiringCanvasControl : FrameworkElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        bool movedComponent = _draggingComponent is not null && _dragComponentMoved;
+        bool editedWire = _draggingWaypointIndex >= 0 || _draggingParallelSegmentIndex >= 0;
         _isPanning = false;
         _draggingComponent = null;
         _dragComponentMoved = false;
@@ -1755,9 +1781,16 @@ public sealed class WiringCanvasControl : FrameworkElement
         _pendingWireDragBranchSource = null;
         _draggingWaypointIndex = -1;
         _draggingParallelSegmentIndex = -1;
-        if (_topologyDirty)
+        if (movedComponent)
         {
-            RefreshWireTopology();
+            RebuildWireRoutes();
+            CircuitModified?.Invoke();
+            InvalidateVisual();
+        }
+        else if (_topologyDirty || editedWire)
+        {
+            if (_topologyDirty) RefreshWireTopology();
+            if (editedWire) CircuitModified?.Invoke();
             InvalidateVisual();
         }
         ReleaseHeldControls();
@@ -1903,6 +1936,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     private void ApplyZoomAtScreenPoint(double newScale, Point screenPivot)
     {
+        if (!double.IsFinite(newScale)) return;
         double clamped = Math.Clamp(newScale, MinZoom, MaxZoom);
         Point beforeCanvas = ScreenToCanvas(screenPivot);
         ZoomScale = clamped;
@@ -1998,12 +2032,13 @@ public sealed class WiringCanvasControl : FrameworkElement
                 var jDot = dots[i];
                 if (!visibleCanvasRect.Contains(jDot.Position))
                     continue;
-                var (_, brightHex, glowHex) = GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
-                bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+                var refWire = jDot.RefWire;
+                var (_, brightHex, glowHex) = GetWirePaletteColors(refWire.ColorPreset, theme.IsDark);
+                bool isHot = CurrentMode == AppMode.Simulation && refWire.IsEnergized;
                 if (isHot)
                     dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
 
-                double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+                double r = Math.Clamp(3.6 + refWire.StrokeWidth * 0.55, 4.4, 6.2);
                 string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
                 Pen ring = ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1);
                 dc.DrawEllipse(ComponentRenderer.CreateSolid(fillHex), ring, jDot.Position, r, r);

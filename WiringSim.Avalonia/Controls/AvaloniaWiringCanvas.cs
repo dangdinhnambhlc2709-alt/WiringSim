@@ -103,6 +103,7 @@ public sealed class AvaloniaWiringCanvas : Control
     private bool _hasPendingDragMove;
     private Point _pendingDragCanvasPt;
     private bool _dragMoveFlushScheduled;
+    private int _dragFlushGeneration;
 
     // Interactive simulation hold/dial state
     private ElectricalComponent? _heldComponent;
@@ -116,8 +117,10 @@ public sealed class AvaloniaWiringCanvas : Control
 
     // Animation loop (60-120 FPS VSync via TopLevel.RequestAnimationFrame + 8ms fallback timer)
     private readonly DispatcherTimer _animTimer;
+    private bool _isAttached;
     private bool _isAnimationRunning;
     private bool _rafScheduled;
+    private int _rafGeneration;
     private bool _isActivelyAnimating;
     private int _lastDiscreteSimVisualHash;
     private double _dashPhase;
@@ -241,9 +244,6 @@ public sealed class AvaloniaWiringCanvas : Control
         };
         _animTimer.Tick += OnAnimationFallbackTick;
 
-        ThemeManager.ThemeChanged += OnCanvasThemeChanged;
-        LocalizationManager.LanguageChanged += InvalidateVisual;
-
         // Also support native PinchGestureEvent if platform raises it
         AddHandler(Gestures.PinchEvent, OnPinchGesture);
     }
@@ -257,6 +257,11 @@ public sealed class AvaloniaWiringCanvas : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        _isAttached = true;
+        ThemeManager.ThemeChanged -= OnCanvasThemeChanged;
+        ThemeManager.ThemeChanged += OnCanvasThemeChanged;
+        LocalizationManager.LanguageChanged -= InvalidateVisual;
+        LocalizationManager.LanguageChanged += InvalidateVisual;
         if (_isAnimationRunning)
             ScheduleNextAnimationFrame();
     }
@@ -264,8 +269,33 @@ public sealed class AvaloniaWiringCanvas : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _isAttached = false;
+        _rafGeneration++;
         _animTimer.Stop();
         _rafScheduled = false;
+        ThemeManager.ThemeChanged -= OnCanvasThemeChanged;
+        LocalizationManager.LanguageChanged -= InvalidateVisual;
+        ResetInteractionState();
+    }
+
+    public void ResetInteractionState()
+    {
+        CancelDraftWire();
+        ReleaseHeldComponent();
+        _isDraggingComponent = false;
+        _draggingComponent = null;
+        _dragMovedSignificantly = false;
+        _hasPendingDragMove = false;
+        _dragMoveFlushScheduled = false;
+        _dragFlushGeneration++;
+        _draggingAh3 = null;
+        _isPanning = false;
+        _isMultiTouchNavigating = false;
+        _activePointers.Clear();
+        _primaryPointerId = -1;
+        _pendingWireDragBranchSource = null;
+        if (_topologyDirty)
+            RefreshWireTopology();
     }
 
     public void SetAnimationRunning(bool running)
@@ -275,10 +305,12 @@ public sealed class AvaloniaWiringCanvas : Control
         {
             _lastAnimTime = DateTime.UtcNow;
             _lastDiscreteSimVisualHash = ComputeDiscreteSimVisualHash();
-            ScheduleNextAnimationFrame();
+            if (_isAttached)
+                ScheduleNextAnimationFrame();
         }
         else
         {
+            _rafGeneration++;
             _animTimer.Stop();
             _rafScheduled = false;
             _isActivelyAnimating = false;
@@ -307,7 +339,7 @@ public sealed class AvaloniaWiringCanvas : Control
 
     private void ScheduleNextAnimationFrame()
     {
-        if (!_isAnimationRunning) return;
+        if (!_isAnimationRunning || !_isAttached) return;
 
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not null)
@@ -315,7 +347,8 @@ public sealed class AvaloniaWiringCanvas : Control
             if (_animTimer.IsEnabled) _animTimer.Stop();
             if (_rafScheduled) return;
             _rafScheduled = true;
-            topLevel.RequestAnimationFrame(OnAnimationFrame);
+            int gen = _rafGeneration;
+            topLevel.RequestAnimationFrame(_ => OnAnimationFrame(gen));
         }
         else if (!_animTimer.IsEnabled)
         {
@@ -323,17 +356,18 @@ public sealed class AvaloniaWiringCanvas : Control
         }
     }
 
-    private void OnAnimationFrame(TimeSpan _)
+    private void OnAnimationFrame(int generation)
     {
+        if (generation != _rafGeneration) return;
         _rafScheduled = false;
-        if (!_isAnimationRunning) return;
+        if (!_isAnimationRunning || !_isAttached) return;
         StepAnimationFrame();
         ScheduleNextAnimationFrame();
     }
 
     private void OnAnimationFallbackTick(object? sender, EventArgs e)
     {
-        if (!_isAnimationRunning)
+        if (!_isAnimationRunning || !_isAttached)
         {
             _animTimer.Stop();
             return;
@@ -358,10 +392,11 @@ public sealed class AvaloniaWiringCanvas : Control
         bool autoFit = true,
         bool clearHistory = true)
     {
-        CancelDraftWire();
-        ReleaseHeldComponent();
+        ResetInteractionState();
         _selectedComponent = null;
         _selectedWire = null;
+        _hoveredComponent = null;
+        _hoveredTerminal = null;
         _activeFault = null;
 
         _components.Clear();
@@ -823,11 +858,17 @@ public sealed class AvaloniaWiringCanvas : Control
             }
         }
 
+        bool wasActivelyAnimating = _isActivelyAnimating;
         _isActivelyAnimating = needsRedraw;
         if (needsRedraw)
         {
             _dashPhase = (_dashPhase - dt * 24.0) % 24.0;
             _faultPulsePhase = (_faultPulsePhase + dt * 4.5) % (Math.PI * 2.0);
+            InvalidateVisual();
+        }
+        else if (wasActivelyAnimating)
+        {
+            // Vẽ lại khung hình cuối cùng khi chuyển từ trạng thái đang chạy/dẫn dòng về trạng thái nghỉ
             InvalidateVisual();
         }
     }
@@ -850,36 +891,78 @@ public sealed class AvaloniaWiringCanvas : Control
                 switch (c)
                 {
                     case PlcControllerComponent plc:
-                        h = (h * 31) + (plc.IsPowered ? 1 : 0) + ((int)plc.CpuState << 2) + (plc.HasOutputShortFault ? 32 : 0);
+                        h = (h * 31) + (plc.IsPowered ? 1 : 0) + ((int)plc.CpuState << 2)
+                            + (plc.HasOutputShortFault ? 32 : 0) + (plc.HasCompileError ? 64 : 0) + (plc.IsDownloading ? 128 : 0);
                         for (int k = 0; k < plc.Runtime.Di.Length; k++)
                             if (plc.Runtime.Di[k]) h = (h * 31) + (k + 101);
                         for (int k = 0; k < plc.Runtime.Dq.Length; k++)
                             if (plc.Runtime.Dq[k]) h = (h * 31) + (k + 201);
                         break;
                     case ContactorComponent cont:
-                        h = (h * 31) + (cont.IsCoilEnergized ? 7 : 3);
+                        h = (h * 31) + (cont.IsCoilEnergized ? 7 : 3) + ((int)cont.SupplyStatus << 4);
+                        break;
+                    case IntermediateRelayComponent relay:
+                        h = (h * 31) + (relay.IsCoilEnergized ? 9 : 3) + ((int)relay.SupplyStatus << 4);
                         break;
                     case TimerOnDelayComponent tm:
-                        h = (h * 31) + (tm.IsCoilEnergized ? 1 : 0) + (tm.IsTimedOut ? 2 : 0) + (int)Math.Round(tm.RemainingSeconds * 10);
+                        h = (h * 31) + (tm.IsCoilEnergized ? 1 : 0) + (tm.IsTimedOut ? 2 : 0) + (tm.IsStarActive ? 4 : 0)
+                            + ((int)tm.SupplyStatus << 4) + (int)Math.Round(tm.RemainingSeconds * 10);
                         break;
                     case RotaryTimerAh3Component ah3:
-                        h = (h * 31) + (ah3.IsCoilEnergized ? 1 : 0) + (ah3.IsTimeUp ? 2 : 0) + (int)Math.Round(ah3.RemainingSeconds * 10);
+                        h = (h * 31) + (ah3.IsCoilEnergized ? 1 : 0) + (ah3.IsTimeUp ? 2 : 0)
+                            + ((int)ah3.SupplyStatus << 4) + (int)Math.Round(ah3.RemainingSeconds * 10);
                         break;
                     case PilotLightComponent lamp:
-                        h = (h * 31) + (lamp.IsLit ? 11 : 5);
+                        h = (h * 31) + (lamp.IsLit ? 11 : 5) + ((int)lamp.SupplyStatus << 4);
                         break;
                     case ResidentialLampComponent resLamp:
-                        h = (h * 31) + (resLamp.IsLit ? 13 : 5);
+                        h = (h * 31) + (resLamp.IsLit ? 13 : 5) + ((int)resLamp.SupplyStatus << 4);
+                        break;
+                    case IlluminatedPushButtonComponent ipb:
+                        h = (h * 31) + (ipb.IsLit ? 1 : 0) + (ipb.IsPressed ? 2 : 0) + ((int)ipb.SupplyStatus << 4);
+                        break;
+                    case FuseComponent fuse:
+                        h = (h * 31) + (fuse.IsBlown ? 23 : 7);
                         break;
                     case ICircuitBreaker cb:
                         h = (h * 31) + (cb.IsOn ? 1 : 0) + (cb.IsTripped ? 2 : 0);
                         break;
                     case ThermalOverloadRelayComponent tr:
-                        h = (h * 31) + (tr.IsTripped ? 19 : 7);
+                        h = (h * 31) + (tr.IsTripped ? 19 : 7) + (int)Math.Round(tr.ThermalLoadRatio * 100) + (int)Math.Round(tr.MeasuredCurrentAmps * 10);
                         break;
                     case VfdComponent vfd:
-                        h = (h * 31) + (vfd.IsPowered ? 1 : 0) + (vfd.IsRunning ? 2 : 0) + (int)Math.Round(vfd.CurrentSignedFreqHz * 10);
+                        h = (h * 31) + (vfd.IsPowered ? 1 : 0) + (vfd.IsRunning ? 2 : 0) + (vfd.HasFault ? 4 : 0)
+                            + ((int)vfd.P01_RunSource << 4) + ((int)vfd.P02_FreqSource << 7)
+                            + (int)Math.Round(vfd.CurrentSignedFreqHz * 10)
+                            + (int)Math.Round(vfd.ComputeTargetFrequencyHz() * 10)
+                            + (int)Math.Round(vfd.OutputCurrentAmps * 10);
                         break;
+                    case VoltmeterComponent vm:
+                        h = (h * 31) + (vm.IsOverRange ? 1 : 0) + (int)Math.Round(vm.MeasuredVoltage * 10);
+                        break;
+                    case AmmeterComponent am:
+                        h = (h * 31) + (am.IsOverRange ? 1 : 0) + (int)Math.Round(am.DisplayedAmps * 10);
+                        break;
+                    case IndustrialSensorComponent sensor:
+                        h = (h * 31) + (sensor.IsPowered ? 1 : 0) + (sensor.IsOut1Closed ? 2 : 0) + (sensor.IsOut2Closed ? 4 : 0)
+                            + (sensor.IsTargetDetected ? 8 : 0) + (sensor.IsReversePolarity ? 16 : 0) + (sensor.IsConductingNow ? 32 : 0);
+                        break;
+                    case MotorLinearTrackComponent mlt:
+                        h = (h * 31) + (mlt.IsPhaseLost ? 1 : 0) + ((mlt.RotationDirection + 2) << 2)
+                            + (mlt.IsLs1Actuated ? 16 : 0) + (mlt.IsLs2Actuated ? 32 : 0)
+                            + (int)Math.Round(mlt.CarriagePosition * 100);
+                        break;
+                    case Motor3PhaseBaseComponent m3:
+                        h = (h * 31) + (m3.IsPhaseLost ? 1 : 0) + ((m3.RotationDirection + 2) << 2)
+                            + (m3.ConnectionModeLabel?.GetHashCode() ?? 0);
+                        break;
+                    case Motor1PhaseComponent m1:
+                        h = (h * 31) + (m1.IsRunning ? 1 : 0) + (int)Math.Round(m1.CurrentRpmRatio * 100);
+                        break;
+                }
+                if (c is ITwoWireSensorDevice twoWire && c is not IndustrialSensorComponent)
+                {
+                    h = (h * 31) + (twoWire.IsReversePolarity ? 1 : 0) + (twoWire.IsConductingNow ? 2 : 0) + (twoWire.IsDamaged ? 4 : 0);
                 }
             }
             return h;
@@ -933,12 +1016,13 @@ public sealed class AvaloniaWiringCanvas : Control
                     if (!visibleCanvasRect.Contains(jDot.Position))
                         continue;
 
-                    var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
-                    bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+                    var refWire = jDot.RefWire;
+                    var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(refWire.ColorPreset, theme.IsDark);
+                    bool isHot = CurrentMode == AppMode.Simulation && refWire.IsEnergized;
                     if (isHot)
                         dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
 
-                    double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+                    double r = Math.Clamp(3.6 + refWire.StrokeWidth * 0.55, 4.4, 6.2);
                     string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
                     dc.DrawEllipse(
                         ComponentRenderer.CreateSolid(fillHex),
@@ -1523,15 +1607,19 @@ public sealed class AvaloniaWiringCanvas : Control
     {
         if (_dragMoveFlushScheduled) return;
         _dragMoveFlushScheduled = true;
+        int gen = _dragFlushGeneration;
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not null)
-            topLevel.RequestAnimationFrame(_ => FlushPendingDragMove());
+            topLevel.RequestAnimationFrame(_ => FlushPendingDragMove(gen));
         else
-            Dispatcher.UIThread.Post(FlushPendingDragMove, DispatcherPriority.Render);
+            Dispatcher.UIThread.Post(() => FlushPendingDragMove(gen), DispatcherPriority.Render);
     }
 
-    private void FlushPendingDragMove()
+    private void FlushPendingDragMove(int generation = -1)
     {
+        if (generation >= 0 && generation != _dragFlushGeneration)
+            return;
+
         _dragMoveFlushScheduled = false;
         if (!_hasPendingDragMove || !_isDraggingComponent || _draggingComponent is null)
             return;
@@ -1559,6 +1647,7 @@ public sealed class AvaloniaWiringCanvas : Control
     {
         if (_hasPendingDragMove)
             FlushPendingDragMove();
+        _dragFlushGeneration++;
 
         var dragged = _draggingComponent;
         bool moved = _dragMovedSignificantly && dragged is not null &&
@@ -1567,8 +1656,11 @@ public sealed class AvaloniaWiringCanvas : Control
         _isDraggingComponent = false;
         _draggingComponent = null;
         _hasPendingDragMove = false;
+        _dragMoveFlushScheduled = false;
 
-        if (_topologyDirty)
+        if (moved)
+            RebuildWireRoutes();
+        else if (_topologyDirty)
             RefreshWireTopology();
 
         if (moved && dragged is not null)

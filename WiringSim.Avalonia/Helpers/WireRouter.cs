@@ -22,9 +22,7 @@ public readonly record struct WireCrossingJump(
 
 public readonly record struct WireJunctionMarker(
     Point Position,
-    WireColorPreset ColorPreset,
-    double StrokeWidth,
-    bool IsEnergized);
+    WireModel RefWire);
 
 public sealed class WireTopologyAnalysis
 {
@@ -368,7 +366,7 @@ public static class WireRouter
                 if (Point.Distance(result.ImplicitJunctionDots[k].Position, pt) < 6.0)
                     return;
             }
-            result.ImplicitJunctionDots.Add(new WireJunctionMarker(pt, refWire.ColorPreset, refWire.StrokeWidth, refWire.IsEnergized));
+            result.ImplicitJunctionDots.Add(new WireJunctionMarker(pt, refWire));
         }
 
         // 2. Duyệt tất cả cặp dây dẫn (i < j)

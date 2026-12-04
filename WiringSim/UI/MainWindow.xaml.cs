@@ -989,6 +989,7 @@ public partial class MainWindow : Window
 
         if (RbSimulationMode.IsChecked == true)
         {
+            FlushPendingPlcHistorySnapshot();
             WiringCanvas.SetMode(AppMode.Simulation);
             _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
             _simEngine.Start();

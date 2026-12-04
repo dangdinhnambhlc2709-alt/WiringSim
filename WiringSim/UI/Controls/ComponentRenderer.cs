@@ -115,7 +115,6 @@ public static partial class ComponentRenderer
     private static readonly Dictionary<FormattedTextKey, FormattedText> FormattedTextCache = new(256);
     private static readonly Dictionary<ComponentTransformKey, MatrixTransform> ComponentTransformCache = new(64);
     private static readonly List<ComponentHitZone> ScratchTransformHitZones = new(8);
-    private static int _lastFormattedTextDpiKey = -1;
 
     private static readonly Typeface UiTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface BoldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -565,11 +564,6 @@ public static partial class ComponentRenderer
         text ??= string.Empty;
         int fontSizeKey = (int)Math.Round(fontSize * 100.0);
         int dpiScaleKey = (int)Math.Round(dpiScale * 1000.0);
-        if (_lastFormattedTextDpiKey != dpiScaleKey)
-        {
-            FormattedTextCache.Clear();
-            _lastFormattedTextDpiKey = dpiScaleKey;
-        }
 
         bool hasArgb = false;
         uint argb = 0;

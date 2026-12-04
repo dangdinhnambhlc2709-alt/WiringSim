@@ -338,22 +338,27 @@ public static class LadderGraphEditorService
         string pinName,
         string? expression,
         PlcProgramModel? program = null,
-        bool negated = false)
+        bool negated = false,
+        LadderNetworkGraph? graph = null)
     {
         ArgumentNullException.ThrowIfNull(node);
         string trimmed = (expression ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(trimmed) && !negated)
         {
-            node.Pins.Remove(pinName);
+            if (node.Pins.Remove(pinName))
+                graph?.IncrementStructureVersion();
             return;
         }
 
+        bool hadKey = node.Pins.ContainsKey(pinName);
         string normalized = trimmed;
         if (PlcAddressHelper.IsAbsoluteAddress(trimmed))
             normalized = PlcAddressHelper.NormalizeAddress(trimmed);
 
         string symbol = program is not null ? program.ResolveTagName(normalized) : string.Empty;
         node.SetPin(pinName, normalized, symbol, negated);
+        if (!hadKey)
+            graph?.IncrementStructureVersion();
     }
 
     /// <summary>

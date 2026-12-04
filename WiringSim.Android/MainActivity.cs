@@ -112,7 +112,7 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
                         attrs.PreferredDisplayModeId = bestMode.ModeId;
                         targetRate = bestMode.RefreshRate;
                     }
-                    else if (bestRate > 60f)
+                    else if (current is not null)
                     {
                         targetRate = bestRate;
                     }

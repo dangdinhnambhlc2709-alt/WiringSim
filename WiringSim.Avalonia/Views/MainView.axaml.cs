@@ -75,9 +75,6 @@ public partial class MainView : UserControl
         PlcLadderOverlayView.ProgramModified += MarkDirty;
         PlcLadderOverlayView.PlcStateChanged += OnUserInteractedInSimulation;
 
-        ThemeManager.ThemeChanged += ApplyUiChromeTheme;
-        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
-        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         SizeChanged += OnViewSizeChanged;
 
         ApplySafeAreaInsets(SafeAreaService.Insets);
@@ -91,6 +88,28 @@ public partial class MainView : UserControl
 
         // Tự động kiểm tra cập nhật ngầm từ GitHub Releases sau 3 giây
         _ = RunStartupUpdateCheckAsync();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        ThemeManager.ThemeChanged -= ApplyUiChromeTheme;
+        ThemeManager.ThemeChanged += ApplyUiChromeTheme;
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
+        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
+        ApplySafeAreaInsets(SafeAreaService.Insets);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ThemeManager.ThemeChanged -= ApplyUiChromeTheme;
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
+        _simEngine.Stop();
+        WiringCanvas.SetAnimationRunning(false);
     }
 
     // =========================================================================
@@ -390,7 +409,7 @@ public partial class MainView : UserControl
             return;
 
         WiringCanvas.CurrentMode = mode;
-        WiringCanvas.CancelDraftWire();
+        WiringCanvas.ResetInteractionState();
         FaultBanner.IsVisible = false;
         WiringCanvas.SetActiveFault(null);
         SchematicOverlayView.SetMode(mode);

@@ -1416,7 +1416,7 @@ public partial class PlcLadderEditorControl
                     StrokeThickness = 1.6
                 };
                 canvas.Children.Add(stub);
-                RenderExternalPinOperandLabel(canvas, node, pin, directExpr, nl.X - 18, pin.AnchorY, isLeft: true, isOnline, pal, pinLiveUpdaters);
+                RenderExternalPinOperandLabel(canvas, netIdx, node, pin, directExpr, nl.X - 18, pin.AnchorY, isLeft: true, isOnline, pal, pinLiveUpdaters);
             }
 
             // Nút cổng pin nhỏ ở mép hộp (hiện nổi bật khi chọn hoặc khi đang ở chế độ Đóng nhánh)
@@ -1502,11 +1502,12 @@ public partial class PlcLadderEditorControl
         };
         canvas.Children.Add(stubLine);
 
-        RenderExternalPinOperandLabel(canvas, node, pin, expr, pin.StubEndX, pin.AnchorY, isLeft, isOnline, pal, pinLiveUpdaters);
+        RenderExternalPinOperandLabel(canvas, netIdx, node, pin, expr, pin.StubEndX, pin.AnchorY, isLeft, isOnline, pal, pinLiveUpdaters);
     }
 
     private void RenderExternalPinOperandLabel(
         Canvas canvas,
+        int netIdx,
         LadderGraphNode node,
         LadderPinLayout pin,
         string expr,
@@ -1620,10 +1621,15 @@ public partial class PlcLadderEditorControl
         wrap.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            bool hadOverlay = HasActiveInPlaceGraphOverlay();
+            _selectedNetworkIndex = netIdx;
+            _closingBranchSource = null;
+            ClearInPlaceGraphOverlays();
             _selectedGraphNode = node;
             _selectedConnectionId = null;
             _selectedPinTarget = (node.Id, pin.PinName, pin.Side);
-            UpdateGraphSelectionInPlace();
+            RefreshGraphSelectionVisuals(hadOverlay);
+            UpdatePropertyBarForSelectedNode();
             OpenGraphAutocompletePopup(wrap, node, pin.PinName);
         };
 
@@ -2143,7 +2149,8 @@ public partial class PlcLadderEditorControl
         }
         else
         {
-            LadderGraphEditorService.SetPinBinding(_autoTargetGraphNode, _autoTargetGraphPin, value, _plc.DraftProgram);
+            var ownerGraph = FindGraphContainingNode(_autoTargetGraphNode);
+            LadderGraphEditorService.SetPinBinding(_autoTargetGraphNode, _autoTargetGraphPin, value, _plc.DraftProgram, graph: ownerGraph);
         }
 
         _selectedGraphNode = _autoTargetGraphNode;
@@ -2593,8 +2600,9 @@ public partial class PlcLadderEditorControl
         if (nextExpression is not null)
             n.Expression = nextExpression;
 
+        var propOwnerGraph = FindGraphContainingNode(n);
         foreach (var (pinName, rawText) in pinUpdates)
-            LadderGraphEditorService.SetPinBinding(n, pinName, rawText, _plc.DraftProgram);
+            LadderGraphEditorService.SetPinBinding(n, pinName, rawText, _plc.DraftProgram, graph: propOwnerGraph);
 
         NotifyProgramChanged();
         RenderNetworks();
@@ -2619,7 +2627,7 @@ public partial class PlcLadderEditorControl
         };
 
         PushUndoSnapshot();
-        LadderGraphEditorService.SwitchContactKind(_selectedGraphNode, nextKind);
+        LadderGraphEditorService.SwitchContactKind(_selectedGraphNode, nextKind, _plc.DraftProgram);
         NotifyProgramChanged();
         RenderNetworks();
         UpdatePropertyBarForSelectedNode();
@@ -2693,17 +2701,21 @@ public partial class PlcLadderEditorControl
         {
             if (dir > 0 && pt.Side == LadderPinVisualSide.Left)
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
+                ClearInPlaceGraphOverlays();
                 _selectedGraphNode = pinOwner.Node;
                 _selectedPinTarget = null;
-                UpdateGraphSelectionInPlace();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
             if (dir < 0 && pt.Side == LadderPinVisualSide.Right)
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
+                ClearInPlaceGraphOverlays();
                 _selectedGraphNode = pinOwner.Node;
                 _selectedPinTarget = null;
-                UpdateGraphSelectionInPlace();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2716,9 +2728,11 @@ public partial class PlcLadderEditorControl
             var sidePins = dir < 0 ? curBox.LeftPins : curBox.RightPins;
             if (sidePins.Count > 0)
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
+                ClearInPlaceGraphOverlays();
                 var p = sidePins[0];
                 _selectedPinTarget = (curBox.Node.Id, p.PinName, p.Side);
-                UpdateGraphSelectionInPlace();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2748,10 +2762,12 @@ public partial class PlcLadderEditorControl
 
         if (candidate is not null)
         {
+            bool hadOverlay = HasActiveInPlaceGraphOverlay();
+            ClearInPlaceGraphOverlays();
             _selectedPinTarget = null;
             _selectedConnectionId = null;
             _selectedGraphNode = candidate.Node;
-            UpdateGraphSelectionInPlace();
+            RefreshGraphSelectionVisuals(hadOverlay);
             UpdatePropertyBarForSelectedNode();
             if (_renderedNodeVisuals.TryGetValue(candidate.Node.Id, out var vis))
                 vis.BringIntoView();
@@ -2775,9 +2791,11 @@ public partial class PlcLadderEditorControl
             int nextP = pIdx + dir;
             if (nextP >= 0 && nextP < sidePins.Count)
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
+                ClearInPlaceGraphOverlays();
                 _selectedPinTarget = (pinOwner.Node.Id, sidePins[nextP].PinName, sidePins[nextP].Side);
                 _selectedGraphNode = pinOwner.Node;
-                UpdateGraphSelectionInPlace();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2787,9 +2805,11 @@ public partial class PlcLadderEditorControl
                  box.LeftPins.Count > 1 && dir > 0)
         {
             // Bấm Xuống từ thân hộp hàm -> nhảy vào chân bên trái thứ 2 (VD: PT, R, S1, IN1)
+            bool hadOverlay = HasActiveInPlaceGraphOverlay();
+            ClearInPlaceGraphOverlays();
             var p = box.LeftPins[1];
             _selectedPinTarget = (box.Node.Id, p.PinName, p.Side);
-            UpdateGraphSelectionInPlace();
+            RefreshGraphSelectionVisuals(hadOverlay);
             UpdatePropertyBarForSelectedNode();
             return;
         }
@@ -2814,10 +2834,12 @@ public partial class PlcLadderEditorControl
 
             if (parallelTarget is not null)
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
+                ClearInPlaceGraphOverlays();
                 _selectedPinTarget = null;
                 _selectedConnectionId = null;
                 _selectedGraphNode = parallelTarget.Node;
-                UpdateGraphSelectionInPlace();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 if (_renderedNodeVisuals.TryGetValue(parallelTarget.Node.Id, out var vis))
                     vis.BringIntoView();
