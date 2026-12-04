@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
@@ -35,6 +36,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, VfdKeypadDialog> _openVfdDialogs = new();
     private PlcLadderWindow? _plcLadderWindow;
     private SchematicWindow? _schematicWindow;
+    private DispatcherTimer? _plcEditHistoryDebounceTimer;
 
     private Point _paletteDragStart;
     private bool _isUiInitialized;
@@ -86,7 +88,7 @@ public partial class MainWindow : Window
         // Khởi động với vùng Canvas TRỐNG HOÀN TOÀN để bắt đầu thiết kế ngay!
         _isDirty = false;
         UpdateProjectTitleDisplay();
-        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires);
+        _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
     }
 
     private void WireUpEvents()
@@ -113,9 +115,12 @@ public partial class MainWindow : Window
                     _plcLadderWindow.LadderEditor.BindPlc(fallbackPlc);
                     _plcLadderWindow.UpdateWindowHeaderText();
                 }
-                _isDirty = true;
-                UpdateProjectTitleDisplay();
-                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+                FlushPendingPlcHistorySnapshot();
+                if (_history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires))
+                {
+                    _isDirty = true;
+                    UpdateProjectTitleDisplay();
+                }
                 _schematicWindow?.RefreshVisuals();
             }
         };
@@ -249,6 +254,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        FlushPendingPlcHistorySnapshot();
         if (_isDirty && IsVisible)
         {
             var choice = ConfirmSaveDialog.ShowPrompt(this);
@@ -301,9 +307,12 @@ public partial class MainWindow : Window
             }
             else
             {
-                _isDirty = true;
-                UpdateProjectTitleDisplay();
-                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires);
+                FlushPendingPlcHistorySnapshot();
+                if (_history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires))
+                {
+                    _isDirty = true;
+                    UpdateProjectTitleDisplay();
+                }
             }
             WiringCanvas.InvalidateVisual();
         });
@@ -325,12 +334,48 @@ public partial class MainWindow : Window
         {
             if (!_isApplyingHistory)
             {
-                _isDirty = true;
-                UpdateProjectTitleDisplay();
-                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires);
+                SchedulePlcEditHistorySnapshot();
             }
         };
         return _plcLadderWindow;
+    }
+
+    private void SchedulePlcEditHistorySnapshot()
+    {
+        if (_plcEditHistoryDebounceTimer is null)
+        {
+            _plcEditHistoryDebounceTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(300)
+            };
+            _plcEditHistoryDebounceTimer.Tick += (_, _) => CommitDebouncedPlcHistorySnapshot();
+        }
+        _plcEditHistoryDebounceTimer.Stop();
+        _plcEditHistoryDebounceTimer.Start();
+    }
+
+    private void CommitDebouncedPlcHistorySnapshot()
+    {
+        _plcEditHistoryDebounceTimer?.Stop();
+        if (_isApplyingHistory) return;
+        if (_history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires))
+        {
+            _isDirty = true;
+            UpdateProjectTitleDisplay();
+        }
+    }
+
+    private void FlushPendingPlcHistorySnapshot()
+    {
+        if (_plcEditHistoryDebounceTimer?.IsEnabled == true)
+        {
+            CommitDebouncedPlcHistorySnapshot();
+        }
+    }
+
+    private void CancelPendingPlcHistorySnapshot()
+    {
+        _plcEditHistoryDebounceTimer?.Stop();
     }
 
     public void OpenPlcLadderWindow(PlcControllerComponent? plc, bool openTagTable = false)
@@ -356,9 +401,12 @@ public partial class MainWindow : Window
         {
             if (!_isApplyingHistory)
             {
-                _isDirty = true;
-                UpdateProjectTitleDisplay();
-                _history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+                FlushPendingPlcHistorySnapshot();
+                if (_history.RecordSnapshot(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires))
+                {
+                    _isDirty = true;
+                    UpdateProjectTitleDisplay();
+                }
             }
         };
         _schematicWindow.UserInteractedInSimulation += () =>
@@ -466,6 +514,7 @@ public partial class MainWindow : Window
     /// </summary>
     private bool PrepareForUpdateExit()
     {
+        FlushPendingPlcHistorySnapshot();
         if (!_isDirty) return true;
 
         var choice = ConfirmSaveDialog.ShowPrompt(this);
@@ -708,6 +757,7 @@ public partial class MainWindow : Window
         _isDirty = false;
         UpdateProjectTitleDisplay();
         UpdateCircuitStats();
+        CancelPendingPlcHistorySnapshot();
         _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
         _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
 
@@ -760,6 +810,7 @@ public partial class MainWindow : Window
         _isDirty = false;
         UpdateProjectTitleDisplay();
         UpdateCircuitStats();
+        CancelPendingPlcHistorySnapshot();
         _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
         _schematicWindow?.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
         if (_plcLadderWindow is not null)
@@ -777,6 +828,7 @@ public partial class MainWindow : Window
 
     private bool TrySaveCircuit()
     {
+        FlushPendingPlcHistorySnapshot();
         var dlg = new SaveFileDialog
         {
             Title = LocalizationManager.Get("Str.Dialog.SaveTitle"),
@@ -834,6 +886,7 @@ public partial class MainWindow : Window
                 _isDirty = false;
                 UpdateProjectTitleDisplay();
                 UpdateCircuitStats();
+                CancelPendingPlcHistorySnapshot();
                 _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
                 _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
                 _schematicWindow?.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
@@ -861,6 +914,7 @@ public partial class MainWindow : Window
     private void PerformUndo()
     {
         if (WiringCanvas.CurrentMode != AppMode.Design) return;
+        FlushPendingPlcHistorySnapshot();
         var prev = _history.UndoFull();
         if (prev is null) return;
 
@@ -878,6 +932,7 @@ public partial class MainWindow : Window
     private void PerformRedo()
     {
         if (WiringCanvas.CurrentMode != AppMode.Design) return;
+        FlushPendingPlcHistorySnapshot();
         var next = _history.RedoFull();
         if (next is null) return;
 

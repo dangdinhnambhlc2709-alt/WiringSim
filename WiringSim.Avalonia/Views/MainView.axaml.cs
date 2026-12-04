@@ -471,7 +471,8 @@ public partial class MainView : UserControl
         if (PlcLadderOverlayView.IsVisible)
             PlcLadderOverlayView.RefreshLiveState();
 
-        WiringCanvas.InvalidateVisual();
+        // Không gọi WiringCanvas.InvalidateVisual() chồng chéo khi vòng animation 60-120 FPS đang tự vẽ
+        WiringCanvas.NotifySimulationTickCompleted();
     }
 
     private void OnUserInteractedInSimulation()

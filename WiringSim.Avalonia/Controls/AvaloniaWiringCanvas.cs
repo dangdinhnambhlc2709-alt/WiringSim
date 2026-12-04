@@ -32,13 +32,37 @@ public sealed class AvaloniaWiringCanvas : Control
     private const double TouchTerminalHitRadiusPx = 18.0;
     private const double MouseTerminalHitRadiusPx = 12.0;
 
+    private abstract record UndoEntry;
+    private sealed record FullJsonUndoEntry(string Json) : UndoEntry;
+    private sealed record ComponentTransformUndoEntry(
+        string ComponentId,
+        double BeforeX,
+        double BeforeY,
+        int BeforeRotation,
+        double AfterX,
+        double AfterY,
+        int AfterRotation) : UndoEntry;
+
+    private sealed record CachedWireGeometry(
+        int RouteVersion,
+        int JumpsVersion,
+        WireRoutingStyle Style,
+        int BundleSlot,
+        bool IsDark,
+        StreamGeometry Geometry,
+        Rect Bounds);
+
     private readonly List<ElectricalComponent> _components = new();
     private readonly List<WireModel> _wires = new();
     private readonly List<ComponentHitZone> _hitZones = new();
-    private readonly Stack<string> _undoStack = new();
-    private readonly Stack<string> _redoStack = new();
+    private readonly Dictionary<WireModel, CachedWireGeometry> _wireGeometryCache = new();
+    private readonly List<WireModel> _wireCachePruneScratch = new();
+    private readonly Stack<UndoEntry> _undoStack = new();
+    private readonly Stack<UndoEntry> _redoStack = new();
 
     private WireTopologyAnalysis _topology = new();
+    private int _topologyVersion = 1;
+    private bool _topologyDirty;
     private ShortCircuitFaultInfo? _activeFault;
 
     private ElectricalComponent? _selectedComponent;
@@ -73,6 +97,12 @@ public sealed class AvaloniaWiringCanvas : Control
     private ElectricalComponent? _draggingComponent;
     private Vector _dragComponentOffset;
     private bool _dragMovedSignificantly;
+    private double _dragStartX;
+    private double _dragStartY;
+    private int _dragStartRotation;
+    private bool _hasPendingDragMove;
+    private Point _pendingDragCanvasPt;
+    private bool _dragMoveFlushScheduled;
 
     // Interactive simulation hold/dial state
     private ElectricalComponent? _heldComponent;
@@ -84,13 +114,97 @@ public sealed class AvaloniaWiringCanvas : Control
     private Point _lastTapScreenPt;
     private ElectricalComponent? _lastTappedComponent;
 
-    // Animation loop (60/30 FPS for live current dashes, motor rotor, fault pulse)
+    // Animation loop (60-120 FPS VSync via TopLevel.RequestAnimationFrame + 8ms fallback timer)
     private readonly DispatcherTimer _animTimer;
+    private bool _isAnimationRunning;
+    private bool _rafScheduled;
+    private bool _isActivelyAnimating;
+    private int _lastDiscreteSimVisualHash;
     private double _dashPhase;
     private double _faultPulsePhase;
     private DateTime _lastAnimTime = DateTime.UtcNow;
 
     private static readonly Typeface BadgeTypeface = new(AppFonts.Inter, FontStyle.Normal, FontWeight.Bold, FontStretch.Normal);
+
+    private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), IPen> FlowDashPenCache = new();
+    private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), IPen> FaultDashPenCache = new();
+    private static readonly Dictionary<(int ThicknessTenths, byte AlphaBucket), IPen> FaultGlowPenCache = new();
+    private static readonly Dictionary<(string Hex, int ThicknessTenths, int PhaseStep), IPen> DraftDashPenCache = new();
+
+    private static IPen GetCachedFlowDashPen(double thickness, double dashPhase)
+    {
+        const double period = 8.0; // [2.5, 5.5]
+        double wrapped = ((dashPhase % period) + period) % period;
+        int phaseStep = (int)Math.Floor(wrapped * 4.0) % 32;
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, phaseStep);
+        if (FlowDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new ImmutablePen(
+            ComponentRenderer.CreateSolid("#FFFFFF"),
+            thickTenths / 10.0,
+            new ImmutableDashStyle([2.5, 5.5], phaseStep * 0.25),
+            PenLineCap.Round,
+            PenLineJoin.Round);
+        FlowDashPenCache[key] = p;
+        return p;
+    }
+
+    private static IPen GetCachedFaultDashPen(double thickness, double dashPhase)
+    {
+        const double period = 6.0; // [3.0, 3.0]
+        double wrapped = ((dashPhase % period) + period) % period;
+        int phaseStep = (int)Math.Floor(wrapped * 4.0) % 24;
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, phaseStep);
+        if (FaultDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new ImmutablePen(
+            ComponentRenderer.CreateSolid("#FEF2F2"),
+            thickTenths / 10.0,
+            new ImmutableDashStyle([3.0, 3.0], phaseStep * 0.25),
+            PenLineCap.Round,
+            PenLineJoin.Round);
+        FaultDashPenCache[key] = p;
+        return p;
+    }
+
+    private static IPen GetCachedFaultGlowPen(double thickness, double pulsePhase)
+    {
+        double pulse = 0.55 + 0.45 * Math.Sin(pulsePhase * 2.0);
+        byte alpha = (byte)(((int)(160 * pulse + 60) / 4) * 4);
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, alpha);
+        if (FaultGlowPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var faultBrush = new ImmutableSolidColorBrush(Color.FromArgb(alpha, 239, 68, 68));
+        var p = new ImmutablePen(faultBrush, thickTenths / 10.0, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        FaultGlowPenCache[key] = p;
+        return p;
+    }
+
+    private static IPen GetCachedDraftDashPen(string brightHex, double thickness, double dashPhase)
+    {
+        const double period = 8.5; // [5.0, 3.5]
+        double wrapped = ((dashPhase % period) + period) % period;
+        int phaseStep = (int)Math.Floor(wrapped * 2.0) % 17;
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (brightHex, thickTenths, phaseStep);
+        if (DraftDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new ImmutablePen(
+            ComponentRenderer.CreateSolid(brightHex),
+            thickTenths / 10.0,
+            new ImmutableDashStyle([5.0, 3.5], phaseStep * 0.5),
+            PenLineCap.Round,
+            PenLineJoin.Round);
+        DraftDashPenCache[key] = p;
+        return p;
+    }
 
     public IReadOnlyList<ElectricalComponent> Components => _components;
     public IReadOnlyList<WireModel> Wires => _wires;
@@ -123,29 +237,112 @@ public sealed class AvaloniaWiringCanvas : Control
 
         _animTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(33)
+            Interval = TimeSpan.FromMilliseconds(8)
         };
-        _animTimer.Tick += OnAnimationTick;
+        _animTimer.Tick += OnAnimationFallbackTick;
 
-        ThemeManager.ThemeChanged += InvalidateVisual;
+        ThemeManager.ThemeChanged += OnCanvasThemeChanged;
         LocalizationManager.LanguageChanged += InvalidateVisual;
 
         // Also support native PinchGestureEvent if platform raises it
         AddHandler(Gestures.PinchEvent, OnPinchGesture);
     }
 
+    private void OnCanvasThemeChanged()
+    {
+        _wireGeometryCache.Clear();
+        InvalidateVisual();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_isAnimationRunning)
+            ScheduleNextAnimationFrame();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _animTimer.Stop();
+        _rafScheduled = false;
+    }
+
     public void SetAnimationRunning(bool running)
     {
+        _isAnimationRunning = running;
         if (running)
         {
             _lastAnimTime = DateTime.UtcNow;
-            if (!_animTimer.IsEnabled)
-                _animTimer.Start();
+            _lastDiscreteSimVisualHash = ComputeDiscreteSimVisualHash();
+            ScheduleNextAnimationFrame();
         }
         else
         {
             _animTimer.Stop();
+            _rafScheduled = false;
+            _isActivelyAnimating = false;
             InvalidateVisual();
+        }
+    }
+
+    /// <summary>
+    /// Được MainView gọi sau mỗi nhịp mô phỏng: bỏ qua InvalidateVisual chồng chéo khi nhịp animation 60-120 FPS
+    /// đang tự vẽ, chỉ vẽ lại 1 khung khi mạch đang đứng yên mà có trạng thái rời rạc vừa thay đổi.
+    /// </summary>
+    public void NotifySimulationTickCompleted()
+    {
+        if (CurrentMode != AppMode.Simulation) return;
+
+        int nextHash = ComputeDiscreteSimVisualHash();
+        bool stateChanged = nextHash != _lastDiscreteSimVisualHash;
+        _lastDiscreteSimVisualHash = nextHash;
+
+        if (_isAnimationRunning && _isActivelyAnimating)
+            return;
+
+        if (stateChanged)
+            InvalidateVisual();
+    }
+
+    private void ScheduleNextAnimationFrame()
+    {
+        if (!_isAnimationRunning) return;
+
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is not null)
+        {
+            if (_animTimer.IsEnabled) _animTimer.Stop();
+            if (_rafScheduled) return;
+            _rafScheduled = true;
+            topLevel.RequestAnimationFrame(OnAnimationFrame);
+        }
+        else if (!_animTimer.IsEnabled)
+        {
+            _animTimer.Start();
+        }
+    }
+
+    private void OnAnimationFrame(TimeSpan _)
+    {
+        _rafScheduled = false;
+        if (!_isAnimationRunning) return;
+        StepAnimationFrame();
+        ScheduleNextAnimationFrame();
+    }
+
+    private void OnAnimationFallbackTick(object? sender, EventArgs e)
+    {
+        if (!_isAnimationRunning)
+        {
+            _animTimer.Stop();
+            return;
+        }
+        StepAnimationFrame();
+        if (TopLevel.GetTopLevel(this) is not null)
+        {
+            _animTimer.Stop();
+            ScheduleNextAnimationFrame();
         }
     }
 
@@ -170,6 +367,7 @@ public sealed class AvaloniaWiringCanvas : Control
         _components.Clear();
         _components.AddRange(components);
         _wires.Clear();
+        _wireGeometryCache.Clear();
         _wires.AddRange(wires);
 
         if (clearHistory)
@@ -239,9 +437,15 @@ public sealed class AvaloniaWiringCanvas : Control
         if (CurrentMode != AppMode.Design || _selectedComponent is null)
             return;
 
-        PushUndoSnapshot();
-        _selectedComponent.RotateCW();
-        RebuildWireRoutes();
+        var comp = _selectedComponent;
+        double x = comp.X;
+        double y = comp.Y;
+        int beforeRot = comp.RotationAngle;
+        comp.RotateCW();
+        _undoStack.Push(new ComponentTransformUndoEntry(comp.Id, x, y, beforeRot, comp.X, comp.Y, comp.RotationAngle));
+        _redoStack.Clear();
+        WireRouter.RouteDirtyWires(_wires, _components, comp);
+        RefreshWireTopology();
         CircuitModified?.Invoke();
         InvalidateVisual();
     }
@@ -282,12 +486,35 @@ public sealed class AvaloniaWiringCanvas : Control
         if (CurrentMode != AppMode.Design || _undoStack.Count == 0)
             return;
 
-        string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "UndoSnap", indented: false);
-        _redoStack.Push(currentJson);
+        var entry = _undoStack.Pop();
+        if (entry is ComponentTransformUndoEntry transform)
+        {
+            var comp = _components.FirstOrDefault(c => string.Equals(c.Id, transform.ComponentId, StringComparison.OrdinalIgnoreCase));
+            if (comp is not null)
+            {
+                comp.X = transform.BeforeX;
+                comp.Y = transform.BeforeY;
+                comp.RotationAngle = transform.BeforeRotation;
+                _redoStack.Push(transform);
+                WireRouter.RouteDirtyWires(_wires, _components, comp);
+                RefreshWireTopology();
+                CircuitModified?.Invoke();
+                InvalidateVisual();
+                return;
+            }
+            // Nếu không tìm thấy thiết bị do trạng thái đã thay đổi, thử mục tiếp theo
+            Undo();
+            return;
+        }
 
-        string prevJson = _undoStack.Pop();
-        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(prevJson);
-        LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+        if (entry is FullJsonUndoEntry full)
+        {
+            string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "UndoSnap", indented: false, includeTimestamp: false);
+            _redoStack.Push(new FullJsonUndoEntry(currentJson));
+
+            var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(full.Json);
+            LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+        }
     }
 
     public void Redo()
@@ -295,17 +522,40 @@ public sealed class AvaloniaWiringCanvas : Control
         if (CurrentMode != AppMode.Design || _redoStack.Count == 0)
             return;
 
-        string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "RedoSnap", indented: false);
-        _undoStack.Push(currentJson);
+        var entry = _redoStack.Pop();
+        if (entry is ComponentTransformUndoEntry transform)
+        {
+            var comp = _components.FirstOrDefault(c => string.Equals(c.Id, transform.ComponentId, StringComparison.OrdinalIgnoreCase));
+            if (comp is not null)
+            {
+                comp.X = transform.AfterX;
+                comp.Y = transform.AfterY;
+                comp.RotationAngle = transform.AfterRotation;
+                _undoStack.Push(transform);
+                WireRouter.RouteDirtyWires(_wires, _components, comp);
+                RefreshWireTopology();
+                CircuitModified?.Invoke();
+                InvalidateVisual();
+                return;
+            }
+            Redo();
+            return;
+        }
 
-        string nextJson = _redoStack.Pop();
-        var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(nextJson);
-        LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+        if (entry is FullJsonUndoEntry full)
+        {
+            string currentJson = CircuitSerializer.SerializeToJsonString(_components, _wires, "RedoSnap", indented: false, includeTimestamp: false);
+            _undoStack.Push(new FullJsonUndoEntry(currentJson));
+
+            var (comps, wires, _) = CircuitSerializer.DeserializeFromJsonString(full.Json);
+            LoadCircuit(comps, wires, autoFit: false, clearHistory: false);
+        }
     }
 
     public void SetRoutingStyle(WireRoutingStyle style)
     {
         RoutingStyle = style;
+        _wireGeometryCache.Clear();
         RebuildWireRoutes();
         InvalidateVisual();
     }
@@ -371,15 +621,88 @@ public sealed class AvaloniaWiringCanvas : Control
     public void RebuildWireRoutes()
     {
         WireRouter.RouteAllWires(_wires, _components);
+        RefreshWireTopology();
+        PruneWireGeometryCache();
+    }
+
+    private void RefreshWireTopology()
+    {
         _topology = RoutingStyle == WireRoutingStyle.Orthogonal
             ? WireRouter.AnalyzeWireTopology(_wires, _components, RoutingStyle)
             : new WireTopologyAnalysis();
+        _topologyVersion++;
+        _topologyDirty = false;
     }
+
+    private void PruneWireGeometryCache()
+    {
+        if (_wireGeometryCache.Count == 0) return;
+        _wireCachePruneScratch.Clear();
+        var liveSet = _wires.Count > 16 ? new HashSet<WireModel>(_wires) : null;
+        foreach (var key in _wireGeometryCache.Keys)
+        {
+            bool exists = liveSet is not null ? liveSet.Contains(key) : _wires.Contains(key);
+            if (!exists)
+                _wireCachePruneScratch.Add(key);
+        }
+        for (int i = 0; i < _wireCachePruneScratch.Count; i++)
+            _wireGeometryCache.Remove(_wireCachePruneScratch[i]);
+        _wireCachePruneScratch.Clear();
+    }
+
+    private StreamGeometry GetOrBuildWireGeometry(WireModel wire, int index, bool isDark, out Rect wireBounds)
+    {
+        List<WireCrossingJump>? jumps = null;
+        bool hasJumps = !_topologyDirty &&
+                        RoutingStyle == WireRoutingStyle.Orthogonal &&
+                        _topology.JumpsByWire.TryGetValue(wire, out jumps) &&
+                        jumps is { Count: > 0 };
+        int jumpsVersion = hasJumps ? _topologyVersion : 0;
+        int bundleSlot = RoutingStyle == WireRoutingStyle.Curved ? (index % 5) : 0;
+
+        if (_wireGeometryCache.TryGetValue(wire, out var cached) &&
+            cached.RouteVersion == wire.RouteVersion &&
+            cached.JumpsVersion == jumpsVersion &&
+            cached.Style == RoutingStyle &&
+            cached.BundleSlot == bundleSlot &&
+            cached.IsDark == isDark)
+        {
+            wireBounds = cached.Bounds;
+            return cached.Geometry;
+        }
+
+        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, bundleSlot, hasJumps ? jumps : null);
+        Rect rawBounds = geom.Bounds;
+        Rect bounds = rawBounds.Width <= 0 && rawBounds.Height <= 0
+            ? default
+            : rawBounds.Inflate(16.0);
+
+        _wireGeometryCache[wire] = new CachedWireGeometry(
+            wire.RouteVersion,
+            jumpsVersion,
+            RoutingStyle,
+            bundleSlot,
+            isDark,
+            geom,
+            bounds);
+
+        wireBounds = bounds;
+        return geom;
+    }
+
+    private bool IsHeldOrActiveComponent(ElectricalComponent comp) =>
+        ReferenceEquals(comp, _selectedComponent) ||
+        ReferenceEquals(comp, _hoveredComponent) ||
+        ReferenceEquals(comp, _draggingComponent) ||
+        ReferenceEquals(comp, _heldComponent) ||
+        ReferenceEquals(comp, _draggingAh3) ||
+        (_wireStartTerminal is not null && ReferenceEquals(comp, _wireStartTerminal.Owner)) ||
+        (_hoveredTerminal is not null && ReferenceEquals(comp, _hoveredTerminal.Owner));
 
     private void PushUndoSnapshot()
     {
-        string json = CircuitSerializer.SerializeToJsonString(_components, _wires, "Snap", indented: false);
-        _undoStack.Push(json);
+        string json = CircuitSerializer.SerializeToJsonString(_components, _wires, "Snap", indented: false, includeTimestamp: false);
+        _undoStack.Push(new FullJsonUndoEntry(json));
         _redoStack.Clear();
     }
 
@@ -405,22 +728,162 @@ public sealed class AvaloniaWiringCanvas : Control
         SelectionChanged?.Invoke();
     }
 
-    private void OnAnimationTick(object? sender, EventArgs e)
+    private void StepAnimationFrame()
     {
         var now = DateTime.UtcNow;
-        double dt = Math.Clamp((now - _lastAnimTime).TotalSeconds, 0.005, 0.1);
+        double dt = Math.Clamp((now - _lastAnimTime).TotalSeconds, 0.001, 0.1);
         _lastAnimTime = now;
 
-        _dashPhase = (_dashPhase - dt * 24.0) % 24.0;
-        _faultPulsePhase += dt * 4.5;
-
         bool isSim = CurrentMode == AppMode.Simulation;
-        foreach (var comp in _components)
+        if (!isSim)
         {
-            comp.UpdateVisualAnimation(dt, isSim);
+            _isActivelyAnimating = false;
+            return;
         }
 
-        InvalidateVisual();
+        bool needsRedraw = _activeFault is not null;
+
+        if (!needsRedraw)
+        {
+            for (int i = 0; i < _wires.Count; i++)
+            {
+                var w = _wires[i];
+                if (w.HasCurrentFlow || w.IsShortCircuitPath)
+                {
+                    needsRedraw = true;
+                    break;
+                }
+            }
+        }
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var comp = _components[i];
+            switch (comp)
+            {
+                case Motor1PhaseComponent m1:
+                {
+                    double prevAngle = m1.RotorAngle;
+                    m1.UpdateVisualAnimation(dt, true);
+                    if (m1.IsRunning || m1.CurrentRpmRatio > 0.005 || Math.Abs(m1.RotorAngle - prevAngle) > 0.001)
+                        needsRedraw = true;
+                    break;
+                }
+                case Motor3PhaseBaseComponent m3:
+                {
+                    double prevAngle = m3.RotorAngle;
+                    m3.UpdateVisualAnimation(dt, true);
+                    if ((m3.RotationDirection != 0 && !m3.IsPhaseLost) || Math.Abs(m3.CurrentAngularVelocity) > 0.5 || Math.Abs(m3.RotorAngle - prevAngle) > 0.001)
+                        needsRedraw = true;
+                    break;
+                }
+                case VoltmeterComponent vm:
+                {
+                    double prevNeedle = vm.NeedleRatio;
+                    vm.UpdateVisualAnimation(dt, true);
+                    if (Math.Abs(vm.NeedleRatio - prevNeedle) > 0.0005)
+                        needsRedraw = true;
+                    break;
+                }
+                case AmmeterComponent am:
+                {
+                    double prevNeedle = am.NeedleRatio;
+                    am.UpdateVisualAnimation(dt, true);
+                    if (Math.Abs(am.NeedleRatio - prevNeedle) > 0.0005)
+                        needsRedraw = true;
+                    break;
+                }
+                case PlcControllerComponent plc:
+                {
+                    bool blinking = plc.IsDownloading || plc.HasOutputShortFault || plc.HasCompileError || plc.CpuState == PlcCpuState.Error;
+                    int prevHalfCycle = (int)Math.Floor(plc.LedBlinkPhase);
+                    plc.UpdateVisualAnimation(dt, true);
+                    if (blinking && (int)Math.Floor(plc.LedBlinkPhase) != prevHalfCycle)
+                        needsRedraw = true;
+                    break;
+                }
+                case TimerOnDelayComponent tm:
+                    tm.UpdateVisualAnimation(dt, true);
+                    if (tm.IsCountingActive)
+                        needsRedraw = true;
+                    break;
+                case RotaryTimerAh3Component ah3:
+                    ah3.UpdateVisualAnimation(dt, true);
+                    if (ah3.IsCoilEnergized && !ah3.IsTimeUp)
+                        needsRedraw = true;
+                    break;
+                case VfdComponent vfd:
+                    vfd.UpdateVisualAnimation(dt, true);
+                    if (vfd.IsRunning)
+                        needsRedraw = true;
+                    break;
+                default:
+                    comp.UpdateVisualAnimation(dt, true);
+                    break;
+            }
+        }
+
+        _isActivelyAnimating = needsRedraw;
+        if (needsRedraw)
+        {
+            _dashPhase = (_dashPhase - dt * 24.0) % 24.0;
+            _faultPulsePhase = (_faultPulsePhase + dt * 4.5) % (Math.PI * 2.0);
+            InvalidateVisual();
+        }
+    }
+
+    private int ComputeDiscreteSimVisualHash()
+    {
+        unchecked
+        {
+            int h = _activeFault is not null ? 17 : 1;
+            for (int i = 0; i < _wires.Count; i++)
+            {
+                var w = _wires[i];
+                int bits = (w.IsEnergized ? 1 : 0) | (w.HasCurrentFlow ? 2 : 0) | (w.IsShortCircuitPath ? 4 : 0);
+                h = (h * 31) + bits;
+            }
+            for (int i = 0; i < _components.Count; i++)
+            {
+                var c = _components[i];
+                h = (h * 31) + (c.IsBurnedOut ? 1 : 0);
+                switch (c)
+                {
+                    case PlcControllerComponent plc:
+                        h = (h * 31) + (plc.IsPowered ? 1 : 0) + ((int)plc.CpuState << 2) + (plc.HasOutputShortFault ? 32 : 0);
+                        for (int k = 0; k < plc.Runtime.Di.Length; k++)
+                            if (plc.Runtime.Di[k]) h = (h * 31) + (k + 101);
+                        for (int k = 0; k < plc.Runtime.Dq.Length; k++)
+                            if (plc.Runtime.Dq[k]) h = (h * 31) + (k + 201);
+                        break;
+                    case ContactorComponent cont:
+                        h = (h * 31) + (cont.IsCoilEnergized ? 7 : 3);
+                        break;
+                    case TimerOnDelayComponent tm:
+                        h = (h * 31) + (tm.IsCoilEnergized ? 1 : 0) + (tm.IsTimedOut ? 2 : 0) + (int)Math.Round(tm.RemainingSeconds * 10);
+                        break;
+                    case RotaryTimerAh3Component ah3:
+                        h = (h * 31) + (ah3.IsCoilEnergized ? 1 : 0) + (ah3.IsTimeUp ? 2 : 0) + (int)Math.Round(ah3.RemainingSeconds * 10);
+                        break;
+                    case PilotLightComponent lamp:
+                        h = (h * 31) + (lamp.IsLit ? 11 : 5);
+                        break;
+                    case ResidentialLampComponent resLamp:
+                        h = (h * 31) + (resLamp.IsLit ? 13 : 5);
+                        break;
+                    case ICircuitBreaker cb:
+                        h = (h * 31) + (cb.IsOn ? 1 : 0) + (cb.IsTripped ? 2 : 0);
+                        break;
+                    case ThermalOverloadRelayComponent tr:
+                        h = (h * 31) + (tr.IsTripped ? 19 : 7);
+                        break;
+                    case VfdComponent vfd:
+                        h = (h * 31) + (vfd.IsPowered ? 1 : 0) + (vfd.IsRunning ? 2 : 0) + (int)Math.Round(vfd.CurrentSignedFreqHz * 10);
+                        break;
+                }
+            }
+            return h;
+        }
     }
 
     // =========================================================================
@@ -438,37 +901,61 @@ public sealed class AvaloniaWiringCanvas : Control
         // 2. Lưới chấm CAD 20px / 100px
         DrawGrid(dc, viewRect, theme);
 
-        // 3. Không gian thế giới (Zoom + Pan)
+        // 3. Không gian thế giới (Zoom + Pan) + Khung nhìn cắt tỉa (Viewport Culling kèm vùng đệm an toàn 100px)
+        Point viewTopLeft = ScreenToCanvas(new Point(0, 0));
+        Point viewBottomRight = ScreenToCanvas(new Point(Bounds.Width, Bounds.Height));
+        Rect visibleCanvasRect = new Rect(
+            Math.Min(viewTopLeft.X, viewBottomRight.X),
+            Math.Min(viewTopLeft.Y, viewBottomRight.Y),
+            Math.Abs(viewBottomRight.X - viewTopLeft.X),
+            Math.Abs(viewBottomRight.Y - viewTopLeft.Y)).Inflate(100.0);
+
         Matrix worldMatrix = Matrix.CreateScale(ZoomScale, ZoomScale) * Matrix.CreateTranslation(PanOffset.X, PanOffset.Y);
         using (dc.PushTransform(worldMatrix))
         {
-            // 3A. Vẽ toàn bộ dây dẫn
+            // 3A. Vẽ dây dẫn trong khung nhìn (tái sử dụng StreamGeometry đã lưu đệm)
             for (int i = 0; i < _wires.Count; i++)
             {
-                DrawWire(dc, _wires[i], i, theme);
+                var wire = _wires[i];
+                var geom = GetOrBuildWireGeometry(wire, i, theme.IsDark, out Rect wireBounds);
+                if ((wireBounds.Width <= 0 && wireBounds.Height <= 0) || !visibleCanvasRect.Intersects(wireBounds))
+                    continue;
+                DrawWire(dc, wire, geom, theme);
             }
 
-            // 3B. Chấm tròn rẽ nhánh T tự động
-            foreach (var jDot in _topology.ImplicitJunctionDots)
+            // 3B. Chấm tròn rẽ nhánh T tự động (tạm ẩn trong lúc kéo thiết bị để tránh tính toán lại liên tục)
+            if (!_topologyDirty)
             {
-                var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
-                bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
-                if (isHot)
-                    dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
+                var dots = _topology.ImplicitJunctionDots;
+                for (int i = 0; i < dots.Count; i++)
+                {
+                    var jDot = dots[i];
+                    if (!visibleCanvasRect.Contains(jDot.Position))
+                        continue;
 
-                double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
-                string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
-                dc.DrawEllipse(
-                    ComponentRenderer.CreateSolid(fillHex),
-                    ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1),
-                    jDot.Position, r, r);
+                    var (_, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
+                    bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+                    if (isHot)
+                        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
+
+                    double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+                    string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+                    dc.DrawEllipse(
+                        ComponentRenderer.CreateSolid(fillHex),
+                        ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1),
+                        jDot.Position, r, r);
+                }
             }
 
-            // 3C. Vẽ toàn bộ thiết bị & thu thập HitZones tương tác
+            // 3C. Vẽ thiết bị trong khung nhìn & thu thập HitZones tương tác (luôn giữ các thiết bị đang chọn/giữ/kéo)
             _hitZones.Clear();
             bool isSim = CurrentMode == AppMode.Simulation;
-            foreach (var comp in _components)
+            for (int i = 0; i < _components.Count; i++)
             {
+                var comp = _components[i];
+                if (!IsHeldOrActiveComponent(comp) && !visibleCanvasRect.Intersects(comp.GetVisualBounds().ToAvalonia()))
+                    continue;
+
                 ComponentRenderer.DrawComponent(
                     dc,
                     comp,
@@ -497,53 +984,46 @@ public sealed class AvaloniaWiringCanvas : Control
 
     private void DrawGrid(DrawingContext dc, Rect viewRect, CanvasThemeColors theme)
     {
-        double step = GridStep * ZoomScale;
-        if (step < 8.0) return;
+        double minorStep = GridStep * ZoomScale;
+        if (minorStep < 8.0) return;
 
-        double startX = PanOffset.X % step;
-        if (startX < 0) startX += step;
-        double startY = PanOffset.Y % step;
-        if (startY < 0) startY += step;
+        bool showMinor = minorStep >= 14.0;
+        double step = showMinor ? minorStep : minorStep * 5.0;
+        double canvasStep = showMinor ? GridStep : GridStep * 5.0;
 
-        double majorStep = GridStep * 5.0 * ZoomScale;
+        Point topLeftCanvas = ScreenToCanvas(new Point(0, 0));
+        int firstIx = (int)Math.Ceiling(topLeftCanvas.X / canvasStep);
+        int firstIy = (int)Math.Ceiling(topLeftCanvas.Y / canvasStep);
+        double startX = firstIx * canvasStep * ZoomScale + PanOffset.X;
+        double startY = firstIy * canvasStep * ZoomScale + PanOffset.Y;
+
         var minorBrush = ComponentRenderer.CreateSolid(theme.GridDotHex);
         var majorBrush = ComponentRenderer.CreateSolid(theme.MajorGridDotHex);
 
-        for (double x = startX; x < viewRect.Width; x += step)
+        int ix = firstIx;
+        for (double x = startX; x < viewRect.Width; x += step, ix++)
         {
-            double worldX = (x - PanOffset.X) / ZoomScale;
-            bool isMajorX = Math.Abs(Math.Round(worldX / 100.0) * 100.0 - worldX) < 1.0;
-
-            for (double y = startY; y < viewRect.Height; y += step)
+            bool isMajorX = !showMinor || (ix % 5 == 0);
+            int iy = firstIy;
+            for (double y = startY; y < viewRect.Height; y += step, iy++)
             {
-                double worldY = (y - PanOffset.Y) / ZoomScale;
-                bool isMajor = isMajorX && Math.Abs(Math.Round(worldY / 100.0) * 100.0 - worldY) < 1.0;
+                bool isMajor = isMajorX && (!showMinor || (iy % 5 == 0));
                 double r = isMajor ? 1.5 : 0.9;
                 dc.DrawRectangle(isMajor ? majorBrush : minorBrush, null, new Rect(x - r, y - r, r * 2, r * 2));
             }
         }
     }
 
-    private void DrawWire(DrawingContext dc, WireModel wire, int index, CanvasThemeColors theme)
+    private void DrawWire(DrawingContext dc, WireModel wire, StreamGeometry geom, CanvasThemeColors theme)
     {
-        _topology.JumpsByWire.TryGetValue(wire, out var jumps);
-        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, index, jumps);
         var (baseHex, brightHex, glowHex) = ComponentRenderer.GetWirePaletteColors(wire.ColorPreset, theme.IsDark);
         double sw = wire.StrokeWidth;
 
         if (CurrentMode == AppMode.Simulation && wire.IsShortCircuitPath)
         {
-            double pulse = 0.55 + 0.45 * Math.Sin(_faultPulsePhase * 2.0);
-            var faultBrush = new ImmutableSolidColorBrush(Color.FromArgb((byte)(160 * pulse + 60), 239, 68, 68));
-            dc.DrawGeometry(null, new ImmutablePen(faultBrush, Math.Max(9.0, sw + 6.5), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geom);
+            dc.DrawGeometry(null, GetCachedFaultGlowPen(Math.Max(9.0, sw + 6.5), _faultPulsePhase), geom);
             dc.DrawGeometry(null, ComponentRenderer.CreatePen("#EF4444", Math.Max(4.0, sw + 1.2)), geom);
-            var faultDash = new ImmutablePen(
-                ComponentRenderer.CreateSolid("#FEF2F2"),
-                Math.Clamp(sw * 0.55, 1.5, 2.4),
-                new ImmutableDashStyle([3.0, 3.0], _dashPhase),
-                PenLineCap.Round,
-                PenLineJoin.Round);
-            dc.DrawGeometry(null, faultDash, geom);
+            dc.DrawGeometry(null, GetCachedFaultDashPen(Math.Clamp(sw * 0.55, 1.5, 2.4), _dashPhase), geom);
             return;
         }
 
@@ -556,13 +1036,7 @@ public sealed class AvaloniaWiringCanvas : Control
         {
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, sw + 5.5), geom);
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.5), geom);
-            var flowDash = new ImmutablePen(
-                ComponentRenderer.CreateSolid("#FFFFFF"),
-                Math.Clamp(sw * 0.42, 1.0, 1.8),
-                new ImmutableDashStyle([2.5, 5.5], _dashPhase),
-                PenLineCap.Round,
-                PenLineJoin.Round);
-            dc.DrawGeometry(null, flowDash, geom);
+            dc.DrawGeometry(null, GetCachedFlowDashPen(Math.Clamp(sw * 0.42, 1.0, 1.8), _dashPhase), geom);
             return;
         }
 
@@ -602,14 +1076,7 @@ public sealed class AvaloniaWiringCanvas : Control
 
             // Hào quang nhẹ dưới dây xem trước để dễ nhìn dưới ngón tay
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, ActiveWireStrokeWidth + 5.0), geom);
-
-            var dashPen = new ImmutablePen(
-                ComponentRenderer.CreateSolid(brightHex),
-                ActiveWireStrokeWidth + 0.6,
-                new ImmutableDashStyle([5.0, 3.5], _dashPhase),
-                PenLineCap.Round,
-                PenLineJoin.Round);
-            dc.DrawGeometry(null, dashPen, geom);
+            dc.DrawGeometry(null, GetCachedDraftDashPen(brightHex, ActiveWireStrokeWidth + 0.6, _dashPhase), geom);
         }
 
         // Vòng tròn bắt dính từ tính (Magnetic Snap Ring) + nhãn nổi phía trên để ngón tay không che khuất vị trí nối!
@@ -833,6 +1300,10 @@ public sealed class AvaloniaWiringCanvas : Control
 
             _isDraggingComponent = true;
             _draggingComponent = comp;
+            _dragStartX = comp.X;
+            _dragStartY = comp.Y;
+            _dragStartRotation = comp.RotationAngle;
+            _hasPendingDragMove = false;
             _dragComponentOffset = new Vector(canvasPt.X - comp.X, canvasPt.Y - comp.Y);
             InvalidateVisual();
             e.Handled = true;
@@ -937,28 +1408,19 @@ public sealed class AvaloniaWiringCanvas : Control
             return;
         }
 
-        // 4. Kéo di chuyển thiết bị
+        // 4. Kéo di chuyển thiết bị (gộp sự kiện cảm ứng theo nhịp VSync khung hình + định tuyến tăng tiến)
         if (_isDraggingComponent && _draggingComponent is not null && pid == _primaryPointerId)
         {
             if (!_dragMovedSignificantly && Point.Distance(screenPt, _pressScreenPt) > 5.0)
             {
                 _dragMovedSignificantly = true;
-                PushUndoSnapshot();
             }
 
             if (_dragMovedSignificantly)
             {
-                double nx = canvasPt.X - _dragComponentOffset.X;
-                double ny = canvasPt.Y - _dragComponentOffset.Y;
-                if (SnapToGridEnabled)
-                {
-                    nx = Snap(nx);
-                    ny = Snap(ny);
-                }
-                _draggingComponent.X = nx;
-                _draggingComponent.Y = ny;
-                RebuildWireRoutes();
-                InvalidateVisual();
+                _pendingDragCanvasPt = canvasPt;
+                _hasPendingDragMove = true;
+                ScheduleDragMoveFlush();
             }
 
             e.Handled = true;
@@ -1046,10 +1508,7 @@ public sealed class AvaloniaWiringCanvas : Control
 
         if (_isDraggingComponent)
         {
-            if (_dragMovedSignificantly)
-                CircuitModified?.Invoke();
-            _isDraggingComponent = false;
-            _draggingComponent = null;
+            FinishComponentDrag();
         }
 
         _isPanning = false;
@@ -1060,6 +1519,69 @@ public sealed class AvaloniaWiringCanvas : Control
         e.Handled = true;
     }
 
+    private void ScheduleDragMoveFlush()
+    {
+        if (_dragMoveFlushScheduled) return;
+        _dragMoveFlushScheduled = true;
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel is not null)
+            topLevel.RequestAnimationFrame(_ => FlushPendingDragMove());
+        else
+            Dispatcher.UIThread.Post(FlushPendingDragMove, DispatcherPriority.Render);
+    }
+
+    private void FlushPendingDragMove()
+    {
+        _dragMoveFlushScheduled = false;
+        if (!_hasPendingDragMove || !_isDraggingComponent || _draggingComponent is null)
+            return;
+
+        _hasPendingDragMove = false;
+        double nx = _pendingDragCanvasPt.X - _dragComponentOffset.X;
+        double ny = _pendingDragCanvasPt.Y - _dragComponentOffset.Y;
+        if (SnapToGridEnabled)
+        {
+            nx = Snap(nx);
+            ny = Snap(ny);
+        }
+
+        if (Math.Abs(nx - _draggingComponent.X) > 0.1 || Math.Abs(ny - _draggingComponent.Y) > 0.1)
+        {
+            _draggingComponent.X = nx;
+            _draggingComponent.Y = ny;
+            WireRouter.RouteDirtyWires(_wires, _components, _draggingComponent);
+            _topologyDirty = true;
+            InvalidateVisual();
+        }
+    }
+
+    private void FinishComponentDrag()
+    {
+        if (_hasPendingDragMove)
+            FlushPendingDragMove();
+
+        var dragged = _draggingComponent;
+        bool moved = _dragMovedSignificantly && dragged is not null &&
+                     (Math.Abs(dragged.X - _dragStartX) > 0.01 || Math.Abs(dragged.Y - _dragStartY) > 0.01);
+
+        _isDraggingComponent = false;
+        _draggingComponent = null;
+        _hasPendingDragMove = false;
+
+        if (_topologyDirty)
+            RefreshWireTopology();
+
+        if (moved && dragged is not null)
+        {
+            // Lưu ảnh chụp nhẹ (Id, X, Y, RotationAngle) cho Undo/Redo không gây khựng JSON
+            _undoStack.Push(new ComponentTransformUndoEntry(
+                dragged.Id, _dragStartX, _dragStartY, _dragStartRotation,
+                dragged.X, dragged.Y, dragged.RotationAngle));
+            _redoStack.Clear();
+            CircuitModified?.Invoke();
+        }
+    }
+
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
@@ -1068,12 +1590,13 @@ public sealed class AvaloniaWiringCanvas : Control
             _isMultiTouchNavigating = false;
         if (e.Pointer.Id == _primaryPointerId)
         {
-            _isDraggingComponent = false;
-            _draggingComponent = null;
+            if (_isDraggingComponent)
+                FinishComponentDrag();
             _isPanning = false;
             _draggingAh3 = null;
             ReleaseHeldComponent();
             _primaryPointerId = -1;
+            InvalidateVisual();
         }
     }
 
@@ -1096,8 +1619,8 @@ public sealed class AvaloniaWiringCanvas : Control
     private void BeginMultiTouchNavigation()
     {
         _isMultiTouchNavigating = true;
-        _isDraggingComponent = false;
-        _draggingComponent = null;
+        if (_isDraggingComponent)
+            FinishComponentDrag();
         _isPanning = false;
         _draggingAh3 = null;
         ReleaseHeldComponent();
@@ -1584,9 +2107,15 @@ public sealed class AvaloniaWiringCanvas : Control
         double maxDist = toleranceScreenPx / Math.Clamp(ZoomScale, 0.4, 1.5);
         WireModel? best = null;
         double bestDist = maxDist;
+        bool isDark = ThemeManager.CanvasColors.IsDark;
 
-        foreach (var w in _wires)
+        for (int i = 0; i < _wires.Count; i++)
         {
+            var w = _wires[i];
+            GetOrBuildWireGeometry(w, i, isDark, out Rect wireBounds);
+            if ((wireBounds.Width > 0 || wireBounds.Height > 0) && !wireBounds.Inflate(maxDist).Contains(canvasPt))
+                continue;
+
             double d = WireRouter.FindClosestPointOnWire(canvasPt, w, RoutingStyle, out _, out _);
             if (d < bestDist)
             {

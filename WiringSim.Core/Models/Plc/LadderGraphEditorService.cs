@@ -156,6 +156,7 @@ public static class LadderGraphEditorService
 
         string dstPin = PlcPinSchema.GetPrimaryFlowInputPin(newNode.Kind);
         graph.AddConnection(srcId, srcPin, newNode.Id, dstPin);
+        graph.IncrementStructureVersion();
         return newNode;
     }
 
@@ -198,6 +199,7 @@ public static class LadderGraphEditorService
             : targetFirstPin;
 
         ConnectPins(network, srcId, srcPin, branchFirstNode.Id, dstPin);
+        graph.IncrementStructureVersion();
         return branchFirstNode;
     }
 
@@ -249,6 +251,7 @@ public static class LadderGraphEditorService
         }
 
         ConnectPins(network, curFromId, curFromPin, targetNodeId, targetPin);
+        graph.IncrementStructureVersion();
     }
 
     /// <summary>
@@ -282,6 +285,7 @@ public static class LadderGraphEditorService
         foreach (var (nId, pin) in branchTailPins)
             ConnectPins(network, nId, pin, junction.Id, PlcPinNames.In);
 
+        graph.IncrementStructureVersion();
         return junction;
     }
 
@@ -322,6 +326,7 @@ public static class LadderGraphEditorService
             throw new InvalidOperationException($"Connection {fromNodeId}.{fromPin} -> {toNodeId}.{toPin} would introduce a cycle.");
         }
 
+        graph.IncrementStructureVersion();
         return conn;
     }
 
@@ -403,6 +408,7 @@ public static class LadderGraphEditorService
         graph.Nodes.Remove(node);
 
         CollapseRedundantJunctions(graph);
+        graph.IncrementStructureVersion();
         return true;
     }
 
@@ -484,6 +490,7 @@ public static class LadderGraphEditorService
 
         ConnectPins(network, origFromId, origFromPin, newNode.Id, inPin);
         ConnectPins(network, newNode.Id, outPin, origToId, origToPin);
+        graph.IncrementStructureVersion();
         return newNode;
     }
 
@@ -609,6 +616,7 @@ public static class LadderGraphEditorService
 
         ConnectPins(network, mergeAfterNodeId, mergeAfterPin, junction.Id, PlcPinNames.In);
         ConnectPins(network, openTailNodeId, openTailPin, junction.Id, PlcPinNames.In);
+        graph.IncrementStructureVersion();
     }
 
     /// <summary>
@@ -749,7 +757,7 @@ public static class LadderGraphEditorService
     /// <summary>
     /// Thêm 1 chân đầu vào mở rộng (IN3, IN4...) cho các khối hỗ trợ đa đầu vào (ADD, MUL, MIN, MAX, AND, OR, XOR, MUX).
     /// </summary>
-    public static string? AddExtraInputPin(LadderGraphNode node)
+    public static string? AddExtraInputPin(LadderGraphNode node, LadderNetworkGraph? graph = null)
     {
         if (!PlcInstructionCatalog.SupportsMultiInput(node.Kind) || node.Kind == LadderElementKind.Calculate)
             return null;
@@ -761,13 +769,14 @@ public static class LadderGraphEditorService
 
         string pinName = $"IN{nextIdx}";
         node.SetPin(pinName, "0");
+        graph?.IncrementStructureVersion();
         return pinName;
     }
 
     /// <summary>
     /// Thêm 1 chân đầu ra mở rộng (OUT2, OUT3...) cho khối MOVE.
     /// </summary>
-    public static string? AddExtraOutputPin(LadderGraphNode node)
+    public static string? AddExtraOutputPin(LadderGraphNode node, LadderNetworkGraph? graph = null)
     {
         if (!PlcInstructionCatalog.SupportsMultiOutput(node.Kind))
             return null;
@@ -778,6 +787,7 @@ public static class LadderGraphEditorService
 
         string pinName = $"OUT{nextIdx}";
         node.SetPin(pinName, "%MW6");
+        graph?.IncrementStructureVersion();
         return pinName;
     }
 }

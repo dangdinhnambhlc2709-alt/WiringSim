@@ -109,12 +109,13 @@ public static class CircuitSerializer
         string title = "WiringSim",
         bool indented = false,
         IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
-        IReadOnlyList<SchematicWire>? schematicWires = null)
+        IReadOnlyList<SchematicWire>? schematicWires = null,
+        bool includeTimestamp = true)
     {
         var doc = new CircuitDocumentDto
         {
             Title = title,
-            SavedAt = DateTime.Now
+            SavedAt = includeTimestamp ? DateTime.Now : DateTime.UnixEpoch
         };
 
         foreach (var comp in components)
@@ -411,18 +412,28 @@ public sealed class CircuitHistoryManager
     {
         _undoStack.Clear();
         _redoStack.Clear();
-        _currentSnapshot = CircuitSerializer.SerializeToJsonString(components, wires, schematicSymbols: schematicSymbols, schematicWires: schematicWires);
+        _currentSnapshot = CircuitSerializer.SerializeToJsonString(
+            components,
+            wires,
+            schematicSymbols: schematicSymbols,
+            schematicWires: schematicWires,
+            includeTimestamp: false);
         StateChanged?.Invoke();
     }
 
-    public void RecordSnapshot(
+    public bool RecordSnapshot(
         IReadOnlyList<ElectricalComponent> components,
         IReadOnlyList<WireModel> wires,
         IReadOnlyList<SchematicSymbol>? schematicSymbols = null,
         IReadOnlyList<SchematicWire>? schematicWires = null)
     {
-        string next = CircuitSerializer.SerializeToJsonString(components, wires, schematicSymbols: schematicSymbols, schematicWires: schematicWires);
-        if (next == _currentSnapshot) return;
+        string next = CircuitSerializer.SerializeToJsonString(
+            components,
+            wires,
+            schematicSymbols: schematicSymbols,
+            schematicWires: schematicWires,
+            includeTimestamp: false);
+        if (next == _currentSnapshot) return false;
 
         if (!string.IsNullOrEmpty(_currentSnapshot))
         {
@@ -434,6 +445,7 @@ public sealed class CircuitHistoryManager
         _currentSnapshot = next;
         _redoStack.Clear();
         StateChanged?.Invoke();
+        return true;
     }
 
     public (List<ElectricalComponent> Components, List<WireModel> Wires)? Undo()

@@ -68,6 +68,8 @@ public partial class PlcLadderEditorControl
             _selectedNetworkIndex = 0;
             _selectedNode = null;
             _selectedBranch = GetActiveNetworks().FirstOrDefault()?.MainBranch;
+            ClearGraphSubSelection();
+            ClearInPlaceGraphOverlays();
             CancelInlineEdit(rerender: false);
             RenderNetworks();
             UpdatePropertyBarForSelectedNode();
@@ -81,8 +83,14 @@ public partial class PlcLadderEditorControl
         if (existing is not null)
         {
             _activeBlock = existing;
+            _selectedNetworkIndex = 0;
+            _selectedBranch = existing.Networks.FirstOrDefault()?.MainBranch;
+            _selectedNode = null;
+            ClearGraphSubSelection();
+            ClearInPlaceGraphOverlays();
             RebuildBlockSelectorCombo();
             RenderNetworks();
+            UpdatePropertyBarForSelectedNode();
             return;
         }
         PushUndoSnapshot();
@@ -98,9 +106,12 @@ public partial class PlcLadderEditorControl
         _selectedNetworkIndex = 0;
         _selectedBranch = blk.Networks[0].MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         RebuildBlockSelectorCombo();
         NotifyProgramChanged();
         RenderNetworks();
+        UpdatePropertyBarForSelectedNode();
     }
 
     private void OnAddFcBlockClick(object sender, RoutedEventArgs e) => CreateUserBlock(PlcBlockKind.FC);
@@ -129,9 +140,12 @@ public partial class PlcLadderEditorControl
         _selectedNetworkIndex = 0;
         _selectedBranch = blk.Networks[0].MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         RebuildBlockSelectorCombo();
         NotifyProgramChanged();
         RenderNetworks();
+        UpdatePropertyBarForSelectedNode();
     }
 
     private void OnDeleteActiveBlockClick(object sender, RoutedEventArgs e)
@@ -143,9 +157,12 @@ public partial class PlcLadderEditorControl
         _selectedNetworkIndex = 0;
         _selectedBranch = _plc.DraftProgram.Networks.FirstOrDefault()?.MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         RebuildBlockSelectorCombo();
         NotifyProgramChanged();
         RenderNetworks();
+        UpdatePropertyBarForSelectedNode();
     }
 
     // =========================================================================
@@ -209,23 +226,47 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(numTb, 0);
         g.Children.Add(numTb);
 
-        AddTagCheckbox(g, 1, entry.IsEnabled, v => { entry.IsEnabled = v; NotifyProgramChanged(); });
+        AddTagCheckbox(g, 1, entry.IsEnabled, v =>
+        {
+            if (v == entry.IsEnabled) return;
+            PushUndoSnapshot();
+            entry.IsEnabled = v;
+            NotifyProgramChanged();
+        });
 
-        var tbAddr = CreateEditableCell(entry.Address, v =>
+        TextBox tbAddr = null!;
+        tbAddr = CreateEditableCell(entry.Address, v =>
         {
             string s = v.Trim();
             if (!string.IsNullOrEmpty(s) && !s.EndsWith(":P", StringComparison.OrdinalIgnoreCase))
                 s += ":P";
-            entry.Address = PlcProgramModel.NormalizeAddress(s);
+            string norm = PlcProgramModel.NormalizeAddress(s);
+            if (string.Equals(norm, entry.Address, StringComparison.Ordinal))
+            {
+                if (tbAddr.Text != norm) tbAddr.Text = norm;
+                return;
+            }
+            PushUndoSnapshot();
+            entry.Address = norm;
+            if (tbAddr.Text != norm) tbAddr.Text = norm;
             NotifyProgramChanged();
             RefreshForceLiveValuesInPlace();
         }, mono: true);
         Grid.SetColumn(tbAddr, 2);
         g.Children.Add(tbAddr);
 
-        var tbVal = CreateEditableCell(entry.ForceValue, v =>
+        TextBox tbVal = null!;
+        tbVal = CreateEditableCell(entry.ForceValue, v =>
         {
-            entry.ForceValue = v;
+            string nextVal = v.Trim();
+            if (string.Equals(nextVal, entry.ForceValue, StringComparison.Ordinal))
+            {
+                if (tbVal.Text != nextVal) tbVal.Text = nextVal;
+                return;
+            }
+            PushUndoSnapshot();
+            entry.ForceValue = nextVal;
+            if (tbVal.Text != nextVal) tbVal.Text = nextVal;
             NotifyProgramChanged();
         }, mono: true);
         Grid.SetColumn(tbVal, 3);
@@ -236,7 +277,20 @@ public partial class PlcLadderEditorControl
         g.Children.Add(liveTb);
         _forceLiveTextBlocks[entry.Id] = liveTb;
 
-        var tbCmt = CreateEditableCell(entry.Comment, v => { entry.Comment = v; NotifyProgramChanged(); });
+        TextBox tbCmt = null!;
+        tbCmt = CreateEditableCell(entry.Comment, v =>
+        {
+            string nextCmt = v.Trim();
+            if (string.Equals(nextCmt, entry.Comment, StringComparison.Ordinal))
+            {
+                if (tbCmt.Text != nextCmt) tbCmt.Text = nextCmt;
+                return;
+            }
+            PushUndoSnapshot();
+            entry.Comment = nextCmt;
+            if (tbCmt.Text != nextCmt) tbCmt.Text = nextCmt;
+            NotifyProgramChanged();
+        });
         tbCmt.Margin = new Thickness(0);
         Grid.SetColumn(tbCmt, 5);
         g.Children.Add(tbCmt);
@@ -271,6 +325,7 @@ public partial class PlcLadderEditorControl
     private void OnAddForceRowClick(object sender, RoutedEventArgs e)
     {
         if (_plc is null) return;
+        PushUndoSnapshot();
         var entry = new PlcForceEntry { Address = "%I0.0:P", ForceValue = "TRUE", IsEnabled = true };
         _plc.DraftProgram.ForceEntries.Add(entry);
         _selectedForceEntry = entry;
@@ -281,6 +336,7 @@ public partial class PlcLadderEditorControl
     private void OnDeleteForceRowClick(object sender, RoutedEventArgs e)
     {
         if (_plc is null || _selectedForceEntry is null) return;
+        PushUndoSnapshot();
         _plc.DraftProgram.ForceEntries.Remove(_selectedForceEntry);
         _selectedForceEntry = null;
         NotifyProgramChanged();
@@ -483,6 +539,8 @@ public partial class PlcLadderEditorControl
         _selectedNetworkIndex = 0;
         _selectedBranch = imported.Networks.FirstOrDefault()?.MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         RebuildBlockSelectorCombo();
         NotifyProgramChanged();
         RefreshAllViews();
@@ -523,6 +581,8 @@ public partial class PlcLadderEditorControl
         _selectedNetworkIndex = 0;
         _selectedBranch = res.Program.Networks.FirstOrDefault()?.MainBranch;
         _selectedNode = null;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
         RebuildBlockSelectorCombo();
         NotifyProgramChanged();
         RefreshAllViews();

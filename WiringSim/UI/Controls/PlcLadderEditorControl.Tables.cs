@@ -161,7 +161,7 @@ public partial class PlcLadderEditorControl
         if (_selectedGraphNode is not null && PlcInstructionCatalog.SupportsMultiInput(_selectedGraphNode.Kind))
         {
             PushUndoSnapshot();
-            LadderGraphEditorService.AddExtraInputPin(_selectedGraphNode);
+            LadderGraphEditorService.AddExtraInputPin(_selectedGraphNode, FindGraphContainingNode(_selectedGraphNode));
             NotifyProgramChanged();
             RenderNetworks();
             return;
@@ -175,7 +175,7 @@ public partial class PlcLadderEditorControl
         if (_selectedGraphNode is not null && PlcInstructionCatalog.SupportsMultiOutput(_selectedGraphNode.Kind))
         {
             PushUndoSnapshot();
-            LadderGraphEditorService.AddExtraOutputPin(_selectedGraphNode);
+            LadderGraphEditorService.AddExtraOutputPin(_selectedGraphNode, FindGraphContainingNode(_selectedGraphNode));
             NotifyProgramChanged();
             RenderNetworks();
             return;
@@ -276,9 +276,12 @@ public partial class PlcLadderEditorControl
     // 10. BẢNG KÝ HIỆU BIẾN PLC TAGS (12 KIỂU DỮ LIỆU + SYSTEM/CLOCK PREVIEW)
     // =========================================================================
 
+    private readonly Dictionary<string, TextBlock> _tagLiveTextBlocks = new(StringComparer.OrdinalIgnoreCase);
+
     private void RenderTagTable()
     {
         TagRowsStack.Children.Clear();
+        _tagLiveTextBlocks.Clear();
         if (_plc is null) return;
 
         TagRowsStack.Children.Add(BuildTagHeaderRow());
@@ -290,7 +293,8 @@ public partial class PlcLadderEditorControl
             string liveVal = _isSimulating && _plc.IsPowered
                 ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, tag.Address)
                 : "—";
-            TagRowsStack.Children.Add(BuildTagDataRow(i + 1, tag, liveVal));
+            TagRowsStack.Children.Add(BuildTagDataRow(i + 1, tag, liveVal, out var liveTb));
+            _tagLiveTextBlocks[$"tag:{i}"] = liveTb;
         }
 
         TagRowsStack.Children.Add(BuildAddNewTagRow(tags.Count + 1));
@@ -315,12 +319,46 @@ public partial class PlcLadderEditorControl
                 string liveVal = _isSimulating && _plc.IsPowered
                     ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, st.Address)
                     : "—";
-                TagRowsStack.Children.Add(BuildReadOnlySystemTagRow(st, liveVal));
+                TagRowsStack.Children.Add(BuildReadOnlySystemTagRow(st, liveVal, out var sysLiveTb));
+                _tagLiveTextBlocks[$"sys:{st.Address}"] = sysLiveTb;
             }
         }
     }
 
-    private Border BuildReadOnlySystemTagRow(PlcTagEntry tag, string liveVal)
+    private void RefreshTagLiveValuesInPlace()
+    {
+        if (_plc is null) return;
+        bool canMonitor = _isSimulating && _plc.IsPowered;
+        var tags = _plc.DraftProgram.Tags;
+        var greenBrush = CreateBrush("#22C55E");
+        var mutedBrush = CreateBrush("#94A3B8");
+
+        for (int i = 0; i < tags.Count; i++)
+        {
+            if (!_tagLiveTextBlocks.TryGetValue($"tag:{i}", out var tb)) continue;
+            string liveVal = canMonitor
+                ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, tags[i].Address)
+                : "—";
+            if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
+                tb.Text = liveVal;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? greenBrush : mutedBrush;
+        }
+
+        var sysTags = _plc.DraftProgram.GetSystemAndClockTags();
+        for (int i = 0; i < sysTags.Count; i++)
+        {
+            var st = sysTags[i];
+            if (!_tagLiveTextBlocks.TryGetValue($"sys:{st.Address}", out var tb)) continue;
+            string liveVal = canMonitor
+                ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, st.Address)
+                : "—";
+            if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
+                tb.Text = liveVal;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? greenBrush : mutedBrush;
+        }
+    }
+
+    private Border BuildReadOnlySystemTagRow(PlcTagEntry tag, string liveVal, out TextBlock liveTb)
     {
         bool isClock = tag.Name.StartsWith("Clock_", StringComparison.OrdinalIgnoreCase);
         var border = new Border
@@ -362,7 +400,7 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(addrTb, 4);
         g.Children.Add(addrTb);
 
-        var liveTb = new TextBlock { Text = liveVal, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, Foreground = CreateBrush(liveVal.StartsWith("TRUE") ? "#22C55E" : "#94A3B8"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+        liveTb = new TextBlock { Text = liveVal, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, Foreground = CreateBrush(liveVal.StartsWith("TRUE") ? "#22C55E" : "#94A3B8"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
         Grid.SetColumn(liveTb, 9);
         g.Children.Add(liveTb);
 
@@ -421,7 +459,7 @@ public partial class PlcLadderEditorControl
         return border;
     }
 
-    private Border BuildTagDataRow(int rowNum, PlcTagEntry tag, string liveVal)
+    private Border BuildTagDataRow(int rowNum, PlcTagEntry tag, string liveVal, out TextBlock tbLive)
     {
         bool isSelected = tag == _selectedTag;
         bool isDb = PlcProgramModel.NormalizeAddress(tag.Address).StartsWith("%DB", StringComparison.OrdinalIgnoreCase);
@@ -482,11 +520,20 @@ public partial class PlcLadderEditorControl
         foreach (string dt in PlcAddressHelper.SupportedDataTypes) cbType.Items.Add(dt);
         if (!PlcAddressHelper.SupportedDataTypes.Contains(tag.DataType, StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(tag.DataType))
             cbType.Items.Add(tag.DataType);
-        cbType.SelectedItem = cbType.Items.Cast<string>().FirstOrDefault(x => x.Equals(tag.DataType, StringComparison.OrdinalIgnoreCase)) ?? "Bool";
+        _updatingTagRow = true;
+        try
+        {
+            cbType.SelectedItem = cbType.Items.Cast<string>().FirstOrDefault(x => x.Equals(tag.DataType, StringComparison.OrdinalIgnoreCase)) ?? "Bool";
+        }
+        finally
+        {
+            _updatingTagRow = false;
+        }
         cbType.IsEnabled = !isDb;
         cbType.SelectionChanged += (_, _) =>
         {
-            if (cbType.SelectedItem is string chosen && !chosen.Equals(tag.DataType, StringComparison.Ordinal))
+            if (_updatingTagRow) return;
+            if (cbType.SelectedItem is string chosen && !chosen.Equals(tag.DataType, StringComparison.OrdinalIgnoreCase))
             {
                 PushUndoSnapshot();
                 tag.DataType = chosen;
@@ -512,6 +559,7 @@ public partial class PlcLadderEditorControl
                 PushUndoSnapshot();
                 tag.Address = norm;
                 NotifyProgramChanged();
+                RefreshTagLiveValuesInPlace();
             }
             if (tbAddr.Text != norm) tbAddr.Text = norm;
         }, mono: true, onEnter: () =>
@@ -522,6 +570,7 @@ public partial class PlcLadderEditorControl
                 PushUndoSnapshot();
                 tag.Address = norm;
                 NotifyProgramChanged();
+                RefreshTagLiveValuesInPlace();
             }
             tbAddr.Text = norm;
             HandleTagRowEnter(tag);
@@ -531,12 +580,12 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(addrDock, 4);
         g.Children.Add(addrDock);
 
-        AddTagCheckbox(g, 5, tag.Retain, v => { PushUndoSnapshot(); tag.Retain = v; NotifyProgramChanged(); });
-        AddTagCheckbox(g, 6, tag.Accessible, v => { PushUndoSnapshot(); tag.Accessible = v; NotifyProgramChanged(); });
-        AddTagCheckbox(g, 7, tag.Writable, v => { PushUndoSnapshot(); tag.Writable = v; NotifyProgramChanged(); });
-        AddTagCheckbox(g, 8, tag.Visible, v => { PushUndoSnapshot(); tag.Visible = v; NotifyProgramChanged(); });
+        AddTagCheckbox(g, 5, tag.Retain, v => { if (v == tag.Retain) return; PushUndoSnapshot(); tag.Retain = v; NotifyProgramChanged(); });
+        AddTagCheckbox(g, 6, tag.Accessible, v => { if (v == tag.Accessible) return; PushUndoSnapshot(); tag.Accessible = v; NotifyProgramChanged(); });
+        AddTagCheckbox(g, 7, tag.Writable, v => { if (v == tag.Writable) return; PushUndoSnapshot(); tag.Writable = v; NotifyProgramChanged(); });
+        AddTagCheckbox(g, 8, tag.Visible, v => { if (v == tag.Visible) return; PushUndoSnapshot(); tag.Visible = v; NotifyProgramChanged(); });
 
-        var tbLive = new TextBlock
+        tbLive = new TextBlock
         {
             Text = liveVal,
             FontFamily = new FontFamily("Consolas"),
@@ -638,10 +687,11 @@ public partial class PlcLadderEditorControl
     private void HandleTagRowEnter(PlcTagEntry currentTag)
     {
         if (_plc is null) return;
-        PushUndoSnapshot();
         var tags = _plc.DraftProgram.Tags;
         int idx = tags.IndexOf(currentTag);
         if (idx < 0) return;
+
+        PushUndoSnapshot();
 
         string dt = PlcAddressHelper.SupportedDataTypes.Contains(currentTag.DataType, StringComparer.OrdinalIgnoreCase)
             ? currentTag.DataType
@@ -688,6 +738,22 @@ public partial class PlcLadderEditorControl
     // 11. TAB WATCH TABLE (THEO DÕI & ÉP GIÁ TRỊ TRỰC TUYẾN)
     // =========================================================================
 
+    private static void EnsureDefaultWatchEntries(PlcProgramModel? prog)
+    {
+        if (prog is null) return;
+        var watches = prog.WatchEntries;
+        if (watches.Count == 0 && prog.Tags.Count > 0)
+        {
+            foreach (var t in prog.Tags.Take(6))
+            {
+                string expr = t.Address.StartsWith("%DB", StringComparison.OrdinalIgnoreCase)
+                    ? (t.DataType.Contains("Counter", StringComparison.OrdinalIgnoreCase) ? $"\"{t.Name}\".CV" : $"\"{t.Name}\".ET")
+                    : $"\"{t.Name}\"";
+                watches.Add(new PlcWatchEntry { Expression = expr });
+            }
+        }
+    }
+
     private void RenderWatchTable()
     {
         WatchRowsStack.Children.Clear();
@@ -696,18 +762,7 @@ public partial class PlcLadderEditorControl
         _watchAddrTextBlocks.Clear();
         if (_plc is null) return;
 
-        // Tự khởi tạo danh sách Watch mặc định từ các Tag quan trọng nếu còn trống
         var watches = _plc.DraftProgram.WatchEntries;
-        if (watches.Count == 0 && _plc.DraftProgram.Tags.Count > 0)
-        {
-            foreach (var t in _plc.DraftProgram.Tags.Take(6))
-            {
-                string expr = t.Address.StartsWith("%DB", StringComparison.OrdinalIgnoreCase)
-                    ? (t.DataType.Contains("Counter", StringComparison.OrdinalIgnoreCase) ? $"\"{t.Name}\".CV" : $"\"{t.Name}\".ET")
-                    : $"\"{t.Name}\"";
-                watches.Add(new PlcWatchEntry { Expression = expr });
-            }
-        }
 
         WatchRowsStack.Children.Add(BuildWatchHeaderRow());
         for (int i = 0; i < watches.Count; i++)
@@ -775,9 +830,18 @@ public partial class PlcLadderEditorControl
         DockPanel.SetDock(btnPick, Dock.Right);
         exprDock.Children.Add(btnPick);
 
-        var tbExpr = CreateEditableCell(entry.Expression, v =>
+        TextBox tbExpr = null!;
+        tbExpr = CreateEditableCell(entry.Expression, v =>
         {
-            entry.Expression = v;
+            string nextExpr = v.Trim();
+            if (string.Equals(nextExpr, entry.Expression, StringComparison.Ordinal))
+            {
+                if (tbExpr.Text != nextExpr) tbExpr.Text = nextExpr;
+                return;
+            }
+            PushUndoSnapshot();
+            entry.Expression = nextExpr;
+            if (tbExpr.Text != nextExpr) tbExpr.Text = nextExpr;
             NotifyProgramChanged();
             RefreshWatchLiveValuesInPlace();
         }, mono: true);
@@ -803,11 +867,15 @@ public partial class PlcLadderEditorControl
         var cbFmt = new ComboBox { Margin = new Thickness(0, 0, 5, 0), FontSize = 10.4, VerticalContentAlignment = VerticalAlignment.Center };
         foreach (PlcWatchFormat f in Enum.GetValues<PlcWatchFormat>())
             cbFmt.Items.Add(f);
+        bool initializingFmt = true;
         cbFmt.SelectedItem = entry.DisplayFormat;
+        initializingFmt = false;
         cbFmt.SelectionChanged += (_, _) =>
         {
-            if (cbFmt.SelectedItem is PlcWatchFormat chosen)
+            if (initializingFmt) return;
+            if (cbFmt.SelectedItem is PlcWatchFormat chosen && chosen != entry.DisplayFormat)
             {
+                PushUndoSnapshot();
                 entry.DisplayFormat = chosen;
                 NotifyProgramChanged();
                 RefreshWatchLiveValuesInPlace();
@@ -904,6 +972,7 @@ public partial class PlcLadderEditorControl
     private void OnAddWatchRowClick(object sender, RoutedEventArgs e)
     {
         if (_plc is null) return;
+        PushUndoSnapshot();
         var entry = new PlcWatchEntry { Expression = "%MW20", DisplayFormat = PlcWatchFormat.Dec };
         _plc.DraftProgram.WatchEntries.Add(entry);
         _selectedWatch = entry;
@@ -914,6 +983,7 @@ public partial class PlcLadderEditorControl
     private void OnDeleteWatchRowClick(object sender, RoutedEventArgs e)
     {
         if (_plc is null || _selectedWatch is null) return;
+        PushUndoSnapshot();
         _plc.DraftProgram.WatchEntries.Remove(_selectedWatch);
         _selectedWatch = null;
         NotifyProgramChanged();
@@ -984,16 +1054,51 @@ public partial class PlcLadderEditorControl
     private void ApplyMemConfigFromPopup()
     {
         if (_plc is null) return;
-        PushUndoSnapshot();
         var prog = _plc.DraftProgram;
-        prog.EnableSystemMemory = CbEnableSysMem.IsChecked == true;
-        prog.EnableClockMemory = CbEnableClkMem.IsChecked == true;
-        if (int.TryParse(TbSysMemByte.Text.Trim(), out int sb)) prog.SystemMemoryByte = Math.Clamp(sb, 0, OperandResolver.MaxMemoryBytes - 1);
-        if (int.TryParse(TbClkMemByte.Text.Trim(), out int cb)) prog.ClockMemoryByte = Math.Clamp(cb, 0, OperandResolver.MaxMemoryBytes - 1);
-        if (int.TryParse(TbWatchdogMs.Text.Trim(), out int wd)) prog.MaxCycleTimeMs = Math.Clamp(wd, 1, 6000);
-        prog.StopOutputMode = CbStopOutputMode.SelectedIndex == 1
+
+        bool nextEnableSys = CbEnableSysMem.IsChecked == true;
+        bool nextEnableClk = CbEnableClkMem.IsChecked == true;
+        int nextSysByte = int.TryParse(TbSysMemByte.Text.Trim(), out int sb)
+            ? Math.Clamp(sb, 0, OperandResolver.MaxMemoryBytes - 1)
+            : prog.SystemMemoryByte;
+        int nextClkByte = int.TryParse(TbClkMemByte.Text.Trim(), out int cb)
+            ? Math.Clamp(cb, 0, OperandResolver.MaxMemoryBytes - 1)
+            : prog.ClockMemoryByte;
+        int nextWatchdogMs = int.TryParse(TbWatchdogMs.Text.Trim(), out int wd)
+            ? Math.Clamp(wd, 1, 6000)
+            : prog.MaxCycleTimeMs;
+        PlcStopOutputMode nextStopMode = CbStopOutputMode.SelectedIndex == 1
             ? PlcStopOutputMode.FreezeLastValue
             : PlcStopOutputMode.ResetToZero;
+
+        bool changed =
+            nextEnableSys != prog.EnableSystemMemory ||
+            nextSysByte != prog.SystemMemoryByte ||
+            nextEnableClk != prog.EnableClockMemory ||
+            nextClkByte != prog.ClockMemoryByte ||
+            nextWatchdogMs != prog.MaxCycleTimeMs ||
+            nextStopMode != prog.StopOutputMode;
+
+        // Chuẩn hóa lại ô nhập (tránh giá trị trống hoặc ngoài biên) mà không kích hoạt vòng lặp sự kiện
+        _updatingMemConfigUi = true;
+        TbSysMemByte.Text = nextSysByte.ToString(CultureInfo.InvariantCulture);
+        TbClkMemByte.Text = nextClkByte.ToString(CultureInfo.InvariantCulture);
+        TbWatchdogMs.Text = nextWatchdogMs.ToString(CultureInfo.InvariantCulture);
+        _updatingMemConfigUi = false;
+
+        if (!changed)
+        {
+            UpdateMemConfigPreviews();
+            return;
+        }
+
+        PushUndoSnapshot();
+        prog.EnableSystemMemory = nextEnableSys;
+        prog.SystemMemoryByte = nextSysByte;
+        prog.EnableClockMemory = nextEnableClk;
+        prog.ClockMemoryByte = nextClkByte;
+        prog.MaxCycleTimeMs = nextWatchdogMs;
+        prog.StopOutputMode = nextStopMode;
 
         // Đồng bộ trực tiếp sang LoadedProgram để phản hồi ngay lập tức khi đang chạy
         _plc.LoadedProgram.EnableSystemMemory = prog.EnableSystemMemory;
@@ -1005,7 +1110,17 @@ public partial class PlcLadderEditorControl
 
         UpdateMemConfigPreviews();
         NotifyProgramChanged();
-        RefreshAllViews();
+
+        // Chỉ làm mới phần cần thiết đang hiển thị thay vì gọi RefreshAllViews() gây dựng lại toàn bộ Visual Tree
+        if (RbTabTags.IsChecked == true)
+            RenderTagTable();
+        else if (RbTabWatch.IsChecked == true)
+            RefreshWatchLiveValuesInPlace();
+        else if (RbTabForce.IsChecked == true)
+            RefreshForceLiveValuesInPlace();
+        else if (RbTabLadder.IsChecked == true)
+            UpdateOnlineOverlayInPlace();
+
         if (prog.EnableSystemMemory && prog.EnableClockMemory && prog.SystemMemoryByte == prog.ClockMemoryByte)
         {
             StatusMessageChanged?.Invoke("⚠ " + LocalizationManager.Format("Str.Plc.ErrSysClkOverlap", prog.SystemMemoryByte));

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -63,6 +64,165 @@ public partial class PlcLadderEditorControl
     // Trạng thái In-Place Overlay trực tiếp trên Canvas (Contact Switcher Ảnh 7 & Ô nhập tham số PT/PV tại chỗ)
     private string? _inPlaceSwitcherNodeId;
     private (string NodeId, string PinName)? _inPlaceParamEditorTarget;
+
+    // Bộ nhớ đệm bố cục theo (StructureVersion, widthBucket) & tham chiếu phần tử vẽ để cập nhật chọn tại chỗ (không dựng lại Visual Tree)
+    private sealed record CachedGraphLayout(int StructureVersion, int WidthBucket, LadderNetworkLayout Layout);
+    private sealed record GraphWireVisual(int NetIdx, string ConnectionId, Polyline Poly, Rectangle CursorBox);
+    private sealed record GraphInlineVisual(LadderGraphNode Node, Border SelBox, Line LeftStub, Line RightStub, Button? SwitchBtn);
+    private sealed record GraphBoxVisual(LadderGraphNode Node, Rectangle BoxRect);
+    private sealed record GraphBoolPinVisual(int NetIdx, string NodeId, string PinName, double AnchorX, double AnchorY, bool HasWire, Border Dot);
+    private sealed record GraphParamPinVisual(string NodeId, string PinName, Border Wrap);
+
+    private readonly ConditionalWeakTable<LadderNetworkGraph, CachedGraphLayout> _graphLayoutCache = new();
+    private readonly Dictionary<int, Line> _graphRailLines = new();
+    private readonly Dictionary<int, Border> _graphEmptyHintBorders = new();
+    private readonly List<GraphWireVisual> _graphWireVisuals = new();
+    private readonly Dictionary<string, GraphInlineVisual> _graphInlineVisuals = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, GraphBoxVisual> _graphBoxVisuals = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<GraphBoolPinVisual> _graphBoolPinDots = new();
+    private readonly List<GraphParamPinVisual> _graphParamPinWraps = new();
+
+    private LadderNetworkLayout GetOrComputeGraphLayout(LadderNetworkGraph graph, double targetWidth)
+    {
+        int widthBucket = Math.Max(680, (int)Math.Round(Math.Max(680.0, targetWidth) / 16.0) * 16);
+        if (_graphLayoutCache.TryGetValue(graph, out var cached) &&
+            cached.StructureVersion == graph.StructureVersion &&
+            cached.WidthBucket == widthBucket)
+        {
+            return cached.Layout;
+        }
+
+        var computed = LadderGraphLayoutEngine.ComputeLayout(graph, widthBucket);
+        _graphLayoutCache.AddOrUpdate(graph, new CachedGraphLayout(graph.StructureVersion, widthBucket, computed));
+        return computed;
+    }
+
+    private LadderNetworkGraph? FindGraphContainingNode(LadderGraphNode node)
+    {
+        var nets = GetActiveNetworks();
+        for (int i = 0; i < nets.Count; i++)
+        {
+            var g = nets[i].Graph;
+            if (g is not null && g.Nodes.Contains(node))
+                return g;
+        }
+        return null;
+    }
+
+    private bool HasActiveInPlaceGraphOverlay() =>
+        _closingBranchSource is not null ||
+        !string.IsNullOrWhiteSpace(_inPlaceSwitcherNodeId) ||
+        _inPlaceParamEditorTarget is not null;
+
+    private void ClearInPlaceGraphOverlays()
+    {
+        _inPlaceSwitcherNodeId = null;
+        _inPlaceParamEditorTarget = null;
+    }
+
+    private void RefreshGraphSelectionVisuals(bool forceRebuildIfOverlayCleared = false)
+    {
+        if (forceRebuildIfOverlayCleared)
+        {
+            RenderNetworks();
+            return;
+        }
+        UpdateGraphSelectionInPlace();
+    }
+
+    private void UpdateGraphSelectionInPlace()
+    {
+        if (_plc is null) return;
+        var pal = GetTiaPalette();
+        bool isOnline = _isSimulating && _plc.IsPowered && _plc.CpuState == PlcCpuState.Run && !_plc.IsDownloading;
+
+        var selBlueBrush = CreateBrush(pal.SelectionBlue);
+        var canvasBorderBrush = CreateBrush(pal.CanvasBorder);
+        var wireOfflineBrush = CreateBrush(pal.WireOffline);
+        var wireOnlineTrueBrush = CreateBrush(pal.WireOnlineTrue);
+        var inlineSelBg = CreateBrush(pal.IsLight ? "#182563EB" : "#2238BDF8");
+        var paramSelBg = CreateBrush(pal.IsLight ? "#242563EB" : "#3338BDF8");
+
+        foreach (var (netIdx, card) in _networkCardBorders)
+        {
+            bool isSelNet = netIdx == _selectedNetworkIndex;
+            card.BorderBrush = isSelNet ? selBlueBrush : canvasBorderBrush;
+            card.BorderThickness = new Thickness(0, isSelNet ? 1.5 : 1.0, 0, 1.0);
+        }
+
+        foreach (var (netIdx, hint) in _graphEmptyHintBorders)
+        {
+            bool isSelNet = netIdx == _selectedNetworkIndex;
+            hint.BorderBrush = isSelNet ? selBlueBrush : canvasBorderBrush;
+        }
+
+        foreach (var (netIdx, railLine) in _graphRailLines)
+        {
+            bool railSel = _selectedNetworkIndex == netIdx &&
+                           _selectedPinTarget is { NodeId: LadderNetworkGraph.PowerRailNodeId };
+            railLine.Stroke = isOnline ? wireOnlineTrueBrush : (railSel ? selBlueBrush : wireOfflineBrush);
+        }
+
+        foreach (var wv in _graphWireVisuals)
+        {
+            bool wireSel = string.Equals(_selectedConnectionId, wv.ConnectionId, StringComparison.OrdinalIgnoreCase);
+            bool wireAct = isOnline && _plc.Runtime.LiveConnectionStates.GetValueOrDefault(wv.ConnectionId);
+            wv.Poly.StrokeThickness = wireSel ? 2.6 : 1.9;
+            ApplyTiaWireBrush(wv.Poly, isOnline, wireAct, wireSel, pal);
+            wv.CursorBox.Visibility = wireSel ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        foreach (var iv in _graphInlineVisuals.Values)
+        {
+            bool isSel = ReferenceEquals(_selectedGraphNode, iv.Node);
+            bool pIn = isOnline && _plc.Runtime.LiveNodePowerIn.GetValueOrDefault(iv.Node.Id);
+            bool pOut = isOnline && _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(iv.Node.Id);
+            iv.SelBox.BorderThickness = new Thickness(isSel ? 1.4 : 0);
+            iv.SelBox.Background = isSel ? inlineSelBg : Brushes.Transparent;
+            ApplyTiaWireBrush(iv.LeftStub, isOnline, pIn, isSel, pal);
+            ApplyTiaWireBrush(iv.RightStub, isOnline, pOut, isSel, pal);
+            if (iv.SwitchBtn is not null)
+                iv.SwitchBtn.Opacity = isSel ? 1.0 : 0.72;
+        }
+
+        foreach (var bv in _graphBoxVisuals.Values)
+        {
+            bool isSel = ReferenceEquals(_selectedGraphNode, bv.Node);
+            bool active = isOnline &&
+                          (_plc.Runtime.LiveNodePowerIn.GetValueOrDefault(bv.Node.Id) ||
+                           _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(bv.Node.Id));
+            ApplyBoxBorderOnline(bv.BoxRect, isOnline, active, isSel, pal);
+        }
+
+        foreach (var bp in _graphBoolPinDots)
+        {
+            bool isPinSel = _selectedNetworkIndex == bp.NetIdx &&
+                            _selectedPinTarget is { } pt &&
+                            pt.NodeId.Equals(bp.NodeId, StringComparison.OrdinalIgnoreCase) &&
+                            pt.PinName.Equals(bp.PinName, StringComparison.OrdinalIgnoreCase);
+            bool isClosingTarget = _closingBranchSource is { } cb &&
+                                   cb.NetIndex == bp.NetIdx &&
+                                   !cb.TailNodeId.Equals(bp.NodeId, StringComparison.OrdinalIgnoreCase);
+            double size = isClosingTarget || isPinSel ? 12 : 10;
+            bp.Dot.Width = size;
+            bp.Dot.Height = size;
+            Canvas.SetLeft(bp.Dot, bp.AnchorX - size * 0.5);
+            Canvas.SetTop(bp.Dot, bp.AnchorY - size * 0.5);
+            bp.Dot.Background = CreateBrush(isPinSel ? pal.SelectionBlue : (isClosingTarget ? "#22D3EE" : "#01000000"));
+            bp.Dot.BorderBrush = CreateBrush(isPinSel ? "#FFFFFF" : (isClosingTarget ? "#0284C7" : (bp.HasWire ? "Transparent" : "#94A3B8")));
+            bp.Dot.BorderThickness = new Thickness(isPinSel || isClosingTarget ? 1.6 : (bp.HasWire ? 0 : 1.0));
+        }
+
+        foreach (var pp in _graphParamPinWraps)
+        {
+            bool isPinSel = _selectedPinTarget is { } spt &&
+                            spt.NodeId.Equals(pp.NodeId, StringComparison.OrdinalIgnoreCase) &&
+                            spt.PinName.Equals(pp.PinName, StringComparison.OrdinalIgnoreCase);
+            pp.Wrap.Background = isPinSel ? paramSelBg : Brushes.Transparent;
+            pp.Wrap.BorderBrush = isPinSel ? selBlueBrush : Brushes.Transparent;
+            pp.Wrap.BorderThickness = new Thickness(isPinSel ? 1.4 : 0);
+        }
+    }
 
     private static TiaPalette GetTiaPalette()
     {
@@ -146,6 +306,13 @@ public partial class PlcLadderEditorControl
         _networkCardBorders.Clear();
         _emptySlotBorders.Clear();
         _liveOnlineUpdaters.Clear();
+        _graphRailLines.Clear();
+        _graphEmptyHintBorders.Clear();
+        _graphWireVisuals.Clear();
+        _graphInlineVisuals.Clear();
+        _graphBoxVisuals.Clear();
+        _graphBoolPinDots.Clear();
+        _graphParamPinWraps.Clear();
         UpdatePlcThemeButtonLabel();
 
         if (_plc is null) return;
@@ -301,9 +468,11 @@ public partial class PlcLadderEditorControl
             hdrBorder.Child = hdrDock;
             hdrBorder.MouseLeftButtonDown += (_, _) =>
             {
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
-                RenderNetworks();
+                ClearInPlaceGraphOverlays();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 Focus();
             };
@@ -394,7 +563,7 @@ public partial class PlcLadderEditorControl
                 }
 
                 // 3. CANVAS VẼ ĐỒ THỊ LADDER 2D TRỰC GIAO
-                var layout = LadderGraphLayoutEngine.ComputeLayout(graph, Math.Max(680.0, viewportW - 24.0));
+                var layout = GetOrComputeGraphLayout(graph, Math.Max(680.0, viewportW - 24.0));
                 var canvasBorder = new Border
                 {
                     Margin = new Thickness(12, 2, 12, 10),
@@ -473,9 +642,12 @@ public partial class PlcLadderEditorControl
             StrokeThickness = 2.6
         };
         canvas.Children.Add(railLine);
+        _graphRailLines[netIdx] = railLine;
         _liveOnlineUpdaters.Add(online =>
         {
-            railLine.Stroke = CreateBrush(online ? pal.WireOnlineTrue : (railSelected ? pal.SelectionBlue : pal.WireOffline));
+            bool selNow = _selectedNetworkIndex == netIdx &&
+                          _selectedPinTarget is { NodeId: LadderNetworkGraph.PowerRailNodeId };
+            railLine.Stroke = CreateBrush(online ? pal.WireOnlineTrue : (selNow ? pal.SelectionBlue : pal.WireOffline));
         });
 
         // Vùng bấm chọn Power Rail (để mở nhánh song song trực tiếp từ thanh nguồn như Ảnh 3: 2 khối MUL song song)
@@ -492,11 +664,14 @@ public partial class PlcLadderEditorControl
         railHit.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            bool hadOverlay = HasActiveInPlaceGraphOverlay();
             _selectedNetworkIndex = netIdx;
             _selectedGraphNode = null;
             _selectedConnectionId = null;
+            _closingBranchSource = null;
+            ClearInPlaceGraphOverlays();
             _selectedPinTarget = (LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out, LadderPinVisualSide.Right);
-            RenderNetworks();
+            RefreshGraphSelectionVisuals(hadOverlay);
             UpdatePropertyBarForSelectedNode();
             Focus();
         };
@@ -533,12 +708,16 @@ public partial class PlcLadderEditorControl
             };
             Canvas.SetLeft(emptyHint, layout.RailX + 36);
             Canvas.SetTop(emptyHint, 34);
+            _graphEmptyHintBorders[netIdx] = emptyHint;
             emptyHint.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
-                RenderNetworks();
+                ClearInPlaceGraphOverlays();
+                RefreshGraphSelectionVisuals(hadOverlay);
+                UpdatePropertyBarForSelectedNode();
                 Focus();
             };
             canvas.Children.Add(emptyHint);
@@ -565,25 +744,25 @@ public partial class PlcLadderEditorControl
             _liveOnlineUpdaters.Add(online =>
             {
                 bool act = online && _plc is not null && _plc.Runtime.LiveConnectionStates.GetValueOrDefault(capturedConn.Id);
-                ApplyTiaWireBrush(poly, online, act, wireSelected, pal);
+                bool selNow = string.Equals(_selectedConnectionId, capturedConn.Id, StringComparison.OrdinalIgnoreCase);
+                ApplyTiaWireBrush(poly, online, act, selNow, pal);
             });
 
             // Khung đánh dấu con trỏ chọn trên dây (giống hình chữ nhật xanh lam trên dây đầu vào ở Ảnh 1!)
-            if (wireSelected)
+            var cursorBox = new Rectangle
             {
-                var cursorBox = new Rectangle
-                {
-                    Width = 18,
-                    Height = 6,
-                    Fill = CreateBrush("#552563EB"),
-                    Stroke = CreateBrush(pal.SelectionBlue),
-                    StrokeThickness = 1.2,
-                    IsHitTestVisible = false
-                };
-                Canvas.SetLeft(cursorBox, wire.MidPoint.X - 9);
-                Canvas.SetTop(cursorBox, wire.MidPoint.Y - 3);
-                canvas.Children.Add(cursorBox);
-            }
+                Width = 18,
+                Height = 6,
+                Fill = CreateBrush("#552563EB"),
+                Stroke = CreateBrush(pal.SelectionBlue),
+                StrokeThickness = 1.2,
+                IsHitTestVisible = false,
+                Visibility = wireSelected ? Visibility.Visible : Visibility.Collapsed
+            };
+            Canvas.SetLeft(cursorBox, wire.MidPoint.X - 9);
+            Canvas.SetTop(cursorBox, wire.MidPoint.Y - 3);
+            canvas.Children.Add(cursorBox);
+            _graphWireVisuals.Add(new GraphWireVisual(netIdx, capturedConn.Id, poly, cursorBox));
 
             // Vùng hit-test ẩn rộng 12px để bấm chọn dây dẫn dễ dàng
             var hitPoly = new Polyline
@@ -604,11 +783,14 @@ public partial class PlcLadderEditorControl
                     return;
                 }
 
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
                 _selectedNetworkIndex = netIdx;
                 _selectedGraphNode = null;
                 _selectedPinTarget = null;
+                _closingBranchSource = null;
+                ClearInPlaceGraphOverlays();
                 _selectedConnectionId = capturedConn.Id;
-                RenderNetworks();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 Focus();
             };
@@ -845,15 +1027,17 @@ public partial class PlcLadderEditorControl
         {
             bool pi = online && _plc is not null && _plc.Runtime.LiveNodePowerIn.GetValueOrDefault(node.Id);
             bool po = online && _plc is not null && _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(node.Id);
-            ApplyTiaWireBrush(leftStub, online, pi, isSelected, pal);
-            ApplyTiaWireBrush(rightStub, online, po, isSelected, pal);
+            bool selNow = ReferenceEquals(_selectedGraphNode, node);
+            ApplyTiaWireBrush(leftStub, online, pi, selNow, pal);
+            ApplyTiaWireBrush(rightStub, online, po, selNow, pal);
             updateGlyphOnline(online, po);
         });
 
         // 3. MENU CHUYỂN NHANH TIẾP ĐIỂM TẠI CHỖ (Ảnh 7: --||--, --|/|--, --|P|--, --|N|--)
+        Button? switchBtn = null;
         if (LadderGraphEditorService.IsSwitchableContact(node.Kind))
         {
-            var switchBtn = new Button
+            switchBtn = new Button
             {
                 Content = "▾",
                 Width = 14,
@@ -877,6 +1061,8 @@ public partial class PlcLadderEditorControl
             };
             canvas.Children.Add(switchBtn);
         }
+
+        _graphInlineVisuals[node.Id] = new GraphInlineVisual(node, selBox, leftStub, rightStub, switchBtn);
 
         // 4. Điểm nối mục tiêu khi đang ở chế độ Đóng nhánh (Close Branch Mode)
         if (_closingBranchSource is { } cb && cb.NetIndex == netIdx && !cb.TailNodeId.Equals(node.Id, StringComparison.OrdinalIgnoreCase))
@@ -1000,6 +1186,7 @@ public partial class PlcLadderEditorControl
         Canvas.SetLeft(boxRect, nl.X);
         Canvas.SetTop(boxRect, nl.Y);
         canvas.Children.Add(boxRect);
+        _graphBoxVisuals[node.Id] = new GraphBoxVisual(node, boxRect);
 
         // Header vùng trên của hộp (VD: TON + ô "Time", MUL + ô "Auto (DInt)")
         var headerRect = new Border
@@ -1101,7 +1288,7 @@ public partial class PlcLadderEditorControl
             {
                 e.Handled = true;
                 PushUndoSnapshot();
-                LadderGraphEditorService.AddExtraInputPin(node);
+                LadderGraphEditorService.AddExtraInputPin(node, net.Graph);
                 NotifyProgramChanged();
                 RenderNetworks();
             };
@@ -1128,7 +1315,7 @@ public partial class PlcLadderEditorControl
             {
                 e.Handled = true;
                 PushUndoSnapshot();
-                LadderGraphEditorService.AddExtraOutputPin(node);
+                LadderGraphEditorService.AddExtraOutputPin(node, net.Graph);
                 NotifyProgramChanged();
                 RenderNetworks();
             };
@@ -1158,7 +1345,8 @@ public partial class PlcLadderEditorControl
             bool active = online && _plc is not null &&
                           (_plc.Runtime.LiveNodePowerIn.GetValueOrDefault(node.Id) ||
                            _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(node.Id));
-            ApplyBoxBorderOnline(boxRect, online, active, isSelected, pal);
+            bool selNow = ReferenceEquals(_selectedGraphNode, node);
+            ApplyBoxBorderOnline(boxRect, online, active, selNow, pal);
 
             if (topLiveBadgeTb is not null && topLiveBadgeWrap is not null)
             {
@@ -1261,11 +1449,14 @@ public partial class PlcLadderEditorControl
                     return;
                 }
 
+                bool hadOverlay = HasActiveInPlaceGraphOverlay();
                 _selectedNetworkIndex = netIdx;
                 _selectedGraphNode = node;
                 _selectedConnectionId = null;
+                _closingBranchSource = null;
+                ClearInPlaceGraphOverlays();
                 _selectedPinTarget = (node.Id, pin.PinName, pin.Side);
-                RenderNetworks();
+                RefreshGraphSelectionVisuals(hadOverlay);
                 UpdatePropertyBarForSelectedNode();
                 Focus();
 
@@ -1273,6 +1464,7 @@ public partial class PlcLadderEditorControl
                     OpenGraphAutocompletePopup(portDot, node, pin.PinName);
             };
             canvas.Children.Add(portDot);
+            _graphBoolPinDots.Add(new GraphBoolPinVisual(netIdx, node.Id, pin.PinName, pin.AnchorX, pin.AnchorY, hasWire, portDot));
 
             // Nếu là chân ra ENO/Q không nối dây đi tiếp trên nhánh độc lập (VD: 2 khối MUL ở Ảnh 3) -> vẽ dây đuôi nhỏ gọn đẹp
             if (!isLeft && !hasWire && pin.PinName == PlcPinNames.Eno)
@@ -1416,14 +1608,22 @@ public partial class PlcLadderEditorControl
             ToolTip = $"Chân {pin.PinName}: Bấm để nhập hằng số hoặc chọn Tag từ bảng PLC Tags (Enter / F2)"
         };
         _renderedPinVisuals[$"{node.Id}.{pin.PinName}"] = wrap;
+        _graphParamPinWraps.Add(new GraphParamPinVisual(node.Id, pin.PinName, wrap));
         wrap.MouseEnter += (_, _) => wrap.Background = CreateBrush(pal.IsLight ? "#182563EB" : "#2238BDF8");
-        wrap.MouseLeave += (_, _) => wrap.Background = isPinSelected ? CreateBrush(pal.IsLight ? "#242563EB" : "#3338BDF8") : Brushes.Transparent;
+        wrap.MouseLeave += (_, _) =>
+        {
+            bool selNow = _selectedPinTarget is { } curSpt &&
+                          curSpt.NodeId.Equals(node.Id, StringComparison.OrdinalIgnoreCase) &&
+                          curSpt.PinName.Equals(pin.PinName, StringComparison.OrdinalIgnoreCase);
+            wrap.Background = selNow ? CreateBrush(pal.IsLight ? "#242563EB" : "#3338BDF8") : Brushes.Transparent;
+        };
         wrap.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
             _selectedGraphNode = node;
             _selectedConnectionId = null;
             _selectedPinTarget = (node.Id, pin.PinName, pin.Side);
+            UpdateGraphSelectionInPlace();
             OpenGraphAutocompletePopup(wrap, node, pin.PinName);
         };
 
@@ -1709,11 +1909,14 @@ public partial class PlcLadderEditorControl
 
     private void SelectGraphNode(int netIdx, LadderGraphNode node)
     {
+        bool hadOverlay = HasActiveInPlaceGraphOverlay();
         _selectedNetworkIndex = netIdx;
         _selectedGraphNode = node;
         _selectedConnectionId = null;
         _selectedPinTarget = null;
-        RenderNetworks();
+        _closingBranchSource = null;
+        ClearInPlaceGraphOverlays();
+        RefreshGraphSelectionVisuals(hadOverlay);
         UpdatePropertyBarForSelectedNode();
         Focus();
     }
@@ -1852,7 +2055,7 @@ public partial class PlcLadderEditorControl
         }
 
         // Hoặc tự tìm nhánh hở đầu tiên trong Network để kích hoạt chế độ đóng nhánh
-        var layout = LadderGraphLayoutEngine.ComputeLayout(graph);
+        var layout = GetOrComputeGraphLayout(graph, Math.Max(680.0, ComputeFullViewportCanvasWidth() - 24.0));
         if (layout.OpenBranches.Count > 0)
         {
             var first = layout.OpenBranches[0];
@@ -1886,7 +2089,8 @@ public partial class PlcLadderEditorControl
         if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
         {
             PushUndoSnapshot();
-            graph.Connections.RemoveAll(c => c.Id.Equals(_selectedConnectionId, StringComparison.OrdinalIgnoreCase));
+            int removed = graph.Connections.RemoveAll(c => c.Id.Equals(_selectedConnectionId, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) graph.IncrementStructureVersion();
             _selectedConnectionId = null;
             NotifyProgramChanged();
             RenderNetworks();
@@ -1982,6 +2186,7 @@ public partial class PlcLadderEditorControl
         foreach (var kv in replacement.Pins)
             _emptyBoxTargetGraphNode.Pins[kv.Key] = kv.Value.Clone();
 
+        FindGraphContainingNode(_emptyBoxTargetGraphNode)?.IncrementStructureVersion();
         _selectedGraphNode = _emptyBoxTargetGraphNode;
         _emptyBoxTargetGraphNode = null;
         NotifyProgramChanged();
@@ -2033,11 +2238,16 @@ public partial class PlcLadderEditorControl
             PushUndoSnapshot();
             node.DataType = dlg.SelectedDataType;
             node.Expression = dlg.ExpressionText;
+            bool addedPin = false;
             for (int k = 3; k <= dlg.RequiredInputs; k++)
             {
                 if (!node.Pins.ContainsKey($"IN{k}"))
+                {
                     node.SetPin($"IN{k}", "0");
+                    addedPin = true;
+                }
             }
+            if (addedPin) FindGraphContainingNode(node)?.IncrementStructureVersion();
             NotifyProgramChanged();
             RenderNetworks();
             UpdatePropertyBarForSelectedNode();
@@ -2124,7 +2334,9 @@ public partial class PlcLadderEditorControl
         delWire.Click += (_, _) =>
         {
             PushUndoSnapshot();
-            net.ResolveEffectiveGraph().Connections.RemoveAll(c => c.Id.Equals(conn.Id, StringComparison.OrdinalIgnoreCase));
+            var g = net.ResolveEffectiveGraph();
+            int removed = g.Connections.RemoveAll(c => c.Id.Equals(conn.Id, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) g.IncrementStructureVersion();
             _selectedConnectionId = null;
             NotifyProgramChanged();
             RenderNetworks();
@@ -2304,30 +2516,85 @@ public partial class PlcLadderEditorControl
     private void ApplyGraphNodeProperties()
     {
         if (_plc is null || _selectedGraphNode is null) return;
-        PushUndoSnapshot();
 
         var n = _selectedGraphNode;
+        bool changed = false;
+
+        string? nextOperand = null;
+        string? nextSymbol = null;
         if (PanelPropAddress.Visibility == Visibility.Visible)
         {
             string rawAddr = TbPropAddress.Text.Trim();
-            n.Operand = n.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.CallBlock
+            nextOperand = n.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.CallBlock
                 ? rawAddr
                 : PlcProgramModel.NormalizeAddress(rawAddr);
+            if (!string.Equals(nextOperand, n.Operand, StringComparison.Ordinal))
+                changed = true;
+
             if (PanelPropSymbol.Visibility == Visibility.Visible)
-                n.SymbolName = PlcAddressHelper.StripQuotes(TbPropSymbol.Text.Trim());
+            {
+                string rawSym = PlcAddressHelper.StripQuotes(TbPropSymbol.Text.Trim());
+                string curDisplayedSym = PlcAddressHelper.StripQuotes(_plc.DraftProgram.ResolveTagName(n.Operand, n.SymbolName));
+                if (!string.Equals(rawSym, curDisplayedSym, StringComparison.Ordinal))
+                {
+                    nextSymbol = rawSym;
+                    changed = true;
+                }
+            }
         }
 
-        if (PanelPropParam1.Visibility == Visibility.Visible && TbPropParam1.Tag is string p1)
-            LadderGraphEditorService.SetPinBinding(n, p1, TbPropParam1.Text, _plc.DraftProgram);
-        if (PanelPropParam2.Visibility == Visibility.Visible && TbPropParam2.Tag is string p2)
-            LadderGraphEditorService.SetPinBinding(n, p2, TbPropParam2.Text, _plc.DraftProgram);
-        if (PanelPropExtra.Visibility == Visibility.Visible && TbPropExtra.Tag is string pEx)
+        string NormalizePinInput(string raw)
         {
-            if (pEx == "__EXPR__") n.Expression = TbPropExtra.Text.Trim();
-            else LadderGraphEditorService.SetPinBinding(n, pEx, TbPropExtra.Text, _plc.DraftProgram);
+            string trimmed = (raw ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmed)) return string.Empty;
+            return PlcAddressHelper.IsAbsoluteAddress(trimmed)
+                ? PlcAddressHelper.NormalizeAddress(trimmed)
+                : trimmed;
         }
-        if (PanelPropOut.Visibility == Visibility.Visible && TbPropOut.Tag is string pOut)
-            LadderGraphEditorService.SetPinBinding(n, pOut, TbPropOut.Text, _plc.DraftProgram);
+
+        var pinUpdates = new List<(string PinName, string RawText)>();
+        void CollectPinDiff(Panel panel, TextBox tb)
+        {
+            if (panel.Visibility != Visibility.Visible || tb.Tag is not string pinName) return;
+            if (pinName == "__EXPR__") return;
+            string nextExpr = NormalizePinInput(tb.Text);
+            string curExpr = n.GetPinExpression(pinName);
+            if (!string.Equals(nextExpr, curExpr, StringComparison.Ordinal))
+            {
+                pinUpdates.Add((pinName, tb.Text));
+                changed = true;
+            }
+        }
+
+        CollectPinDiff(PanelPropParam1, TbPropParam1);
+        CollectPinDiff(PanelPropParam2, TbPropParam2);
+        CollectPinDiff(PanelPropExtra, TbPropExtra);
+        CollectPinDiff(PanelPropOut, TbPropOut);
+
+        string? nextExpression = null;
+        if (PanelPropExtra.Visibility == Visibility.Visible && TbPropExtra.Tag is string pExTag && pExTag == "__EXPR__")
+        {
+            string trimmedExpr = TbPropExtra.Text.Trim();
+            if (!string.Equals(trimmedExpr, n.Expression, StringComparison.Ordinal))
+            {
+                nextExpression = trimmedExpr;
+                changed = true;
+            }
+        }
+
+        if (!changed) return;
+
+        PushUndoSnapshot();
+
+        if (nextOperand is not null)
+            n.Operand = nextOperand;
+        if (nextSymbol is not null)
+            n.SymbolName = nextSymbol;
+        if (nextExpression is not null)
+            n.Expression = nextExpression;
+
+        foreach (var (pinName, rawText) in pinUpdates)
+            LadderGraphEditorService.SetPinBinding(n, pinName, rawText, _plc.DraftProgram);
 
         NotifyProgramChanged();
         RenderNetworks();
@@ -2417,7 +2684,7 @@ public partial class PlcLadderEditorControl
         var nets = GetActiveNetworks();
         if (nets.Count == 0) return;
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
-        var layout = LadderGraphLayoutEngine.ComputeLayout(nets[_selectedNetworkIndex].ResolveEffectiveGraph(), ComputeFullViewportCanvasWidth());
+        var layout = GetOrComputeGraphLayout(nets[_selectedNetworkIndex].ResolveEffectiveGraph(), Math.Max(680.0, ComputeFullViewportCanvasWidth() - 24.0));
         var navNodes = layout.Nodes.Where(n => !n.IsJunction).ToList();
         if (navNodes.Count == 0) return;
 
@@ -2428,7 +2695,7 @@ public partial class PlcLadderEditorControl
             {
                 _selectedGraphNode = pinOwner.Node;
                 _selectedPinTarget = null;
-                RenderNetworks();
+                UpdateGraphSelectionInPlace();
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2436,7 +2703,7 @@ public partial class PlcLadderEditorControl
             {
                 _selectedGraphNode = pinOwner.Node;
                 _selectedPinTarget = null;
-                RenderNetworks();
+                UpdateGraphSelectionInPlace();
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2451,7 +2718,7 @@ public partial class PlcLadderEditorControl
             {
                 var p = sidePins[0];
                 _selectedPinTarget = (curBox.Node.Id, p.PinName, p.Side);
-                RenderNetworks();
+                UpdateGraphSelectionInPlace();
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2484,7 +2751,7 @@ public partial class PlcLadderEditorControl
             _selectedPinTarget = null;
             _selectedConnectionId = null;
             _selectedGraphNode = candidate.Node;
-            RenderNetworks();
+            UpdateGraphSelectionInPlace();
             UpdatePropertyBarForSelectedNode();
             if (_renderedNodeVisuals.TryGetValue(candidate.Node.Id, out var vis))
                 vis.BringIntoView();
@@ -2497,7 +2764,7 @@ public partial class PlcLadderEditorControl
         var nets = GetActiveNetworks();
         if (nets.Count == 0) return;
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, nets.Count - 1);
-        var layout = LadderGraphLayoutEngine.ComputeLayout(nets[_selectedNetworkIndex].ResolveEffectiveGraph(), ComputeFullViewportCanvasWidth());
+        var layout = GetOrComputeGraphLayout(nets[_selectedNetworkIndex].ResolveEffectiveGraph(), Math.Max(680.0, ComputeFullViewportCanvasWidth() - 24.0));
         var navNodes = layout.Nodes.Where(n => !n.IsJunction).ToList();
 
         // 1. Nếu đang chọn một hộp hàm nhiều chân hoặc 1 chân của nó -> duyệt lên/xuống qua từng chân (R, S1, CU, IN, PT, PV, IN1, IN2...)
@@ -2510,7 +2777,7 @@ public partial class PlcLadderEditorControl
             {
                 _selectedPinTarget = (pinOwner.Node.Id, sidePins[nextP].PinName, sidePins[nextP].Side);
                 _selectedGraphNode = pinOwner.Node;
-                RenderNetworks();
+                UpdateGraphSelectionInPlace();
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -2522,7 +2789,7 @@ public partial class PlcLadderEditorControl
             // Bấm Xuống từ thân hộp hàm -> nhảy vào chân bên trái thứ 2 (VD: PT, R, S1, IN1)
             var p = box.LeftPins[1];
             _selectedPinTarget = (box.Node.Id, p.PinName, p.Side);
-            RenderNetworks();
+            UpdateGraphSelectionInPlace();
             UpdatePropertyBarForSelectedNode();
             return;
         }
@@ -2550,7 +2817,7 @@ public partial class PlcLadderEditorControl
                 _selectedPinTarget = null;
                 _selectedConnectionId = null;
                 _selectedGraphNode = parallelTarget.Node;
-                RenderNetworks();
+                UpdateGraphSelectionInPlace();
                 UpdatePropertyBarForSelectedNode();
                 if (_renderedNodeVisuals.TryGetValue(parallelTarget.Node.Id, out var vis))
                     vis.BringIntoView();
@@ -2562,11 +2829,17 @@ public partial class PlcLadderEditorControl
         int nextNet = _selectedNetworkIndex + dir;
         if (nextNet >= 0 && nextNet < nets.Count)
         {
+            bool hadOverlay = HasActiveInPlaceGraphOverlay();
             _selectedNetworkIndex = nextNet;
             ClearGraphSubSelection();
+            ClearInPlaceGraphOverlays();
             _selectedGraphNode = nets[nextNet].ResolveEffectiveGraph().Nodes.FirstOrDefault(n => n.Kind != LadderElementKind.BranchJunction);
-            RenderNetworks();
+            RefreshGraphSelectionVisuals(hadOverlay);
             UpdatePropertyBarForSelectedNode();
+            if (_selectedGraphNode is not null && _renderedNodeVisuals.TryGetValue(_selectedGraphNode.Id, out var nextVis))
+                nextVis.BringIntoView();
+            else if (_networkCardBorders.TryGetValue(nextNet, out var cardVis))
+                cardVis.BringIntoView();
         }
     }
 

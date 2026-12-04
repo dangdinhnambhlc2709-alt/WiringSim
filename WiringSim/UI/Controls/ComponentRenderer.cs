@@ -31,11 +31,91 @@ public readonly record struct ComponentHitZone(
 /// </summary>
 public static partial class ComponentRenderer
 {
+    private readonly struct PenKey(string hex, double thickness) : IEquatable<PenKey>
+    {
+        public readonly string Hex = hex;
+        public readonly double Thickness = thickness;
+        public bool Equals(PenKey other) =>
+            Thickness.Equals(other.Thickness) && StringComparer.OrdinalIgnoreCase.Equals(Hex, other.Hex);
+        public override bool Equals(object? obj) => obj is PenKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Hex), Thickness);
+    }
+
+    private readonly struct HexPairKey(string first, string second) : IEquatable<HexPairKey>
+    {
+        public readonly string First = first;
+        public readonly string Second = second;
+        public bool Equals(HexPairKey other) =>
+            StringComparer.OrdinalIgnoreCase.Equals(First, other.First) &&
+            StringComparer.OrdinalIgnoreCase.Equals(Second, other.Second);
+        public override bool Equals(object? obj) => obj is HexPairKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(
+            StringComparer.OrdinalIgnoreCase.GetHashCode(First),
+            StringComparer.OrdinalIgnoreCase.GetHashCode(Second));
+    }
+
+    private readonly struct FormattedTextKey(
+        string text,
+        int fontSizeKey,
+        Typeface typeface,
+        bool hasArgb,
+        uint argb,
+        Brush? fallbackBrush,
+        int dpiScaleKey) : IEquatable<FormattedTextKey>
+    {
+        public readonly string Text = text;
+        public readonly int FontSizeKey = fontSizeKey;
+        public readonly Typeface Typeface = typeface;
+        public readonly bool HasArgb = hasArgb;
+        public readonly uint Argb = argb;
+        public readonly Brush? FallbackBrush = fallbackBrush;
+        public readonly int DpiScaleKey = dpiScaleKey;
+
+        public bool Equals(FormattedTextKey other) =>
+            FontSizeKey == other.FontSizeKey &&
+            DpiScaleKey == other.DpiScaleKey &&
+            HasArgb == other.HasArgb &&
+            Argb == other.Argb &&
+            ReferenceEquals(FallbackBrush, other.FallbackBrush) &&
+            StringComparer.Ordinal.Equals(Text, other.Text) &&
+            Typeface.Equals(other.Typeface);
+
+        public override bool Equals(object? obj) => obj is FormattedTextKey other && Equals(other);
+
+        public override int GetHashCode() => HashCode.Combine(
+            StringComparer.Ordinal.GetHashCode(Text),
+            FontSizeKey,
+            Typeface.GetHashCode(),
+            HasArgb ? (int)Argb : (FallbackBrush?.GetHashCode() ?? 0),
+            DpiScaleKey);
+    }
+
+    private readonly struct ComponentTransformKey(int angle, bool flipH, bool flipV, int cx10, int cy10) : IEquatable<ComponentTransformKey>
+    {
+        public readonly int Angle = angle;
+        public readonly bool FlipH = flipH;
+        public readonly bool FlipV = flipV;
+        public readonly int Cx10 = cx10;
+        public readonly int Cy10 = cy10;
+
+        public bool Equals(ComponentTransformKey other) =>
+            Angle == other.Angle && FlipH == other.FlipH && FlipV == other.FlipV && Cx10 == other.Cx10 && Cy10 == other.Cy10;
+        public override bool Equals(object? obj) => obj is ComponentTransformKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(Angle, FlipH, FlipV, Cx10, Cy10);
+    }
+
+    private const int MaxFormattedTextCacheEntries = 2048;
+    private const int MaxTransformCacheEntries = 512;
+
     private static readonly Dictionary<string, SolidColorBrush> SolidBrushCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<(string Hex, double Thickness), Pen> PenCache = new();
-    private static readonly Dictionary<(string TopHex, string BottomHex), LinearGradientBrush> VerticalGradCache = new();
-    private static readonly Dictionary<(string LeftHex, string RightHex), LinearGradientBrush> HorizontalGradCache = new();
-    private static readonly Dictionary<(string CenterHex, string EdgeHex), RadialGradientBrush> RadialGlowCache = new();
+    private static readonly Dictionary<PenKey, Pen> PenCache = new();
+    private static readonly Dictionary<HexPairKey, LinearGradientBrush> VerticalGradCache = new();
+    private static readonly Dictionary<HexPairKey, LinearGradientBrush> HorizontalGradCache = new();
+    private static readonly Dictionary<HexPairKey, RadialGradientBrush> RadialGlowCache = new();
+    private static readonly Dictionary<FormattedTextKey, FormattedText> FormattedTextCache = new(256);
+    private static readonly Dictionary<ComponentTransformKey, MatrixTransform> ComponentTransformCache = new(64);
+    private static readonly List<ComponentHitZone> ScratchTransformHitZones = new(8);
+    private static int _lastFormattedTextDpiKey = -1;
 
     private static readonly Typeface UiTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface BoldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -46,7 +126,18 @@ public static partial class ComponentRenderer
     private static readonly Pen HoveredBorderPen = CreatePen("#38BDF8", 1.9);
     private static readonly Pen BurnedBorderPen = CreatePen("#EF4444", 2.5);
 
-    private static readonly Dictionary<string, Action<DrawingContext, ElectricalComponent, double, List<ComponentHitZone>>> CustomRenderers = new();
+    private static readonly Dictionary<string, Action<DrawingContext, ElectricalComponent, double, List<ComponentHitZone>>> CustomRenderers = new(StringComparer.OrdinalIgnoreCase);
+
+    static ComponentRenderer()
+    {
+        ThemeManager.ThemeChanged += ClearFormattedTextCache;
+        LocalizationManager.LanguageChanged += ClearFormattedTextCache;
+    }
+
+    public static void ClearFormattedTextCache()
+    {
+        FormattedTextCache.Clear();
+    }
 
     public static void RegisterCustomRenderer(
         string typeKey,
@@ -75,33 +166,37 @@ public static partial class ComponentRenderer
             return;
         }
 
-        double padTop = comp.Terminals.Any(t => t.Side == TerminalSide.Top) ? 6 : 0;
-        double padBot = comp.Terminals.Any(t => t.Side == TerminalSide.Bottom) ? 6 : 0;
-        double padLeft = comp.Terminals.Any(t => t.Side == TerminalSide.Left) ? 6 : 0;
-        double padRight = comp.Terminals.Any(t => t.Side == TerminalSide.Right) ? 6 : 0;
+        double padTop = 0, padBot = 0, padLeft = 0, padRight = 0;
+        var terminals = comp.Terminals;
+        for (int i = 0; i < terminals.Count; i++)
+        {
+            switch (terminals[i].Side)
+            {
+                case TerminalSide.Top: padTop = 6; break;
+                case TerminalSide.Bottom: padBot = 6; break;
+                case TerminalSide.Left: padLeft = 6; break;
+                case TerminalSide.Right: padRight = 6; break;
+            }
+        }
         Rect bodyRect = new(comp.X + padLeft, comp.Y + padTop, comp.Width - padLeft - padRight, comp.Height - padTop - padBot);
 
         bool hasTransform = comp.RotationAngle != 0 || comp.IsFlippedHorizontal || comp.IsFlippedVertical;
-        List<ComponentHitZone> targetHitZones = hasTransform ? new List<ComponentHitZone>() : hitZones;
+        List<ComponentHitZone> targetHitZones;
+        if (hasTransform)
+        {
+            ScratchTransformHitZones.Clear();
+            targetHitZones = ScratchTransformHitZones;
+        }
+        else
+        {
+            targetHitZones = hitZones;
+        }
 
         if (hasTransform)
         {
             double cx = comp.X + comp.Width / 2.0;
             double cy = comp.Y + comp.Height / 2.0;
-            var tg = new TransformGroup();
-            if (comp.IsFlippedHorizontal || comp.IsFlippedVertical)
-            {
-                tg.Children.Add(new ScaleTransform(
-                    comp.IsFlippedHorizontal ? -1.0 : 1.0,
-                    comp.IsFlippedVertical ? -1.0 : 1.0,
-                    cx, cy));
-            }
-            if (comp.RotationAngle != 0)
-            {
-                tg.Children.Add(new RotateTransform(comp.RotationAngle, cx, cy));
-            }
-            tg.Freeze();
-            dc.PushTransform(tg);
+            dc.PushTransform(GetOrCreateComponentTransform(comp.RotationAngle, comp.IsFlippedHorizontal, comp.IsFlippedVertical, cx, cy));
         }
 
         bool skipGenericCard = comp is LimitSwitchComponent or MicroSwitchComponent;
@@ -238,10 +333,12 @@ public static partial class ComponentRenderer
         if (hasTransform)
         {
             dc.Pop();
-            foreach (var z in targetHitZones)
+            for (int i = 0; i < targetHitZones.Count; i++)
             {
+                var z = targetHitZones[i];
                 hitZones.Add(z with { CanvasBounds = comp.TransformCanvasRectBySelf(z.CanvasBounds.FromWpf()).ToWpf() });
             }
+            ScratchTransformHitZones.Clear();
         }
 
         // Nhãn tên thiết bị & cảnh báo cháy luôn vẽ ngoài phép xoay/lật để chữ đứng thẳng, dễ đọc
@@ -307,8 +404,15 @@ public static partial class ComponentRenderer
     {
         var ft = FormatText(comp.DisplayName, 10.5, BoldTypeface, CreateSolid(theme.NameTagTextHex), dpiScale);
 
-        bool topHasTerminals = comp.Terminals.Any(t => t.EffectiveSide == TerminalSide.Top);
-        bool leftHasTerminals = comp.Terminals.Any(t => t.EffectiveSide == TerminalSide.Left);
+        bool topHasTerminals = false;
+        bool leftHasTerminals = false;
+        var terms = comp.Terminals;
+        for (int i = 0; i < terms.Count; i++)
+        {
+            var side = terms[i].EffectiveSide;
+            if (side == TerminalSide.Top) topHasTerminals = true;
+            else if (side == TerminalSide.Left) leftHasTerminals = true;
+        }
 
         if (!topHasTerminals)
         {
@@ -434,8 +538,63 @@ public static partial class ComponentRenderer
         dc.DrawText(ft, new Point(rect.X + (rect.Width - ft.Width) / 2, rect.Y + (rect.Height - ft.Height) / 2));
     }
 
-    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale) =>
-        new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush, dpiScale);
+    private static MatrixTransform GetOrCreateComponentTransform(int angle, bool flipH, bool flipV, double cx, double cy)
+    {
+        int cx10 = (int)Math.Round(cx * 10.0);
+        int cy10 = (int)Math.Round(cy * 10.0);
+        var key = new ComponentTransformKey(angle, flipH, flipV, cx10, cy10);
+        if (ComponentTransformCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var m = Matrix.Identity;
+        if (flipH || flipV)
+            m.ScaleAt(flipH ? -1.0 : 1.0, flipV ? -1.0 : 1.0, cx, cy);
+        if (angle != 0)
+            m.RotateAt(angle, cx, cy);
+
+        var mt = new MatrixTransform(m);
+        mt.Freeze();
+        if (ComponentTransformCache.Count >= MaxTransformCacheEntries)
+            ComponentTransformCache.Clear();
+        ComponentTransformCache[key] = mt;
+        return mt;
+    }
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale)
+    {
+        text ??= string.Empty;
+        int fontSizeKey = (int)Math.Round(fontSize * 100.0);
+        int dpiScaleKey = (int)Math.Round(dpiScale * 1000.0);
+        if (_lastFormattedTextDpiKey != dpiScaleKey)
+        {
+            FormattedTextCache.Clear();
+            _lastFormattedTextDpiKey = dpiScaleKey;
+        }
+
+        bool hasArgb = false;
+        uint argb = 0;
+        Brush? fallbackBrush = null;
+        if (brush is SolidColorBrush scb)
+        {
+            Color c = scb.Color;
+            hasArgb = true;
+            argb = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        }
+        else
+        {
+            fallbackBrush = brush;
+        }
+
+        var key = new FormattedTextKey(text, fontSizeKey, typeface, hasArgb, argb, fallbackBrush, dpiScaleKey);
+        if (FormattedTextCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush, dpiScale);
+        if (FormattedTextCache.Count >= MaxFormattedTextCacheEntries)
+            FormattedTextCache.Clear();
+        FormattedTextCache[key] = ft;
+        return ft;
+    }
 
     public static SolidColorBrush CreateSolid(string hex)
     {
@@ -449,7 +608,7 @@ public static partial class ComponentRenderer
 
     public static Pen CreatePen(string hex, double thickness)
     {
-        var key = (hex.ToUpperInvariant(), thickness);
+        var key = new PenKey(hex, thickness);
         if (PenCache.TryGetValue(key, out var cached))
             return cached;
         var p = new Pen(CreateSolid(hex), thickness)
@@ -465,7 +624,7 @@ public static partial class ComponentRenderer
 
     private static LinearGradientBrush CreateVerticalGradient(string topHex, string bottomHex)
     {
-        var key = (topHex.ToUpperInvariant(), bottomHex.ToUpperInvariant());
+        var key = new HexPairKey(topHex, bottomHex);
         if (VerticalGradCache.TryGetValue(key, out var cached))
             return cached;
         var g = new LinearGradientBrush(
@@ -479,7 +638,7 @@ public static partial class ComponentRenderer
 
     private static LinearGradientBrush CreateHorizontalGradient(string leftHex, string rightHex)
     {
-        var key = (leftHex.ToUpperInvariant(), rightHex.ToUpperInvariant());
+        var key = new HexPairKey(leftHex, rightHex);
         if (HorizontalGradCache.TryGetValue(key, out var cached))
             return cached;
         var g = new LinearGradientBrush(
@@ -528,7 +687,7 @@ public static partial class ComponentRenderer
 
     public static RadialGradientBrush CreateRadialGlow(string centerHex, string edgeHex)
     {
-        var key = (centerHex.ToUpperInvariant(), edgeHex.ToUpperInvariant());
+        var key = new HexPairKey(centerHex, edgeHex);
         if (RadialGlowCache.TryGetValue(key, out var cached))
             return cached;
         var g = new RadialGradientBrush(

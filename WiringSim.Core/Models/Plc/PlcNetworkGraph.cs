@@ -180,6 +180,15 @@ public sealed class LadderNetworkGraph
     public List<LadderGraphNode> Nodes { get; set; } = new();
     public List<LadderConnection> Connections { get; set; } = new();
 
+    /// <summary>
+    /// Phiên bản cấu trúc đồ thị (tăng mỗi khi thêm/xóa/nối/ngắt/sắp xếp nút hoặc dây),
+    /// dùng làm khóa cache cho LadderNetworkLayout mà không serialize ra JSON.
+    /// </summary>
+    [JsonIgnore]
+    public int StructureVersion { get; private set; }
+
+    public void IncrementStructureVersion() => StructureVersion++;
+
     [JsonIgnore]
     public bool IsEmpty => Nodes.Count == 0;
 
@@ -217,6 +226,7 @@ public sealed class LadderNetworkGraph
 
         var conn = new LadderConnection(fromNodeId, fromPin, toNodeId, toPin);
         Connections.Add(conn);
+        StructureVersion++;
         return conn;
     }
 

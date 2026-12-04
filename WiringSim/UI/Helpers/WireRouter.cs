@@ -82,6 +82,79 @@ public static class WireRouter
     }
 
     /// <summary>
+    /// Định tuyến tăng tiến khi kéo di chuyển 1 thiết bị: chỉ tính lại đường đi cho các dây nối trực tiếp vào thiết bị đó.
+    /// </summary>
+    public static void RouteDirtyWires(
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<ElectricalComponent> components,
+        ElectricalComponent dirtyComponent)
+    {
+        if (dirtyComponent is null || wires.Count == 0) return;
+        RouteDirtyWires(wires, components, new HashSet<ElectricalComponent> { dirtyComponent });
+    }
+
+    /// <summary>
+    /// Định tuyến tăng tiến: CHỈ tính lại đường đi cho các dây có TerminalA.Owner hoặc TerminalB.Owner
+    /// thuộc tập thiết bị đang di chuyển; giữ nguyên RoutedPoints của toàn bộ các dây không liên quan.
+    /// </summary>
+    public static void RouteDirtyWires(
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<ElectricalComponent> components,
+        IReadOnlySet<ElectricalComponent> dirtyComponents)
+    {
+        if (dirtyComponents is null || dirtyComponents.Count == 0 || wires.Count == 0)
+            return;
+
+        List<WireModel>? dirtyAutoWires = null;
+        for (int i = 0; i < wires.Count; i++)
+        {
+            var wire = wires[i];
+            if (!dirtyComponents.Contains(wire.TerminalA.Owner) && !dirtyComponents.Contains(wire.TerminalB.Owner))
+                continue;
+
+            if (wire.HasManualWaypoints)
+            {
+                wire.SyncRoutedPointsFromWaypoints();
+            }
+            else
+            {
+                dirtyAutoWires ??= new List<WireModel>();
+                dirtyAutoWires.Add(wire);
+            }
+        }
+
+        if (dirtyAutoWires is null || dirtyAutoWires.Count == 0)
+            return;
+
+        var usedHorizontals = new List<HorizontalSegment>();
+        var usedVerticals = new List<VerticalSegment>();
+        for (int i = 0; i < wires.Count; i++)
+        {
+            var wire = wires[i];
+            bool isDirty = dirtyComponents.Contains(wire.TerminalA.Owner) || dirtyComponents.Contains(wire.TerminalB.Owner);
+            if ((!isDirty || wire.HasManualWaypoints) && wire.RoutedPoints.Count >= 2)
+            {
+                RegisterSegments(wire.RoutedPoints.ToWpfList(), usedHorizontals, usedVerticals);
+            }
+        }
+
+        var obstacleRects = new List<Rect>(components.Count);
+        for (int i = 0; i < components.Count; i++)
+        {
+            var c = components[i];
+            if (c is WiringSim.Models.Components.Control.WireJunctionComponent) continue;
+            Rect vb = c.GetVisualBounds().ToWpf();
+            obstacleRects.Add(new Rect(vb.X - ObstaclePadding, vb.Y - ObstaclePadding, vb.Width + ObstaclePadding * 2, vb.Height + ObstaclePadding * 2));
+        }
+
+        for (int i = 0; i < dirtyAutoWires.Count; i++)
+        {
+            var wire = dirtyAutoWires[i];
+            wire.RoutedPoints = ComputeSingleWireRoute(wire, obstacleRects, usedHorizontals, usedVerticals).FromWpfList();
+        }
+    }
+
+    /// <summary>
     /// Lấy danh sách điểm neo thực tế để vẽ và chỉnh sửa theo kiểu dây hiện hành:
     /// - Ở chế độ Đường cong: dùng [Start, ...Waypoints..., End] để không bị gãy thành góc vuông khi bấm chọn!
     /// - Ở chế độ Vuông góc: dùng toàn bộ RoutedPoints.

@@ -31,6 +31,7 @@ public partial class PlcLadderEditorControl : UserControl
     private bool _updatingZoomUi;
     private bool _updatingPropDataType;
     private bool _updatingMemConfigUi;
+    private bool _updatingTagRow;
 
     private int _selectedNetworkIndex = 0;
     private LadderBranch? _selectedBranch;
@@ -176,6 +177,7 @@ public partial class PlcLadderEditorControl : UserControl
 
         RebuildBlockSelectorCombo();
         RenderFavoritesBar();
+        EnsureDefaultWatchEntries(plc?.DraftProgram);
         RefreshAllViews();
     }
 
@@ -199,7 +201,7 @@ public partial class PlcLadderEditorControl : UserControl
         else if (RbTabTags.IsChecked == true)
         {
             if (!IsKeyboardFocusWithinTagInputs())
-                RenderTagTable();
+                RefreshTagLiveValuesInPlace();
         }
         else if (RbTabWatch.IsChecked == true)
         {
@@ -3509,15 +3511,13 @@ public partial class PlcLadderEditorControl : UserControl
     private void InsertExtraInputOnNode(LadderNode node)
     {
         if (_plc is null) return;
+        if ((node.ExtraInputs?.Count ?? 0) >= 14) return;
         PushUndoSnapshot();
         node.ExtraInputs ??= new List<string>();
-        if (node.ExtraInputs.Count < 14)
-        {
-            node.ExtraInputs.Add("0");
-            NotifyProgramChanged();
-            RenderNetworks();
-            UpdatePropertyBarForSelectedNode();
-        }
+        node.ExtraInputs.Add("0");
+        NotifyProgramChanged();
+        RenderNetworks();
+        UpdatePropertyBarForSelectedNode();
     }
 
     private void RemoveLastExtraInputOnNode(LadderNode node)
@@ -3534,15 +3534,13 @@ public partial class PlcLadderEditorControl : UserControl
     private void InsertExtraOutputOnNode(LadderNode node)
     {
         if (_plc is null) return;
+        if ((node.ExtraOutputs?.Count ?? 0) >= 14) return;
         PushUndoSnapshot();
         node.ExtraOutputs ??= new List<string>();
-        if (node.ExtraOutputs.Count < 14)
-        {
-            node.ExtraOutputs.Add("%MW6");
-            NotifyProgramChanged();
-            RenderNetworks();
-            UpdatePropertyBarForSelectedNode();
-        }
+        node.ExtraOutputs.Add("%MW6");
+        NotifyProgramChanged();
+        RenderNetworks();
+        UpdatePropertyBarForSelectedNode();
     }
 
     private void RemoveLastExtraOutputOnNode(LadderNode node)

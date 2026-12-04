@@ -29,9 +29,25 @@ public sealed class WiringCanvasControl : FrameworkElement
     private const double TerminalHitRadius = 11.5;
     private const double HandleHitRadius = 9.5;
 
+    private sealed record CachedWireGeometry(
+        int RouteVersion,
+        int JumpsVersion,
+        WireRoutingStyle Style,
+        int BundleSlot,
+        bool IsDark,
+        StreamGeometry Geometry,
+        Rect Bounds);
+
     private readonly List<ElectricalComponent> _components = new();
     private readonly List<WireModel> _wires = new();
     private readonly List<ComponentHitZone> _hitZones = new();
+    private readonly Dictionary<WireModel, CachedWireGeometry> _wireGeometryCache = new();
+    private readonly List<WireModel> _wireCachePruneScratch = new();
+    private readonly List<ComponentHitZone> _ghostHitZonesScratch = new(8);
+    private WireTopologyAnalysis _topology = new();
+    private int _topologyVersion = 1;
+    private bool _topologyDirty;
+    private bool _dragComponentMoved;
 
     private readonly Stopwatch _animWatch = Stopwatch.StartNew();
     private double _lastAnimSeconds;
@@ -123,6 +139,13 @@ public sealed class WiringCanvasControl : FrameworkElement
     private static readonly Typeface TooltipTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
     private static readonly Typeface PlusTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static readonly Pen WireHitTestPen = CreateFrozenHitPen();
+    private static readonly Pen GhostOutlinePen = CreateFrozenDashPen("#38BDF8", 1.8, DashStyles.Dash);
+    private static readonly Pen MissingConnDashPen = CreateFrozenDashPen("#EF4444", 2.4, DashStyles.Dash);
+
+    private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), Pen> FlowDashPenCache = new();
+    private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), Pen> FaultDashPenCache = new();
+    private static readonly Dictionary<(int ThicknessTenths, byte AlphaBucket), Pen> FaultGlowPenCache = new();
+    private static readonly Dictionary<(bool IsDark, bool ShowMinor), DrawingBrush> GridBrushCache = new();
 
     private static Pen CreateFrozenHitPen()
     {
@@ -134,6 +157,123 @@ public sealed class WiringCanvasControl : FrameworkElement
         };
         p.Freeze();
         return p;
+    }
+
+    private static Pen CreateFrozenDashPen(string hex, double thickness, DashStyle dash)
+    {
+        var p = new Pen(ComponentRenderer.CreateSolid(hex), thickness)
+        {
+            DashStyle = dash,
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        p.Freeze();
+        return p;
+    }
+
+    private static Pen GetCachedFlowDashPen(double thickness, double dashPhase)
+    {
+        const double period = 9.0; // [4.0, 5.0]
+        double wrapped = ((dashPhase % period) + period) % period;
+        int phaseStep = (int)Math.Floor(wrapped * 4.0) % 36;
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, phaseStep);
+        if (FlowDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new Pen(ComponentRenderer.CreateSolid("#FFFFFF"), thickTenths / 10.0)
+        {
+            DashStyle = new DashStyle([4.0, 5.0], phaseStep * 0.25),
+            DashCap = PenLineCap.Round
+        };
+        p.Freeze();
+        FlowDashPenCache[key] = p;
+        return p;
+    }
+
+    private static Pen GetCachedFaultDashPen(double thickness, double dashPhase)
+    {
+        const double period = 6.0; // [3.0, 3.0]
+        double wrapped = ((dashPhase % period) + period) % period;
+        int phaseStep = (int)Math.Floor(wrapped * 4.0) % 24;
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, phaseStep);
+        if (FaultDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new Pen(ComponentRenderer.CreateSolid("#FEF2F2"), thickTenths / 10.0)
+        {
+            DashStyle = new DashStyle([3.0, 3.0], phaseStep * 0.25)
+        };
+        p.Freeze();
+        FaultDashPenCache[key] = p;
+        return p;
+    }
+
+    private static Pen GetCachedFaultGlowPen(double thickness, double pulsePhase)
+    {
+        double pulse = 0.55 + 0.45 * Math.Sin(pulsePhase * 2.0);
+        byte alpha = (byte)(((int)(160 * pulse + 60) / 4) * 4);
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (thickTenths, alpha);
+        if (FaultGlowPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, 239, 68, 68));
+        brush.Freeze();
+        var p = new Pen(brush, thickTenths / 10.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        p.Freeze();
+        FaultGlowPenCache[key] = p;
+        return p;
+    }
+
+    private static DrawingBrush GetCachedGridBrush(CanvasThemeColors theme, bool showMinor)
+    {
+        var key = (theme.IsDark, showMinor);
+        if (GridBrushCache.TryGetValue(key, out var cached))
+            return cached;
+
+        double tile = GridStep * 5.0; // 100 canvas units
+        Brush minorBrush = ComponentRenderer.CreateSolid(theme.GridDotHex);
+        Brush majorBrush = ComponentRenderer.CreateSolid(theme.MajorGridDotHex);
+
+        var group = new DrawingGroup();
+        using (var gdc = group.Open())
+        {
+            // Dịch tâm tile để chấm major tại (0,0) nằm trọn trong [-10, 90) x [-10, 90), không bị cắt mép
+            gdc.DrawEllipse(majorBrush, null, new Point(0, 0), 1.7, 1.7);
+            if (showMinor)
+            {
+                for (int ix = 0; ix < 5; ix++)
+                {
+                    for (int iy = 0; iy < 5; iy++)
+                    {
+                        if (ix == 0 && iy == 0) continue;
+                        gdc.DrawEllipse(minorBrush, null, new Point(ix * GridStep, iy * GridStep), 1.05, 1.05);
+                    }
+                }
+            }
+        }
+        group.Freeze();
+
+        var brush = new DrawingBrush(group)
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(-10.0, -10.0, tile, tile),
+            ViewportUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(-10.0, -10.0, tile, tile),
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.None
+        };
+        brush.Freeze();
+        GridBrushCache[key] = brush;
+        return brush;
     }
 
     public WiringCanvasControl()
@@ -148,16 +288,25 @@ public sealed class WiringCanvasControl : FrameworkElement
         {
             _lastAnimSeconds = _animWatch.Elapsed.TotalSeconds;
             CompositionTarget.Rendering += OnCompositionRendering;
+            ThemeManager.ThemeChanged += OnCanvasThemeChanged;
         };
         Unloaded += (_, _) =>
         {
             CompositionTarget.Rendering -= OnCompositionRendering;
+            ThemeManager.ThemeChanged -= OnCanvasThemeChanged;
         };
+    }
+
+    private void OnCanvasThemeChanged()
+    {
+        _wireGeometryCache.Clear();
+        InvalidateVisual();
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        ComponentRenderer.ClearFormattedTextCache();
         InvalidateVisual();
     }
 
@@ -167,22 +316,96 @@ public sealed class WiringCanvasControl : FrameworkElement
         double dt = Math.Clamp(now - _lastAnimSeconds, 0.0, 0.08);
         _lastAnimSeconds = now;
 
-        if (CurrentMode == AppMode.Simulation)
+        if (CurrentMode != AppMode.Simulation)
+            return;
+
+        bool needsRedraw = _activeFault is not null;
+
+        if (!needsRedraw)
+        {
+            for (int i = 0; i < _wires.Count; i++)
+            {
+                var w = _wires[i];
+                if (w.HasCurrentFlow || w.IsShortCircuitPath)
+                {
+                    needsRedraw = true;
+                    break;
+                }
+            }
+        }
+
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var comp = _components[i];
+            switch (comp)
+            {
+                case Motor1PhaseComponent m1:
+                {
+                    double prevAngle = m1.RotorAngle;
+                    m1.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (m1.IsRunning || m1.CurrentRpmRatio > 0.005 || Math.Abs(m1.RotorAngle - prevAngle) > 0.001)
+                        needsRedraw = true;
+                    break;
+                }
+                case Motor3PhaseBaseComponent m3:
+                {
+                    double prevAngle = m3.RotorAngle;
+                    m3.UpdateVisualAnimation(dt, isSimulating: true);
+                    if ((m3.RotationDirection != 0 && !m3.IsPhaseLost) || Math.Abs(m3.CurrentAngularVelocity) > 0.5 || Math.Abs(m3.RotorAngle - prevAngle) > 0.001)
+                        needsRedraw = true;
+                    break;
+                }
+                case VoltmeterComponent vm:
+                {
+                    double prevNeedle = vm.NeedleRatio;
+                    vm.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (Math.Abs(vm.NeedleRatio - prevNeedle) > 0.0005)
+                        needsRedraw = true;
+                    break;
+                }
+                case AmmeterComponent am:
+                {
+                    double prevNeedle = am.NeedleRatio;
+                    am.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (Math.Abs(am.NeedleRatio - prevNeedle) > 0.0005)
+                        needsRedraw = true;
+                    break;
+                }
+                case PlcControllerComponent plc:
+                {
+                    bool blinking = plc.IsDownloading || plc.HasOutputShortFault || plc.HasCompileError || plc.CpuState == PlcCpuState.Error;
+                    int prevHalfCycle = (int)Math.Floor(plc.LedBlinkPhase);
+                    plc.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (blinking && (int)Math.Floor(plc.LedBlinkPhase) != prevHalfCycle)
+                        needsRedraw = true;
+                    break;
+                }
+                case TimerOnDelayComponent tm:
+                    tm.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (tm.IsCountingActive)
+                        needsRedraw = true;
+                    break;
+                case RotaryTimerAh3Component ah3:
+                    ah3.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (ah3.IsCoilEnergized && !ah3.IsTimeUp)
+                        needsRedraw = true;
+                    break;
+                case VfdComponent vfd:
+                    vfd.UpdateVisualAnimation(dt, isSimulating: true);
+                    if (vfd.IsRunning)
+                        needsRedraw = true;
+                    break;
+                default:
+                    comp.UpdateVisualAnimation(dt, isSimulating: true);
+                    break;
+            }
+        }
+
+        if (needsRedraw)
         {
             _dashPhase = (_dashPhase - dt * 28.0) % 1000.0;
             _faultPulsePhase = (_faultPulsePhase + dt * 5.5) % (Math.PI * 2.0);
-
-            foreach (var comp in _components)
-            {
-                comp.UpdateVisualAnimation(dt, isSimulating: true);
-            }
-
-            if (_wires.Any(w => w.HasCurrentFlow || w.IsShortCircuitPath) ||
-                _components.Any(c => c is Motor1PhaseComponent or Motor3PhaseBaseComponent or VfdComponent or PlcControllerComponent or VoltmeterComponent or AmmeterComponent or RotaryTimerAh3Component) ||
-                _activeFault is not null)
-            {
-                InvalidateVisual();
-            }
+            InvalidateVisual();
         }
     }
 
@@ -248,6 +471,8 @@ public sealed class WiringCanvasControl : FrameworkElement
     public void SetRoutingStyle(WireRoutingStyle style)
     {
         RoutingStyle = style;
+        _wireGeometryCache.Clear();
+        RefreshWireTopology();
         InvalidateVisual();
     }
 
@@ -263,6 +488,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         _components.Clear();
         _wires.Clear();
+        _wireGeometryCache.Clear();
         CancelDraftWire();
         SetSelection(null, null);
         _hoveredComponent = null;
@@ -288,11 +514,15 @@ public sealed class WiringCanvasControl : FrameworkElement
         foreach (var old in _components) DetachComponentHooks(old);
         _components.Clear();
         _wires.Clear();
+        _wireGeometryCache.Clear();
         CancelDraftWire();
         SetSelection(null, null);
         _hoveredTerminal = null;
         _hoveredWire = null;
         _activeFault = null;
+        _topology = new WireTopologyAnalysis();
+        _topologyVersion++;
+        _topologyDirty = false;
         if (raiseModified) CircuitModified?.Invoke();
         InvalidateVisual();
     }
@@ -422,7 +652,90 @@ public sealed class WiringCanvasControl : FrameworkElement
     public void RebuildWireRoutes()
     {
         WireRouter.RouteAllWires(_wires, _components);
+        RefreshWireTopology();
+        PruneWireGeometryCache();
     }
+
+    private void RefreshWireTopology()
+    {
+        _topology = RoutingStyle == WireRoutingStyle.Orthogonal
+            ? WireRouter.AnalyzeWireTopology(_wires, _components, RoutingStyle)
+            : new WireTopologyAnalysis();
+        _topologyVersion++;
+        _topologyDirty = false;
+    }
+
+    private void PruneWireGeometryCache()
+    {
+        if (_wireGeometryCache.Count == 0) return;
+        _wireCachePruneScratch.Clear();
+        var liveSet = _wires.Count > 16 ? new HashSet<WireModel>(_wires) : null;
+        foreach (var key in _wireGeometryCache.Keys)
+        {
+            bool exists = liveSet is not null ? liveSet.Contains(key) : _wires.Contains(key);
+            if (!exists)
+                _wireCachePruneScratch.Add(key);
+        }
+        for (int i = 0; i < _wireCachePruneScratch.Count; i++)
+            _wireGeometryCache.Remove(_wireCachePruneScratch[i]);
+        _wireCachePruneScratch.Clear();
+    }
+
+    private StreamGeometry GetOrBuildWireGeometry(WireModel wire, int index, bool isDark, out Rect wireBounds)
+    {
+        List<WireCrossingJump>? jumps = null;
+        bool hasJumps = !_topologyDirty &&
+                        RoutingStyle == WireRoutingStyle.Orthogonal &&
+                        _topology.JumpsByWire.TryGetValue(wire, out jumps) &&
+                        jumps is { Count: > 0 };
+        int jumpsVersion = hasJumps ? _topologyVersion : 0;
+        int bundleSlot = RoutingStyle == WireRoutingStyle.Curved ? (index % 5) : 0;
+
+        if (_wireGeometryCache.TryGetValue(wire, out var cached) &&
+            cached.RouteVersion == wire.RouteVersion &&
+            cached.JumpsVersion == jumpsVersion &&
+            cached.Style == RoutingStyle &&
+            cached.BundleSlot == bundleSlot &&
+            cached.IsDark == isDark)
+        {
+            wireBounds = cached.Bounds;
+            return cached.Geometry;
+        }
+
+        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, bundleSlot, hasJumps ? jumps : null);
+        if (geom.CanFreeze && !geom.IsFrozen)
+            geom.Freeze();
+
+        Rect bounds = geom.IsEmpty()
+            ? Rect.Empty
+            : Rect.Inflate(geom.Bounds, 16.0, 16.0);
+
+        _wireGeometryCache[wire] = new CachedWireGeometry(
+            wire.RouteVersion,
+            jumpsVersion,
+            RoutingStyle,
+            bundleSlot,
+            isDark,
+            geom,
+            bounds);
+
+        wireBounds = bounds;
+        return geom;
+    }
+
+    private bool IsHeldOrActiveComponent(ElectricalComponent comp) =>
+        ReferenceEquals(comp, _selectedComponent) ||
+        ReferenceEquals(comp, _hoveredComponent) ||
+        ReferenceEquals(comp, _draggingComponent) ||
+        ReferenceEquals(comp, _heldPushButton) ||
+        ReferenceEquals(comp, _heldIllumPushButton) ||
+        ReferenceEquals(comp, _heldLimitSwitch) ||
+        ReferenceEquals(comp, _heldMicroSwitch) ||
+        ReferenceEquals(comp, _heldSensor) ||
+        ReferenceEquals(comp, _heldReedSwitch) ||
+        ReferenceEquals(comp, _draggingAh3Dial) ||
+        (_wireStartTerminal is not null && ReferenceEquals(comp, _wireStartTerminal.Owner)) ||
+        (_hoveredTerminal is not null && ReferenceEquals(comp, _hoveredTerminal.Owner));
 
     // =========================================================================
     // KÉO THẢ CÓ BÓNG MỜ (VISUAL DRAG GHOST PREVIEW)
@@ -685,6 +998,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             {
                 SetSelection(comp, null);
                 _draggingComponent = comp;
+                _dragComponentMoved = false;
                 _dragComponentOffset = new Vector(canvasPt.X - comp.X, canvasPt.Y - comp.Y);
                 CaptureMouse();
                 StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.CompSelected", comp.DisplayName));
@@ -1090,6 +1404,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             wire.SyncRoutedPointsFromWaypoints();
         }
 
+        RefreshWireTopology();
         CircuitModified?.Invoke();
         InvalidateVisual();
     }
@@ -1297,6 +1612,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             {
                 _selectedWire.Waypoints[_draggingWaypointIndex] = SnapIfEnabled(canvasPt, IsShiftDown()).FromWpf();
                 _selectedWire.SyncRoutedPointsFromWaypoints();
+                _topologyDirty = true;
                 InvalidateVisual();
                 return;
             }
@@ -1317,6 +1633,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                     _selectedWire.Waypoints[idxB] = new SimPoint(snapped.X, _selectedWire.Waypoints[idxB].Y);
                 }
                 _selectedWire.SyncRoutedPointsFromWaypoints();
+                _topologyDirty = true;
                 InvalidateVisual();
                 return;
             }
@@ -1332,7 +1649,9 @@ public sealed class WiringCanvasControl : FrameworkElement
             {
                 _draggingComponent.X = nx;
                 _draggingComponent.Y = ny;
-                RebuildWireRoutes();
+                _dragComponentMoved = true;
+                WireRouter.RouteDirtyWires(_wires, _components, _draggingComponent);
+                _topologyDirty = true;
                 InvalidateVisual();
             }
             return;
@@ -1402,15 +1721,19 @@ public sealed class WiringCanvasControl : FrameworkElement
                 _draggingWaypointIndex = -1;
                 _draggingParallelSegmentIndex = -1;
                 ReleaseMouseCapture();
+                if (_topologyDirty) RefreshWireTopology();
                 CircuitModified?.Invoke();
                 InvalidateVisual();
             }
 
             if (_draggingComponent is not null)
             {
+                bool moved = _dragComponentMoved;
                 _draggingComponent = null;
+                _dragComponentMoved = false;
                 ReleaseMouseCapture();
-                CircuitModified?.Invoke();
+                if (_topologyDirty) RefreshWireTopology();
+                if (moved) CircuitModified?.Invoke();
                 InvalidateVisual();
             }
 
@@ -1427,10 +1750,16 @@ public sealed class WiringCanvasControl : FrameworkElement
         base.OnLostMouseCapture(e);
         _isPanning = false;
         _draggingComponent = null;
+        _dragComponentMoved = false;
         _draggingAh3Dial = null;
         _pendingWireDragBranchSource = null;
         _draggingWaypointIndex = -1;
         _draggingParallelSegmentIndex = -1;
+        if (_topologyDirty)
+        {
+            RefreshWireTopology();
+            InvalidateVisual();
+        }
         ReleaseHeldControls();
     }
 
@@ -1636,29 +1965,49 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         dc.PushTransform(matrixTransform);
 
-        DrawDotGrid(dc, w, h, theme);
+        // Khung nhìn hiện tại quy đổi sang tọa độ bản vẽ kèm vùng đệm an toàn 100px cho cắt tỉa ngoài khung nhìn (Viewport Culling)
+        Point viewTopLeft = ScreenToCanvas(new Point(0, 0));
+        Point viewBottomRight = ScreenToCanvas(new Point(w, h));
+        Rect screenCanvasRect = new(
+            Math.Min(viewTopLeft.X, viewBottomRight.X),
+            Math.Min(viewTopLeft.Y, viewBottomRight.Y),
+            Math.Abs(viewBottomRight.X - viewTopLeft.X),
+            Math.Abs(viewBottomRight.Y - viewTopLeft.Y));
+        Rect visibleCanvasRect = Rect.Inflate(screenCanvasRect, 100.0, 100.0);
 
-        var wireTopology = WireRouter.AnalyzeWireTopology(_wires, _components, RoutingStyle);
+        DrawDotGrid(dc, screenCanvasRect, theme);
+
+        // Dùng cache _topology & _wireGeometryCache (tuyệt đối không chạy AnalyzeWireTopology hay dựng lại StreamGeometry trong OnRender)
+        var wireTopology = _topologyDirty ? null : _topology;
 
         for (int i = 0; i < _wires.Count; i++)
         {
             var wire = _wires[i];
-            wireTopology.JumpsByWire.TryGetValue(wire, out var jumps);
-            DrawWire(dc, wire, i, isHovered: wire == _hoveredWire, isSelected: wire == _selectedWire, theme, jumps);
+            var geom = GetOrBuildWireGeometry(wire, i, theme.IsDark, out Rect wireBounds);
+            if (wireBounds.IsEmpty || !visibleCanvasRect.IntersectsWith(wireBounds))
+                continue;
+            DrawWire(dc, wire, geom, isHovered: wire == _hoveredWire, isSelected: wire == _selectedWire, theme);
         }
 
         // Tự động vẽ chấm tròn đặc (Contact / Junction Dot) tại mọi điểm rẽ nhánh chữ T giữa các dây cùng nút điện
-        foreach (var jDot in wireTopology.ImplicitJunctionDots)
+        if (wireTopology is not null)
         {
-            var (_, brightHex, glowHex) = GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
-            bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
-            if (isHot)
-                dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
+            var dots = wireTopology.ImplicitJunctionDots;
+            for (int i = 0; i < dots.Count; i++)
+            {
+                var jDot = dots[i];
+                if (!visibleCanvasRect.Contains(jDot.Position))
+                    continue;
+                var (_, brightHex, glowHex) = GetWirePaletteColors(jDot.ColorPreset, theme.IsDark);
+                bool isHot = CurrentMode == AppMode.Simulation && jDot.IsEnergized;
+                if (isHot)
+                    dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
 
-            double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
-            string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
-            Pen ring = ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1);
-            dc.DrawEllipse(ComponentRenderer.CreateSolid(fillHex), ring, jDot.Position, r, r);
+                double r = Math.Clamp(3.6 + jDot.StrokeWidth * 0.55, 4.4, 6.2);
+                string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+                Pen ring = ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1);
+                dc.DrawEllipse(ComponentRenderer.CreateSolid(fillHex), ring, jDot.Position, r, r);
+            }
         }
 
         if (CurrentMode == AppMode.Design && _selectedWire is not null)
@@ -1679,8 +2028,13 @@ public sealed class WiringCanvasControl : FrameworkElement
         }
 
         _hitZones.Clear();
-        foreach (var comp in _components)
+        bool isSimMode = CurrentMode == AppMode.Simulation;
+        for (int i = 0; i < _components.Count; i++)
         {
+            var comp = _components[i];
+            if (!IsHeldOrActiveComponent(comp) && !visibleCanvasRect.IntersectsWith(comp.GetVisualBounds().ToWpf()))
+                continue;
+
             ComponentRenderer.DrawComponent(
                 dc,
                 comp,
@@ -1688,7 +2042,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                 isHovered: comp == _hoveredComponent,
                 hoveredTerminal: _hoveredTerminal,
                 activeWireStartTerminal: _wireStartTerminal,
-                isSimulating: CurrentMode == AppMode.Simulation,
+                isSimulating: isSimMode,
                 dpiScale: dpiScale,
                 hitZones: _hitZones);
         }
@@ -1697,17 +2051,12 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (_dragGhostComponent is not null && CurrentMode == AppMode.Design)
         {
             dc.PushOpacity(0.62);
-            var dummyZones = new List<ComponentHitZone>();
+            _ghostHitZonesScratch.Clear();
             ComponentRenderer.DrawComponent(
                 dc, _dragGhostComponent, isSelected: true, isHovered: false,
-                null, null, isSimulating: false, dpiScale: dpiScale, hitZones: dummyZones);
+                null, null, isSimulating: false, dpiScale: dpiScale, hitZones: _ghostHitZonesScratch);
 
-            var ghostOutline = new Pen(ComponentRenderer.CreateSolid("#38BDF8"), 1.8)
-            {
-                DashStyle = DashStyles.Dash
-            };
-            ghostOutline.Freeze();
-            dc.DrawRoundedRectangle(null, ghostOutline,
+            dc.DrawRoundedRectangle(null, GhostOutlinePen,
                 new Rect(_dragGhostComponent.X - 3, _dragGhostComponent.Y - 3, _dragGhostComponent.Width + 6, _dragGhostComponent.Height + 6), 9, 9);
             dc.Pop();
         }
@@ -1757,19 +2106,18 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (issue.Kind == NetlistIssueKind.ExtraConnection && !string.IsNullOrWhiteSpace(issue.WiringWireId))
         {
-            var badWire = _wires.FirstOrDefault(w => string.Equals(w.Id, issue.WiringWireId, StringComparison.OrdinalIgnoreCase));
-            if (badWire is not null)
+            int badIdx = _wires.FindIndex(w => string.Equals(w.Id, issue.WiringWireId, StringComparison.OrdinalIgnoreCase));
+            if (badIdx >= 0)
             {
-                var geom = WireRouter.BuildWireGeometry(badWire, RoutingStyle);
+                var badWire = _wires[badIdx];
+                var geom = GetOrBuildWireGeometry(badWire, badIdx, ThemeManager.CanvasColors.IsDark, out _);
                 dc.DrawGeometry(null, ComponentRenderer.CreatePen("#CCF59E0B", badWire.StrokeWidth + 6.0), geom);
             }
         }
 
         if (tA is not null && tB is not null && issue.Kind == NetlistIssueKind.MissingConnection)
         {
-            var dashPen = new Pen(ComponentRenderer.CreateSolid("#EF4444"), 2.4) { DashStyle = DashStyles.Dash };
-            dashPen.Freeze();
-            dc.DrawLine(dashPen, new Point(tA.CanvasX, tA.CanvasY), new Point(tB.CanvasX, tB.CanvasY));
+            dc.DrawLine(MissingConnDashPen, new Point(tA.CanvasX, tA.CanvasY), new Point(tB.CanvasX, tB.CanvasY));
         }
 
         string ringHex = issue.Kind == NetlistIssueKind.ExtraConnection ? "#F59E0B" : "#EF4444";
@@ -1782,43 +2130,23 @@ public sealed class WiringCanvasControl : FrameworkElement
         }
     }
 
-    private void DrawDotGrid(DrawingContext dc, double screenW, double screenH, CanvasThemeColors theme)
+    private void DrawDotGrid(DrawingContext dc, Rect screenCanvasRect, CanvasThemeColors theme)
     {
         if (ZoomScale < 0.42) return;
 
-        Brush minorBrush = ComponentRenderer.CreateSolid(theme.GridDotHex);
-        Brush majorBrush = ComponentRenderer.CreateSolid(theme.MajorGridDotHex);
-
-        Point topLeft = ScreenToCanvas(new Point(0, 0));
-        Point bottomRight = ScreenToCanvas(new Point(screenW, screenH));
-
-        double startX = Math.Floor(topLeft.X / GridStep) * GridStep;
-        double startY = Math.Floor(topLeft.Y / GridStep) * GridStep;
-        double endX = Math.Ceiling(bottomRight.X / GridStep) * GridStep;
-        double endY = Math.Ceiling(bottomRight.Y / GridStep) * GridStep;
-
-        for (double x = startX; x <= endX; x += GridStep)
-        {
-            int ix = (int)Math.Round(x / GridStep);
-            for (double y = startY; y <= endY; y += GridStep)
-            {
-                int iy = (int)Math.Round(y / GridStep);
-                bool major = ix % 5 == 0 && iy % 5 == 0;
-                dc.DrawEllipse(major ? majorBrush : minorBrush, null, new Point(x, y), major ? 1.7 : 1.05, major ? 1.7 : 1.05);
-            }
-        }
+        bool showMinor = GridStep * ZoomScale >= 12.0;
+        var gridBrush = GetCachedGridBrush(theme, showMinor);
+        dc.DrawRectangle(gridBrush, null, Rect.Inflate(screenCanvasRect, GridStep, GridStep));
     }
 
     private void DrawWire(
         DrawingContext dc,
         WireModel wire,
-        int index,
+        StreamGeometry geom,
         bool isHovered,
         bool isSelected,
-        CanvasThemeColors theme,
-        IReadOnlyList<WireCrossingJump>? crossingJumps = null)
+        CanvasThemeColors theme)
     {
-        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, index, crossingJumps);
         if (geom.IsEmpty()) return;
 
         (string baseHex, string brightHex, string glowHex) = GetWirePaletteColors(wire.ColorPreset, theme.IsDark);
@@ -1826,21 +2154,9 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (CurrentMode == AppMode.Simulation && wire.IsShortCircuitPath)
         {
-            double pulse = 0.55 + 0.45 * Math.Sin(_faultPulsePhase * 2.0);
-            var faultGlowPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(160 * pulse + 60), 239, 68, 68)), Math.Max(9.0, sw + 6.5))
-            {
-                StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
-            };
-            faultGlowPen.Freeze();
-            dc.DrawGeometry(null, faultGlowPen, geom);
+            dc.DrawGeometry(null, GetCachedFaultGlowPen(Math.Max(9.0, sw + 6.5), _faultPulsePhase), geom);
             dc.DrawGeometry(null, ComponentRenderer.CreatePen("#EF4444", Math.Max(4.0, sw + 1.2)), geom);
-
-            var faultDashPen = new Pen(ComponentRenderer.CreateSolid("#FEF2F2"), Math.Clamp(sw * 0.55, 1.5, 2.4))
-            {
-                DashStyle = new DashStyle([3.0, 3.0], _dashPhase)
-            };
-            faultDashPen.Freeze();
-            dc.DrawGeometry(null, faultDashPen, geom);
+            dc.DrawGeometry(null, GetCachedFaultDashPen(Math.Clamp(sw * 0.55, 1.5, 2.4), _dashPhase), geom);
             return;
         }
 
@@ -1848,14 +2164,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         {
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(glowHex, sw + 6.0), geom);
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.8), geom);
-
-            var flowPen = new Pen(ComponentRenderer.CreateSolid("#FFFFFF"), Math.Clamp(sw * 0.48, 1.2, 2.2))
-            {
-                DashStyle = new DashStyle([4.0, 5.0], _dashPhase),
-                DashCap = PenLineCap.Round
-            };
-            flowPen.Freeze();
-            dc.DrawGeometry(null, flowPen, geom);
+            dc.DrawGeometry(null, GetCachedFlowDashPen(Math.Clamp(sw * 0.48, 1.2, 2.2), _dashPhase), geom);
             return;
         }
 
@@ -2264,12 +2573,23 @@ public sealed class WiringCanvasControl : FrameworkElement
     {
         double hitRadius = HandleHitRadius / Math.Max(0.6, ZoomScale);
 
+        int wireIdx = _wires.IndexOf(wire);
+        if (wireIdx >= 0)
+        {
+            GetOrBuildWireGeometry(wire, wireIdx, ThemeManager.CanvasColors.IsDark, out Rect bounds);
+            if (!bounds.IsEmpty && !Rect.Inflate(bounds, hitRadius, hitRadius).Contains(canvasPt))
+                return false;
+        }
+
         if (RoutingStyle == WireRoutingStyle.Curved)
         {
-            if (wire.Waypoints.Any(wp => (wp.ToWpf() - canvasPt).Length <= hitRadius)) return true;
+            for (int i = 0; i < wire.Waypoints.Count; i++)
+                if ((wire.Waypoints[i].ToWpf() - canvasPt).Length <= hitRadius) return true;
             var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
-            var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, _wires.IndexOf(wire));
-            return spans.Any(sp => (sp.MidPoint - canvasPt).Length <= hitRadius);
+            var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, wireIdx >= 0 ? wireIdx : 0);
+            for (int i = 0; i < spans.Count; i++)
+                if ((spans[i].MidPoint - canvasPt).Length <= hitRadius) return true;
+            return false;
         }
 
         var pts = wire.RoutedPoints;
@@ -2320,11 +2640,15 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     private WireModel? FindWireAt(Point canvasPt)
     {
+        bool isDark = ThemeManager.CanvasColors.IsDark;
         for (int i = _wires.Count - 1; i >= 0; i--)
         {
-            var geom = WireRouter.BuildWireGeometry(_wires[i], RoutingStyle, i);
+            var wire = _wires[i];
+            var geom = GetOrBuildWireGeometry(wire, i, isDark, out Rect wireBounds);
+            if (wireBounds.IsEmpty || !wireBounds.Contains(canvasPt))
+                continue;
             if (geom.StrokeContains(WireHitTestPen, canvasPt))
-                return _wires[i];
+                return wire;
         }
         return null;
     }

@@ -21,7 +21,16 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
 {
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
-        return base.CustomizeAppBuilder(builder);
+        return base.CustomizeAppBuilder(builder)
+            .With(new AndroidPlatformOptions
+            {
+                RenderingMode = new[]
+                {
+                    AndroidRenderingMode.Egl,
+                    AndroidRenderingMode.Vulkan,
+                    AndroidRenderingMode.Software
+                }
+            });
     }
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -29,6 +38,7 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
         SyncAndroidAppVersion();
         base.OnCreate(savedInstanceState);
         ConfigureImmersiveLandscape();
+        RequestHighRefreshRate();
         AttachSafeAreaInsetsListener();
     }
 
@@ -55,7 +65,95 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
         if (hasFocus)
         {
             ConfigureImmersiveLandscape();
+            RequestHighRefreshRate();
             Window?.DecorView.RequestApplyInsets();
+        }
+    }
+
+    private void RequestHighRefreshRate()
+    {
+        try
+        {
+            if (Window is null) return;
+            var attrs = Window.Attributes;
+            if (attrs is null) return;
+
+            float targetRate = 120f;
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                Display? display = Display;
+                if (display is not null)
+                {
+                    var modes = display.GetSupportedModes();
+                    var current = display.GetMode();
+                    int curW = current?.PhysicalWidth ?? 0;
+                    int curH = current?.PhysicalHeight ?? 0;
+                    float bestRate = current?.RefreshRate ?? 60f;
+                    Display.Mode? bestMode = null;
+
+                    if (modes is not null)
+                    {
+                        foreach (var mode in modes)
+                        {
+                            if (curW > 0 && curH > 0 &&
+                                (mode.PhysicalWidth != curW || mode.PhysicalHeight != curH))
+                                continue;
+
+                            if (mode.RefreshRate > bestRate)
+                            {
+                                bestRate = mode.RefreshRate;
+                                bestMode = mode;
+                            }
+                        }
+                    }
+
+                    if (bestMode is not null)
+                    {
+                        attrs.PreferredDisplayModeId = bestMode.ModeId;
+                        targetRate = bestMode.RefreshRate;
+                    }
+                    else if (bestRate > 60f)
+                    {
+                        targetRate = bestRate;
+                    }
+                }
+            }
+
+            attrs.PreferredRefreshRate = targetRate;
+            Window.Attributes = attrs;
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                TrySetSurfaceFrameRateRecursive(Window.DecorView, targetRate);
+            }
+        }
+        catch
+        {
+            // Bỏ qua an toàn nếu thiết bị hoặc ROM hạn chế thay đổi tần số quét
+        }
+    }
+
+    private static void TrySetSurfaceFrameRateRecursive(global::Android.Views.View? root, float frameRate)
+    {
+        if (root is null || !OperatingSystem.IsAndroidVersionAtLeast(30))
+            return;
+
+        if (root is SurfaceView sv && sv.Holder?.Surface is { IsValid: true } surface)
+        {
+            try
+            {
+                // FRAME_RATE_COMPATIBILITY_DEFAULT = 0
+                surface.SetFrameRate(frameRate, 0);
+            }
+            catch
+            {
+            }
+        }
+
+        if (root is ViewGroup vg)
+        {
+            for (int i = 0; i < vg.ChildCount; i++)
+                TrySetSurfaceFrameRateRecursive(vg.GetChildAt(i), frameRate);
         }
     }
 

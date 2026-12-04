@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using WiringSim.Models.Enums;
 
 namespace WiringSim.Models;
@@ -33,8 +34,24 @@ public sealed class WireModel
     /// <summary>Đánh dấu dây đang sử dụng các điểm uốn thủ công của người dùng.</summary>
     public bool HasManualWaypoints => Waypoints.Count > 0;
 
+    private List<SimPoint> _routedPoints = new();
+
+    /// <summary>Phiên bản định tuyến của dây (tăng mỗi khi RoutedPoints hoặc Waypoints thay đổi).</summary>
+    [JsonIgnore]
+    public int RouteVersion { get; private set; }
+
+    public void IncrementRouteVersion() => RouteVersion++;
+
     /// <summary>Tập điểm đầy đủ [TerminalA, ...Waypoints/AutoPoints..., TerminalB] để vẽ và bắt va chạm.</summary>
-    public List<SimPoint> RoutedPoints { get; set; } = new();
+    public List<SimPoint> RoutedPoints
+    {
+        get => _routedPoints;
+        set
+        {
+            _routedPoints = value ?? new List<SimPoint>();
+            RouteVersion++;
+        }
+    }
 
     // --- Trạng thái mô phỏng Live Wire ---
     public bool IsEnergized { get; set; }
@@ -77,6 +94,7 @@ public sealed class WireModel
     public void ClearManualWaypoints()
     {
         Waypoints.Clear();
+        RouteVersion++;
     }
 
     public void SyncRoutedPointsFromWaypoints()

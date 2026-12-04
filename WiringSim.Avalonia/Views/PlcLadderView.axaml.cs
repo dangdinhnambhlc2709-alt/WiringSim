@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Controls;
@@ -70,6 +71,22 @@ public partial class PlcLadderView : UserControl
 
     // Danh sách callback cập nhật Online Monitoring tại chỗ (tránh dựng lại toàn bộ Visual Tree 10Hz)
     private readonly List<Action<bool>> _liveOnlineUpdaters = new();
+
+    // Bộ nhớ đệm bố cục theo (StructureVersion, widthBucket) & tham chiếu phần tử để cập nhật chọn tại chỗ trên cảm ứng
+    private sealed record CachedMobileLayout(int StructureVersion, int WidthBucket, LadderNetworkLayout Layout);
+    private sealed record MobileNetworkCardVisual(int NetIdx, Border Card, Button Badge);
+    private sealed record MobileWireVisual(int NetIdx, string ConnId, Polyline Poly, Border CursorDot);
+    private sealed record MobileInlineVisual(int NetIdx, LadderGraphNode Node, Border GlyphBorder, Button EditChip);
+    private sealed record MobileBoxVisual(int NetIdx, LadderGraphNode Node, string PrimaryOutPin, Rectangle BoxRect);
+    private sealed record MobileBoolPinVisual(int NetIdx, string NodeId, string PinName, Border PortBtn);
+
+    private readonly ConditionalWeakTable<LadderNetworkGraph, CachedMobileLayout> _layoutCache = new();
+    private readonly List<MobileNetworkCardVisual> _networkCardVisuals = new();
+    private readonly List<MobileWireVisual> _wireVisuals = new();
+    private readonly List<MobileInlineVisual> _inlineNodeVisuals = new();
+    private readonly List<MobileBoxVisual> _boxNodeVisuals = new();
+    private readonly List<MobileBoolPinVisual> _boolPinVisuals = new();
+    private readonly Dictionary<int, TextBlock> _tagLiveTextBlocks = new();
 
     // Modal chỉnh sửa Node & Pin động
     private LadderGraphNode? _editingGraphNode;
@@ -252,8 +269,8 @@ public partial class PlcLadderView : UserControl
                 updater(live);
         }
 
-        if (_onlineMonitoring && TabTagsPanel.IsVisible)
-            RebuildTagsUi();
+        if (TabTagsPanel.IsVisible)
+            RefreshTagsLiveValuesInPlace();
     }
 
     // =========================================================================
@@ -637,7 +654,7 @@ public partial class PlcLadderView : UserControl
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, prog.Networks.Count - 1);
         var net = prog.Networks[_selectedNetworkIndex];
         var graph = LadderGraphEditorService.EnsureEditableGraph(net);
-        var layout = LadderGraphLayoutEngine.ComputeLayout(graph, 560);
+        var layout = GetOrComputeMobileLayout(graph, Math.Max(540, Bounds.Width - 44));
 
         LadderOpenBranchAnchor? anchor = null;
         if (_selectedGraphNode is not null)
@@ -732,7 +749,8 @@ public partial class PlcLadderView : UserControl
         {
             PushUndoSnapshot();
             var graph = LadderGraphEditorService.EnsureEditableGraph(net);
-            graph.Connections.RemoveAll(c => c.Id == _selectedConnectionId);
+            int removed = graph.Connections.RemoveAll(c => c.Id == _selectedConnectionId);
+            if (removed > 0) graph.IncrementStructureVersion();
             _selectedConnectionId = null;
             NotifyModified();
             RebuildNetworksUi();
@@ -744,10 +762,100 @@ public partial class PlcLadderView : UserControl
     // KẾT XUẤT ĐỒ THỊ 2D CHUẨN SIEMENS TIA PORTAL (LADDERGRAPHLAYOUTENGINE)
     // =========================================================================
 
+    private LadderNetworkLayout GetOrComputeMobileLayout(LadderNetworkGraph graph, double minCanvasW)
+    {
+        int widthBucket = Math.Max(540, (int)Math.Round(Math.Max(540.0, minCanvasW) / 16.0) * 16);
+        if (_layoutCache.TryGetValue(graph, out var cached) &&
+            cached.StructureVersion == graph.StructureVersion &&
+            cached.WidthBucket == widthBucket)
+        {
+            return cached.Layout;
+        }
+
+        var computed = LadderGraphLayoutEngine.ComputeLayout(graph, widthBucket);
+        _layoutCache.AddOrUpdate(graph, new CachedMobileLayout(graph.StructureVersion, widthBucket, computed));
+        return computed;
+    }
+
+    private void UpdateGraphSelectionInPlace()
+    {
+        if (_plc is null) return;
+        var pal = GetPalette();
+        bool isOnline = _onlineMonitoring && _plc.IsPowered && _plc.CpuState == PlcCpuState.Run;
+
+        var selBlue = ComponentRenderer.CreateSolid(pal.SelectionBlue);
+        var canvasBorder = ComponentRenderer.CreateSolid(pal.CanvasBorder);
+        var canvasBg = ComponentRenderer.CreateSolid(pal.CanvasBg);
+        var badgeSelBg = ComponentRenderer.CreateSolid("#0284C7");
+        var badgeSelFg = ComponentRenderer.CreateSolid("#FFFFFF");
+        var badgeNormBg = ComponentRenderer.CreateSolid(pal.IsLight ? "#CBD5E1" : "#334155");
+        var badgeNormFg = ComponentRenderer.CreateSolid(pal.CardHeaderFg);
+        var inlineSelBg = ComponentRenderer.CreateSolid(pal.IsLight ? "#DBEAFE" : "#1E3A8A");
+        var wireOffline = ComponentRenderer.CreateSolid(pal.WireOffline);
+        var wireOnlineTrue = ComponentRenderer.CreateSolid(pal.WireOnlineTrue);
+        var wireOnlineFalse = ComponentRenderer.CreateSolid(pal.WireOnlineFalse);
+        var boxBorderOffline = ComponentRenderer.CreateSolid(pal.BoxBorderOffline);
+        var pinNormBorder = ComponentRenderer.CreateSolid(pal.IsLight ? "#64748B" : "#475569");
+
+        foreach (var cv in _networkCardVisuals)
+        {
+            bool isSelNet = cv.NetIdx == _selectedNetworkIndex;
+            cv.Card.BorderBrush = isSelNet ? selBlue : canvasBorder;
+            cv.Card.BorderThickness = new Thickness(isSelNet ? 1.8 : 1.0);
+            cv.Badge.Background = isSelNet ? badgeSelBg : badgeNormBg;
+            cv.Badge.Foreground = isSelNet ? badgeSelFg : badgeNormFg;
+        }
+
+        foreach (var wv in _wireVisuals)
+        {
+            bool isSelWire = _selectedConnectionId == wv.ConnId && _selectedNetworkIndex == wv.NetIdx;
+            bool wireActive = isOnline && _plc.Runtime.LiveConnectionStates.TryGetValue(wv.ConnId, out bool act) && act;
+            wv.Poly.StrokeThickness = isSelWire ? 3.2 : 2.1;
+            wv.Poly.Stroke = isSelWire ? selBlue : (isOnline ? (wireActive ? wireOnlineTrue : wireOnlineFalse) : wireOffline);
+            wv.Poly.StrokeDashArray = (!isSelWire && isOnline && !wireActive) ? DashedFalseArray : null;
+            wv.CursorDot.IsVisible = isSelWire;
+        }
+
+        foreach (var iv in _inlineNodeVisuals)
+        {
+            bool isSel = _selectedGraphNode?.Id == iv.Node.Id && _selectedNetworkIndex == iv.NetIdx;
+            iv.GlyphBorder.Background = isSel ? inlineSelBg : canvasBg;
+            iv.GlyphBorder.BorderBrush = isSel ? selBlue : Brushes.Transparent;
+            iv.GlyphBorder.BorderThickness = new Thickness(isSel ? 1.8 : 0);
+            iv.EditChip.IsVisible = isSel;
+        }
+
+        foreach (var bv in _boxNodeVisuals)
+        {
+            bool isSel = _selectedGraphNode?.Id == bv.Node.Id && _selectedNetworkIndex == bv.NetIdx;
+            bool boxActive = isOnline && _plc.Runtime.GetLivePinState(bv.Node.Id, bv.PrimaryOutPin);
+            bv.BoxRect.Stroke = isSel ? selBlue : (isOnline ? (boxActive ? wireOnlineTrue : wireOnlineFalse) : boxBorderOffline);
+            bv.BoxRect.StrokeThickness = isSel ? 2.4 : (isOnline ? 1.8 : 1.3);
+            bv.BoxRect.StrokeDashArray = (!isSel && isOnline && !boxActive) ? DashedFalseArray : null;
+        }
+
+        foreach (var pv in _boolPinVisuals)
+        {
+            bool isSelPin = _selectedPinTarget is { } pt &&
+                            pt.NodeId == pv.NodeId &&
+                            pt.PinName == pv.PinName &&
+                            _selectedNetworkIndex == pv.NetIdx;
+            pv.PortBtn.Background = isSelPin ? selBlue : Brushes.Transparent;
+            pv.PortBtn.BorderBrush = isSelPin ? Brushes.White : pinNormBorder;
+            pv.PortBtn.BorderThickness = new Thickness(isSelPin ? 2.0 : 1.0);
+            pv.PortBtn.Opacity = isSelPin ? 1.0 : 0.45;
+        }
+    }
+
     private void RebuildNetworksUi()
     {
         NetworksHost.Children.Clear();
         _liveOnlineUpdaters.Clear();
+        _networkCardVisuals.Clear();
+        _wireVisuals.Clear();
+        _inlineNodeVisuals.Clear();
+        _boxNodeVisuals.Clear();
+        _boolPinVisuals.Clear();
         if (_plc is null) return;
 
         var pal = GetPalette();
@@ -819,9 +927,10 @@ public partial class PlcLadderView : UserControl
             {
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
-                RebuildNetworksUi();
+                UpdateGraphSelectionInPlace();
                 UpdateSelectionStatusBar();
             };
+            _networkCardVisuals.Add(new MobileNetworkCardVisual(netIdx, card, nwBadge));
             Grid.SetColumn(nwBadge, 1);
 
             var tbTitle = new TextBox
@@ -837,7 +946,15 @@ public partial class PlcLadderView : UserControl
                 Foreground = ComponentRenderer.CreateSolid(pal.CardHeaderFg),
                 VerticalContentAlignment = VerticalAlignment.Center
             };
-            tbTitle.GotFocus += (_, _) => _selectedNetworkIndex = netIdx;
+            tbTitle.GotFocus += (_, _) =>
+            {
+                if (_selectedNetworkIndex != netIdx)
+                {
+                    _selectedNetworkIndex = netIdx;
+                    UpdateGraphSelectionInPlace();
+                    UpdateSelectionStatusBar();
+                }
+            };
             tbTitle.LostFocus += (_, _) =>
             {
                 string t = (tbTitle.Text ?? string.Empty).Trim();
@@ -942,7 +1059,7 @@ public partial class PlcLadderView : UserControl
                 vbox.Children.Add(cmtBorder);
 
                 // 3. Khung Canvas 2D cuộn ngang mượt mà cho mạch nhiều khối nối tầng
-                var layout = LadderGraphLayoutEngine.ComputeLayout(graph, minCanvasW);
+                var layout = GetOrComputeMobileLayout(graph, minCanvasW);
                 var canvas = new Canvas
                 {
                     Width = Math.Max(minCanvasW, layout.Width),
@@ -1017,7 +1134,7 @@ public partial class PlcLadderView : UserControl
             {
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
-                RebuildNetworksUi();
+                UpdateGraphSelectionInPlace();
                 UpdateSelectionStatusBar();
             };
             Canvas.SetLeft(hintBtn, layout.RailX + 26);
@@ -1062,34 +1179,34 @@ public partial class PlcLadderView : UserControl
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
                 _selectedConnectionId = connId;
-                RebuildNetworksUi();
+                UpdateGraphSelectionInPlace();
                 UpdateSelectionStatusBar();
             };
             canvas.Children.Add(hitPoly);
 
             // Con trỏ chọn trên dây (chấm tròn xanh +) để người dùng thấy rõ vị trí sẽ chèn lệnh
-            if (isSelWire)
+            var cursorDot = new Border
             {
-                var cursorDot = new Border
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
+                Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                IsVisible = isSelWire,
+                IsHitTestVisible = false,
+                Child = new TextBlock
                 {
-                    Width = 16,
-                    Height = 16,
-                    CornerRadius = new CornerRadius(8),
-                    Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
-                    Child = new TextBlock
-                    {
-                        Text = "+",
-                        FontSize = 11,
-                        FontWeight = FontWeight.Bold,
-                        Foreground = Brushes.White,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-                };
-                Canvas.SetLeft(cursorDot, wire.MidPoint.X - 8);
-                Canvas.SetTop(cursorDot, wire.MidPoint.Y - 8);
-                canvas.Children.Add(cursorDot);
-            }
+                    Text = "+",
+                    FontSize = 11,
+                    FontWeight = FontWeight.Bold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Canvas.SetLeft(cursorDot, wire.MidPoint.X - 8);
+            Canvas.SetTop(cursorDot, wire.MidPoint.Y - 8);
+            canvas.Children.Add(cursorDot);
+            _wireVisuals.Add(new MobileWireVisual(netIdx, connId, visPoly, cursorDot));
 
             _liveOnlineUpdaters.Add(on =>
             {
@@ -1269,7 +1386,8 @@ public partial class PlcLadderView : UserControl
         glyphBorder.PointerPressed += (_, e) =>
         {
             e.Handled = true;
-            if (isSelected)
+            bool isSelectedNow = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+            if (isSelectedNow)
             {
                 // Chạm lần 2 vào phần tử đang chọn -> mở Modal chỉnh sửa + Contact Switcher + Tag Picker
                 OpenGraphNodeEditor(node, "__OPERAND__");
@@ -1279,7 +1397,7 @@ public partial class PlcLadderView : UserControl
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
                 _selectedGraphNode = node;
-                RebuildNetworksUi();
+                UpdateGraphSelectionInPlace();
                 UpdateSelectionStatusBar();
             }
         };
@@ -1289,24 +1407,23 @@ public partial class PlcLadderView : UserControl
         canvas.Children.Add(glyphBorder);
 
         // Nút bút chì nhỏ khi đang chọn để người dùng chạm nhanh mở sửa / đổi loại tiếp điểm
-        if (isSelected)
+        var editChip = new Button
         {
-            var editChip = new Button
-            {
-                Content = LadderGraphEditorService.IsSwitchableContact(node.Kind) ? "▾ Sửa" : "✎ Sửa",
-                Height = 22,
-                Padding = new Thickness(6, 0),
-                CornerRadius = new CornerRadius(4),
-                FontSize = 10,
-                FontWeight = FontWeight.Bold,
-                Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
-                Foreground = Brushes.White
-            };
-            editChip.Click += (_, _) => OpenGraphNodeEditor(node, "__OPERAND__");
-            Canvas.SetLeft(editChip, nl.X + nl.Width * 0.5 - 24);
-            Canvas.SetTop(editChip, nl.PrimaryFlowY + 18);
-            canvas.Children.Add(editChip);
-        }
+            Content = LadderGraphEditorService.IsSwitchableContact(node.Kind) ? "▾ Sửa" : "✎ Sửa",
+            Height = 22,
+            Padding = new Thickness(6, 0),
+            CornerRadius = new CornerRadius(4),
+            FontSize = 10,
+            FontWeight = FontWeight.Bold,
+            Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+            Foreground = Brushes.White,
+            IsVisible = isSelected
+        };
+        editChip.Click += (_, _) => OpenGraphNodeEditor(node, "__OPERAND__");
+        Canvas.SetLeft(editChip, nl.X + nl.Width * 0.5 - 24);
+        Canvas.SetTop(editChip, nl.PrimaryFlowY + 18);
+        canvas.Children.Add(editChip);
+        _inlineNodeVisuals.Add(new MobileInlineVisual(netIdx, node, glyphBorder, editChip));
 
         _liveOnlineUpdaters.Add(on =>
         {
@@ -1428,6 +1545,7 @@ public partial class PlcLadderView : UserControl
         Canvas.SetLeft(boxRect, nl.X);
         Canvas.SetTop(boxRect, nl.Y);
         canvas.Children.Add(boxRect);
+        _boxNodeVisuals.Add(new MobileBoxVisual(netIdx, node, primaryOutPin, boxRect));
 
         _liveOnlineUpdaters.Add(on =>
         {
@@ -1481,7 +1599,8 @@ public partial class PlcLadderView : UserControl
         hdrPanel.PointerPressed += (_, e) =>
         {
             e.Handled = true;
-            if (isSelected)
+            bool isSelectedNow = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+            if (isSelectedNow)
             {
                 OpenGraphNodeEditor(node, "__OPERAND__");
             }
@@ -1490,7 +1609,7 @@ public partial class PlcLadderView : UserControl
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
                 _selectedGraphNode = node;
-                RebuildNetworksUi();
+                UpdateGraphSelectionInPlace();
                 UpdateSelectionStatusBar();
             }
         };
@@ -1543,12 +1662,13 @@ public partial class PlcLadderView : UserControl
                     _selectedNetworkIndex = netIdx;
                     ClearGraphSubSelection();
                     _selectedPinTarget = (node.Id, pinName, pin.Side);
-                    RebuildNetworksUi();
+                    UpdateGraphSelectionInPlace();
                     UpdateSelectionStatusBar();
                 };
                 Canvas.SetLeft(portBtn, pin.AnchorX - 9);
                 Canvas.SetTop(portBtn, pin.AnchorY - 9);
                 canvas.Children.Add(portBtn);
+                _boolPinVisuals.Add(new MobileBoolPinVisual(netIdx, node.Id, pinName, portBtn));
 
                 // Điểm đóng nhánh khi đang bật chế độ Đóng nhánh
                 if (isClosingThisNet && _closingBranchSource is { } src && src.TailNodeId != node.Id)
@@ -2039,27 +2159,76 @@ public partial class PlcLadderView : UserControl
     private void OnSaveNodeEditClick(object? sender, RoutedEventArgs e)
     {
         if (_plc is null || _editingGraphNode is null) return;
-        PushUndoSnapshot();
 
+        var n = _editingGraphNode;
+        bool changed = false;
+
+        string? nextDataType = null;
         if (NodeDataTypeRow.IsVisible && CboEditDataType.SelectedItem is string dt)
-            _editingGraphNode.DataType = dt;
+        {
+            if (!string.Equals(dt, n.DataType, StringComparison.OrdinalIgnoreCase))
+            {
+                nextDataType = dt;
+                changed = true;
+            }
+        }
+
+        string? nextOperand = null;
+        string? nextSymbol = null;
+        var pinUpdates = new List<(string PinKey, string RawText)>();
 
         foreach (var (pinKey, tb) in _dynamicPinBoxes)
         {
             string raw = (tb.Text ?? string.Empty).Trim();
             if (pinKey == "__OPERAND__")
             {
-                string norm = PlcAddressHelper.NormalizeAddress(raw);
-                _editingGraphNode.Operand = norm;
+                string norm = n.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.CallBlock
+                    ? raw
+                    : PlcAddressHelper.NormalizeAddress(raw);
                 var matchTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
                     string.Equals(PlcProgramModel.NormalizeAddress(t.Address), norm, StringComparison.OrdinalIgnoreCase));
-                _editingGraphNode.SymbolName = matchTag?.Name ?? _editingGraphNode.SymbolName;
+                string sym = matchTag?.Name ?? n.SymbolName;
+
+                if (!string.Equals(norm, n.Operand, StringComparison.Ordinal) ||
+                    !string.Equals(sym, n.SymbolName, StringComparison.Ordinal))
+                {
+                    nextOperand = norm;
+                    nextSymbol = sym;
+                    changed = true;
+                }
             }
             else
             {
-                LadderGraphEditorService.SetPinBinding(_editingGraphNode, pinKey, raw, _plc.DraftProgram);
+                string nextExpr = PlcAddressHelper.IsAbsoluteAddress(raw)
+                    ? PlcAddressHelper.NormalizeAddress(raw)
+                    : raw;
+                string curExpr = n.GetPinExpression(pinKey);
+                if (!string.Equals(nextExpr, curExpr, StringComparison.Ordinal))
+                {
+                    pinUpdates.Add((pinKey, raw));
+                    changed = true;
+                }
             }
         }
+
+        if (!changed)
+        {
+            NodeEditorOverlay.IsVisible = false;
+            _editingGraphNode = null;
+            return;
+        }
+
+        PushUndoSnapshot();
+
+        if (nextDataType is not null)
+            n.DataType = nextDataType;
+        if (nextOperand is not null)
+            n.Operand = nextOperand;
+        if (nextSymbol is not null)
+            n.SymbolName = nextSymbol;
+
+        foreach (var (pinKey, raw) in pinUpdates)
+            LadderGraphEditorService.SetPinBinding(n, pinKey, raw, _plc.DraftProgram);
 
         NodeEditorOverlay.IsVisible = false;
         _editingGraphNode = null;
@@ -2127,6 +2296,7 @@ public partial class PlcLadderView : UserControl
     private void RebuildTagsUi()
     {
         TagsHost.Children.Clear();
+        _tagLiveTextBlocks.Clear();
         if (_plc is null) return;
 
         var pal = GetPalette();
@@ -2147,7 +2317,9 @@ public partial class PlcLadderView : UserControl
             row.Children.Add(MakeCell(tag.Name, pal.IsLight ? "#111827" : "#F8FAFC", FontWeight.Bold, 0));
             row.Children.Add(MakeCell(tag.Address, pal.AddrTeal, FontWeight.SemiBold, 1, mono: true));
             row.Children.Add(MakeCell(tag.DataType, pal.IsLight ? "#475569" : "#94A3B8", FontWeight.Normal, 2));
-            row.Children.Add(MakeCell(liveVal, live && liveVal.StartsWith("TRUE") ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"), FontWeight.Bold, 3, mono: true));
+            var liveCell = MakeCell(liveVal, live && liveVal.StartsWith("TRUE") ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"), FontWeight.Bold, 3, mono: true);
+            _tagLiveTextBlocks[i] = liveCell;
+            row.Children.Add(liveCell);
             row.Children.Add(MakeCell(tag.Comment, pal.IsLight ? "#64748B" : "#94A3B8", FontWeight.Normal, 4));
 
             var delBtn = new Button
@@ -2181,6 +2353,31 @@ public partial class PlcLadderView : UserControl
                 Padding = new Thickness(10, 7),
                 Child = row
             });
+        }
+    }
+
+    private void RefreshTagsLiveValuesInPlace()
+    {
+        if (_plc is null) return;
+        var tags = _plc.DraftProgram.Tags;
+        if (_tagLiveTextBlocks.Count != tags.Count)
+        {
+            RebuildTagsUi();
+            return;
+        }
+
+        var pal = GetPalette();
+        bool live = _onlineMonitoring && _plc.IsPowered;
+        var greenBrush = ComponentRenderer.CreateSolid("#22C55E");
+        var normalBrush = ComponentRenderer.CreateSolid(pal.IsLight ? "#D97706" : "#FACC15");
+
+        for (int i = 0; i < tags.Count; i++)
+        {
+            if (!_tagLiveTextBlocks.TryGetValue(i, out var tb)) continue;
+            string liveVal = live ? _plc.Runtime.FormatLiveValueForAddress(_plc.LoadedProgram, tags[i].Address) : "-";
+            if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
+                tb.Text = liveVal;
+            tb.Foreground = live && liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? greenBrush : normalBrush;
         }
     }
 
