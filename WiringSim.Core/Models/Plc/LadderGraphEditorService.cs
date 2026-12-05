@@ -108,6 +108,189 @@ public static class LadderGraphEditorService
     }
 
     /// <summary>
+    /// Chèn 1 hàng trống ngay dưới <paramref name="anchorRow"/> bằng cách tăng LayoutRow++ cho mọi nút có LayoutRow &gt; anchorRow.
+    /// Giúp đẩy các nhánh bên dưới (VD: nhánh chân R của CTU/TONR) dịch xuống gọn gàng, tránh cắt chéo dây khi mở nhánh song song ở phía trên.
+    /// </summary>
+    public static int InsertRowBelow(LadderNetworkGraph graph, int anchorRow)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        foreach (var node in graph.Nodes)
+        {
+            if (node.LayoutRow > anchorRow)
+                node.LayoutRow++;
+        }
+        graph.IncrementStructureVersion();
+        return anchorRow + 1;
+    }
+
+    /// <summary>
+    /// Mở một nhánh song song rỗng (nút <see cref="LadderElementKind.OpenBranchStub"/> biểu diễn nút '»') ngay sau một chân ra BooleanFlow.
+    /// - Nếu nguồn là RAIL: đặt ở hàng đáy (maxRow + 1, Column = 0).
+    /// - Nếu nguồn là chân ra của một nút: gọi <see cref="InsertRowBelow"/> từ LayoutRow của nút nguồn, đặt stub ở Column + 1 và nối srcPin -&gt; stub.IN.
+    /// </summary>
+    public static LadderGraphNode OpenEmptyBranchAfterPin(
+        LadderNetwork network,
+        string sourceNodeId,
+        string sourcePin)
+    {
+        var graph = EnsureEditableGraph(network);
+        string srcId = string.IsNullOrWhiteSpace(sourceNodeId) ? LadderNetworkGraph.PowerRailNodeId : sourceNodeId;
+        string srcPin = string.IsNullOrWhiteSpace(sourcePin) ? PlcPinNames.Out : sourcePin;
+
+        int row;
+        int col;
+        if (srcId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+        {
+            col = 0;
+            row = graph.Nodes.Count == 0 ? 0 : graph.Nodes.Max(n => n.LayoutRow) + 1;
+        }
+        else
+        {
+            var srcNode = graph.FindNode(srcId)
+                ?? throw new InvalidOperationException($"Source node '{srcId}' not found.");
+            if (!PlcPinSchema.IsBooleanFlowOutputPin(srcNode.Kind, srcPin))
+                throw new InvalidOperationException($"Pin '{srcPin}' on {srcNode.Kind} is not a BooleanFlow output pin.");
+
+            row = InsertRowBelow(graph, srcNode.LayoutRow);
+            col = srcNode.LayoutColumn + 1;
+        }
+
+        var stub = new LadderGraphNode
+        {
+            Kind = LadderElementKind.OpenBranchStub,
+            LayoutRow = row,
+            LayoutColumn = col
+        };
+        graph.Nodes.Add(stub);
+        ConnectPins(network, srcId, srcPin, stub.Id, PlcPinNames.In);
+        graph.IncrementStructureVersion();
+        return stub;
+    }
+
+    /// <summary>
+    /// Mở nhánh rỗng <see cref="LadderElementKind.OpenBranchStub"/> từ cùng nguồn cấp của một dây dẫn hoặc nút đang chọn
+    /// (từ conn.FromNodeId nếu chọn dây, từ nguồn cấp chân chính nếu chọn nút, hoặc từ RAIL nếu rỗng).
+    /// </summary>
+    public static LadderGraphNode OpenEmptyBranchFromSourceOf(
+        LadderNetwork network,
+        string? referenceNodeId,
+        string? referenceConnectionId)
+    {
+        var graph = EnsureEditableGraph(network);
+        string srcNodeId = LadderNetworkGraph.PowerRailNodeId;
+        string srcPin = PlcPinNames.Out;
+        int? railAnchorRow = null;
+
+        if (!string.IsNullOrWhiteSpace(referenceConnectionId))
+        {
+            var conn = graph.Connections.FirstOrDefault(c => c.Id.Equals(referenceConnectionId, StringComparison.OrdinalIgnoreCase));
+            if (conn is not null)
+            {
+                srcNodeId = conn.FromNodeId;
+                srcPin = conn.FromPin;
+                if (srcNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+                    railAnchorRow = graph.FindNode(conn.ToNodeId)?.LayoutRow;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(referenceNodeId))
+        {
+            var refNode = graph.FindNode(referenceNodeId);
+            if (refNode is not null)
+            {
+                var inc = graph.GetIncomingConnections(refNode.Id, PlcPinSchema.GetPrimaryFlowInputPin(refNode.Kind)).FirstOrDefault();
+                if (inc is not null)
+                {
+                    srcNodeId = inc.FromNodeId;
+                    srcPin = inc.FromPin;
+                }
+                if (srcNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+                    railAnchorRow = refNode.LayoutRow;
+            }
+        }
+
+        if (srcNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase) && railAnchorRow.HasValue)
+        {
+            int row = InsertRowBelow(graph, railAnchorRow.Value);
+            var stub = new LadderGraphNode
+            {
+                Kind = LadderElementKind.OpenBranchStub,
+                LayoutRow = row,
+                LayoutColumn = 0
+            };
+            graph.Nodes.Add(stub);
+            ConnectPins(network, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out, stub.Id, PlcPinNames.In);
+            graph.IncrementStructureVersion();
+            return stub;
+        }
+
+        return OpenEmptyBranchAfterPin(network, srcNodeId, srcPin);
+    }
+
+    /// <summary>
+    /// Chèn một lệnh mới ngay trước nút nhánh rỗng <paramref name="stubId"/>:
+    /// đặt <paramref name="newNode"/> vào vị trí (LayoutColumn, LayoutRow) của stub, dịch stub sang cột kế tiếp (LayoutColumn + 1),
+    /// và nối lại src -&gt; newNode -&gt; stub.IN để nút '»' vẫn giữ ở đuôi nhánh hở.
+    /// </summary>
+    public static LadderGraphNode InsertNodeBeforeStub(
+        LadderNetwork network,
+        string stubId,
+        LadderGraphNode newNode)
+    {
+        ArgumentNullException.ThrowIfNull(newNode);
+        var graph = EnsureEditableGraph(network);
+        var stub = graph.FindNode(stubId)
+            ?? throw new InvalidOperationException($"OpenBranchStub '{stubId}' not found.");
+        if (stub.Kind != LadderElementKind.OpenBranchStub)
+            throw new InvalidOperationException($"Node '{stubId}' is not an OpenBranchStub.");
+
+        var incoming = graph.GetIncomingConnections(stub.Id, PlcPinNames.In).ToList();
+        foreach (var inc in incoming)
+            graph.Connections.Remove(inc);
+
+        newNode.LayoutColumn = stub.LayoutColumn;
+        newNode.LayoutRow = stub.LayoutRow;
+        stub.LayoutColumn += 1;
+
+        if (graph.FindNode(newNode.Id) is null)
+            graph.Nodes.Add(newNode);
+
+        string dstInPin = PlcPinSchema.GetPrimaryFlowInputPin(newNode.Kind);
+        string dstOutPin = PlcPinSchema.GetPrimaryFlowOutputPin(newNode.Kind);
+
+        if (incoming.Count == 0)
+        {
+            ConnectPins(network, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out, newNode.Id, dstInPin);
+        }
+        else
+        {
+            foreach (var inc in incoming)
+                ConnectPins(network, inc.FromNodeId, inc.FromPin, newNode.Id, dstInPin);
+        }
+
+        ConnectPins(network, newNode.Id, dstOutPin, stub.Id, PlcPinNames.In);
+        graph.IncrementStructureVersion();
+        return newNode;
+    }
+
+    /// <summary>
+    /// Xóa một nút nhánh rỗng <see cref="LadderElementKind.OpenBranchStub"/> cùng cạnh nối vào IN của nó.
+    /// </summary>
+    public static bool RemoveEmptyStub(LadderNetwork network, string stubId)
+    {
+        var graph = EnsureEditableGraph(network);
+        var stub = graph.FindNode(stubId);
+        if (stub is null || stub.Kind != LadderElementKind.OpenBranchStub)
+            return false;
+
+        graph.Connections.RemoveAll(c =>
+            c.ToNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase) ||
+            c.FromNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase));
+        graph.Nodes.Remove(stub);
+        graph.IncrementStructureVersion();
+        return true;
+    }
+
+    /// <summary>
     /// Thêm một nút nối tiếp sau chân đầu ra (mặc định nối từ thanh nguồn trái RAIL.OUT nếu afterNodeId=null).
     /// </summary>
     public static LadderGraphNode AddSeriesNode(
@@ -228,8 +411,34 @@ public static class LadderGraphEditorService
             return;
         }
 
-        int existingBranches = graph.GetIncomingConnections(targetNodeId, targetPin).Count();
-        int row = targetNode.LayoutRow + existingBranches;
+        var boolInputPins = PlcPinSchema.GetBooleanFlowInputPins(targetNode.Kind);
+        int pinIndex = 0;
+        for (int idx = 0; idx < boolInputPins.Count; idx++)
+        {
+            if (boolInputPins[idx].Name.Equals(targetPin, StringComparison.OrdinalIgnoreCase))
+            {
+                pinIndex = idx;
+                break;
+            }
+        }
+
+        int anchorRow = targetNode.LayoutRow;
+        bool hasAnyUpperOrSamePinBranch = false;
+        for (int idx = 0; idx <= pinIndex && idx < boolInputPins.Count; idx++)
+        {
+            string pName = boolInputPins[idx].Name;
+            foreach (var inc in graph.GetIncomingConnections(targetNodeId, pName))
+            {
+                hasAnyUpperOrSamePinBranch = true;
+                var srcNode = graph.FindNode(inc.FromNodeId);
+                if (srcNode is not null && srcNode.LayoutRow > anchorRow)
+                    anchorRow = srcNode.LayoutRow;
+            }
+        }
+
+        int row = (pinIndex > 0 || hasAnyUpperOrSamePinBranch)
+            ? InsertRowBelow(graph, anchorRow)
+            : targetNode.LayoutRow;
         int baseCol = Math.Max(0, targetNode.LayoutColumn - seriesNodes.Count);
 
         string curFromId = sourceNodeId;
@@ -584,23 +793,7 @@ public static class LadderGraphEditorService
         }
 
         // Kiểm tra tính không chu trình trên bản sao xem trước TRƯỚC khi thay đổi đồ thị thật
-        var preview = graph.Clone();
-        var previewJunction = new LadderGraphNode
-        {
-            Kind = LadderElementKind.BranchJunction,
-            LayoutColumn = mergeNode.LayoutColumn + 1,
-            LayoutRow = mergeNode.LayoutRow
-        };
-        preview.Nodes.Add(previewJunction);
-        foreach (var oldConn in preview.GetOutgoingConnections(mergeAfterNodeId, mergeAfterPin).ToList())
-        {
-            oldConn.FromNodeId = previewJunction.Id;
-            oldConn.FromPin = PlcPinNames.Out;
-        }
-        preview.AddConnection(mergeAfterNodeId, mergeAfterPin, previewJunction.Id, PlcPinNames.In);
-        preview.AddConnection(openTailNodeId, openTailPin, previewJunction.Id, PlcPinNames.In);
-
-        if (!preview.TryTopologicalSort(out _, out _))
+        if (!TryPreviewMergeAfterOutputPin(graph, openTailNodeId, openTailPin, mergeAfterNodeId, mergeAfterPin))
             throw new InvalidOperationException($"Closing branch '{openTailNodeId}.{openTailPin}' onto '{mergeAfterNodeId}.{mergeAfterPin}' would create a cycle in the Ladder graph.");
 
         // Hợp lệ: áp dụng thay đổi vào đồ thị thật
@@ -622,6 +815,280 @@ public static class LadderGraphEditorService
         ConnectPins(network, mergeAfterNodeId, mergeAfterPin, junction.Id, PlcPinNames.In);
         ConnectPins(network, openTailNodeId, openTailPin, junction.Id, PlcPinNames.In);
         graph.IncrementStructureVersion();
+    }
+
+    /// <summary>
+    /// Helper dùng chung kiểm tra mô phỏng trên bản sao (không phá đồ thị gốc) xem việc gộp nhánh sau chân ra có tạo chu trình hay không.
+    /// </summary>
+    internal static bool TryPreviewMergeAfterOutputPin(
+        LadderNetworkGraph graph,
+        string openTailNodeId,
+        string openTailPin,
+        string mergeAfterNodeId,
+        string mergeAfterPin,
+        string? removeStubId = null)
+    {
+        var mergeNode = graph.FindNode(mergeAfterNodeId);
+        if (mergeNode is null) return false;
+
+        var preview = graph.Clone();
+        if (!string.IsNullOrWhiteSpace(removeStubId))
+        {
+            preview.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(removeStubId, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(removeStubId, StringComparison.OrdinalIgnoreCase));
+            preview.Nodes.RemoveAll(n => n.Id.Equals(removeStubId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var previewOuts = preview.GetOutgoingConnections(mergeAfterNodeId, mergeAfterPin).ToList();
+        if (previewOuts.Count == 1 &&
+            preview.FindNode(previewOuts[0].ToNodeId) is { Kind: LadderElementKind.BranchJunction } existingJunc)
+        {
+            preview.AddConnection(openTailNodeId, openTailPin, existingJunc.Id, PlcPinNames.In);
+            return preview.TryTopologicalSort(out _, out _);
+        }
+
+        var previewJunction = new LadderGraphNode
+        {
+            Kind = LadderElementKind.BranchJunction,
+            LayoutColumn = mergeNode.LayoutColumn + 1,
+            LayoutRow = mergeNode.LayoutRow
+        };
+        preview.Nodes.Add(previewJunction);
+        foreach (var oldConn in previewOuts)
+        {
+            oldConn.FromNodeId = previewJunction.Id;
+            oldConn.FromPin = PlcPinNames.Out;
+        }
+        preview.AddConnection(mergeAfterNodeId, mergeAfterPin, previewJunction.Id, PlcPinNames.In);
+        preview.AddConnection(openTailNodeId, openTailPin, previewJunction.Id, PlcPinNames.In);
+
+        return preview.TryTopologicalSort(out _, out _);
+    }
+
+    /// <summary>
+    /// Đóng một nhánh đang kết thúc bằng <see cref="LadderElementKind.OpenBranchStub"/> vào chân vào (!isAfterOutputPin)
+    /// hoặc sau chân ra (isAfterOutputPin) của nút đích. Trả về false an toàn (không làm hỏng đồ thị) nếu không hợp lệ hoặc gây chu trình.
+    /// </summary>
+    public static bool CloseEmptyBranch(
+        LadderNetwork network,
+        string stubId,
+        string targetNodeId,
+        string targetPin,
+        bool isAfterOutputPin)
+    {
+        var graph = EnsureEditableGraph(network);
+        var stub = graph.FindNode(stubId);
+        if (stub is null || stub.Kind != LadderElementKind.OpenBranchStub)
+            return false;
+
+        var inc = graph.GetIncomingConnections(stub.Id, PlcPinNames.In).FirstOrDefault();
+        if (inc is null)
+            return false;
+
+        string srcId = inc.FromNodeId;
+        string srcPin = inc.FromPin;
+        bool srcFromRail = srcId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(targetNodeId) ||
+            targetNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase) ||
+            targetNodeId.Equals(srcId, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var targetNode = graph.FindNode(targetNodeId);
+        if (targetNode is null || targetNode.Kind == LadderElementKind.OpenBranchStub)
+            return false;
+
+        if (!isAfterOutputPin)
+        {
+            if (!PlcPinSchema.IsBooleanFlowInputPin(targetNode.Kind, targetPin))
+                return false;
+
+            // Cấm nối tắt RAIL -> BranchJunction
+            if (srcFromRail && targetNode.Kind == LadderElementKind.BranchJunction)
+                return false;
+
+            if (graph.HasConnection(srcId, srcPin, targetNode.Id, targetPin))
+                return false;
+
+            // Kiểm tra DAG không chu trình trên bản sao trước khi sửa đồ thị thật
+            var preview = graph.Clone();
+            preview.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase));
+            preview.Nodes.RemoveAll(n => n.Id.Equals(stub.Id, StringComparison.OrdinalIgnoreCase));
+            preview.AddConnection(srcId, srcPin, targetNode.Id, targetPin);
+            if (!preview.TryTopologicalSort(out _, out _))
+                return false;
+
+            // Áp dụng thật
+            graph.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase));
+            graph.Nodes.Remove(stub);
+            ConnectPins(network, srcId, srcPin, targetNode.Id, targetPin);
+            return true;
+        }
+        else
+        {
+            if (!PlcPinSchema.IsBooleanFlowOutputPin(targetNode.Kind, targetPin))
+                return false;
+
+            // Cấm nối tắt RAIL -> BranchJunction khi gộp sau chân ra
+            if (srcFromRail)
+                return false;
+
+            if (!TryPreviewMergeAfterOutputPin(graph, srcId, srcPin, targetNode.Id, targetPin, removeStubId: stub.Id))
+                return false;
+
+            // Áp dụng thật
+            graph.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(stub.Id, StringComparison.OrdinalIgnoreCase));
+            graph.Nodes.Remove(stub);
+            CloseOpenBranchAfterOutputPin(network, srcId, srcPin, targetNode.Id, targetPin);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Đóng một nhánh đang hở vào giữa một đoạn dây <paramref name="connectionId"/> (A -&gt; B):
+    /// cấm nếu A == RAIL hoặc nguồn nhánh là RAIL; chèn một nút BranchJunction nối A và đuôi nhánh cùng đi vào B;
+    /// kiểm tra DAG không chu trình trên bản sao trước khi áp dụng thật.
+    /// </summary>
+    public static bool CloseOpenBranchOntoConnection(
+        LadderNetwork network,
+        string tailNodeId,
+        string tailPin,
+        string connectionId)
+    {
+        var graph = EnsureEditableGraph(network);
+        if (string.IsNullOrWhiteSpace(tailNodeId) || string.IsNullOrWhiteSpace(connectionId))
+            return false;
+
+        var conn = graph.Connections.FirstOrDefault(c => c.Id.Equals(connectionId, StringComparison.OrdinalIgnoreCase));
+        if (conn is null)
+            return false;
+
+        // Cấm tách dây xuất phát trực tiếp từ RAIL
+        if (conn.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var nodeA = graph.FindNode(conn.FromNodeId);
+        var nodeB = graph.FindNode(conn.ToNodeId);
+        if (nodeA is null || nodeB is null || nodeB.Kind == LadderElementKind.OpenBranchStub)
+            return false;
+
+        // Cấm nối trực tiếp từ RAIL vào BranchJunction
+        if (tailNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var tailNode = graph.FindNode(tailNodeId);
+        if (tailNode is null)
+            return false;
+
+        string effectiveTailId;
+        string effectiveTailPin;
+        string? stubToRemove = null;
+
+        if (tailNode.Kind == LadderElementKind.OpenBranchStub)
+        {
+            var stubInc = graph.GetIncomingConnections(tailNode.Id, PlcPinNames.In).FirstOrDefault();
+            if (stubInc is null || stubInc.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            effectiveTailId = stubInc.FromNodeId;
+            effectiveTailPin = stubInc.FromPin;
+            stubToRemove = tailNode.Id;
+        }
+        else
+        {
+            if (!PlcPinSchema.IsBooleanFlowOutputPin(tailNode.Kind, tailPin))
+                return false;
+
+            effectiveTailId = tailNode.Id;
+            effectiveTailPin = tailPin;
+        }
+
+        if (effectiveTailId.Equals(nodeA.Id, StringComparison.OrdinalIgnoreCase) ||
+            effectiveTailId.Equals(nodeB.Id, StringComparison.OrdinalIgnoreCase) ||
+            tailNode.Id.Equals(nodeA.Id, StringComparison.OrdinalIgnoreCase) ||
+            tailNode.Id.Equals(nodeB.Id, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // Kiểm tra tính không chu trình trên bản sao xem trước TRƯỚC khi thay đổi đồ thị thật
+        var preview = graph.Clone();
+        if (stubToRemove is not null)
+        {
+            preview.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase));
+            preview.Nodes.RemoveAll(n => n.Id.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var pConn = preview.Connections.FirstOrDefault(c => c.Id.Equals(connectionId, StringComparison.OrdinalIgnoreCase));
+        if (pConn is null) return false;
+
+        if (nodeB.Kind == LadderElementKind.BranchJunction)
+        {
+            preview.AddConnection(effectiveTailId, effectiveTailPin, nodeB.Id, PlcPinNames.In);
+        }
+        else
+        {
+            preview.Connections.Remove(pConn);
+            var pJunction = new LadderGraphNode
+            {
+                Kind = LadderElementKind.BranchJunction,
+                LayoutColumn = nodeA.LayoutColumn + 1,
+                LayoutRow = nodeA.LayoutRow
+            };
+            preview.Nodes.Add(pJunction);
+            preview.AddConnection(pConn.FromNodeId, pConn.FromPin, pJunction.Id, PlcPinNames.In);
+            preview.AddConnection(effectiveTailId, effectiveTailPin, pJunction.Id, PlcPinNames.In);
+            preview.AddConnection(pJunction.Id, PlcPinNames.Out, pConn.ToNodeId, pConn.ToPin);
+        }
+
+        if (!preview.TryTopologicalSort(out _, out _))
+            return false;
+
+        // Hợp lệ: áp dụng thay đổi vào đồ thị thật
+        if (stubToRemove is not null)
+        {
+            graph.Connections.RemoveAll(c =>
+                c.ToNodeId.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase) ||
+                c.FromNodeId.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase));
+            graph.Nodes.RemoveAll(n => n.Id.Equals(stubToRemove, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (nodeB.Kind == LadderElementKind.BranchJunction)
+        {
+            ConnectPins(network, effectiveTailId, effectiveTailPin, nodeB.Id, PlcPinNames.In);
+        }
+        else
+        {
+            string origFromId = conn.FromNodeId;
+            string origFromPin = conn.FromPin;
+            string origToId = conn.ToNodeId;
+            string origToPin = conn.ToPin;
+
+            graph.Connections.Remove(conn);
+
+            var effTailNode = graph.FindNode(effectiveTailId);
+            var junction = new LadderGraphNode
+            {
+                Kind = LadderElementKind.BranchJunction,
+                LayoutColumn = Math.Max(nodeA.LayoutColumn + 1, (effTailNode?.LayoutColumn ?? nodeA.LayoutColumn) + 1),
+                LayoutRow = nodeA.LayoutRow
+            };
+            graph.Nodes.Add(junction);
+
+            ConnectPins(network, origFromId, origFromPin, junction.Id, PlcPinNames.In);
+            ConnectPins(network, effectiveTailId, effectiveTailPin, junction.Id, PlcPinNames.In);
+            ConnectPins(network, junction.Id, PlcPinNames.Out, origToId, origToPin);
+        }
+
+        graph.IncrementStructureVersion();
+        return true;
     }
 
     /// <summary>

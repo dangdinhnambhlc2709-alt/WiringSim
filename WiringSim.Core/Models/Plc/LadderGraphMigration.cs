@@ -63,17 +63,21 @@ public static class LadderGraphMigration
         };
 
         AppendBranchToGraph(mainBranch, graph, railSources, startCol: 0, startRow: 0, ref nextRow, usedIds, hasFollowingNodes: false);
+        for (int i = 0; i < graph.Connections.Count; i++)
+            graph.Connections[i].Id = $"mc_{i + 1}";
         return graph;
     }
 
     private static string AllocateUniqueNodeId(string? preferredId, HashSet<string> usedIds)
     {
-        string candidate = string.IsNullOrWhiteSpace(preferredId)
-            ? Guid.NewGuid().ToString("N")[..8]
+        string baseId = string.IsNullOrWhiteSpace(preferredId)
+            ? $"mn_{usedIds.Count + 1}"
             : preferredId.Trim();
 
+        string candidate = baseId;
+        int suffix = 1;
         while (!usedIds.Add(candidate))
-            candidate = Guid.NewGuid().ToString("N")[..8];
+            candidate = $"{baseId}_{suffix++}";
 
         return candidate;
     }
@@ -94,6 +98,8 @@ public static class LadderGraphMigration
         for (int nodeIdx = 0; nodeIdx < branch.Nodes.Count; nodeIdx++)
         {
             var legacyNode = branch.Nodes[nodeIdx];
+            if (legacyNode.Kind == LadderElementKind.OpenBranchStub)
+                continue;
             bool nodeHasFollowing = hasFollowingNodes || (nodeIdx < branch.Nodes.Count - 1);
 
             if (legacyNode.Kind == LadderElementKind.ParallelBlock)
@@ -237,7 +243,8 @@ public static class LadderGraphMigration
             case LadderElementKind.StopCpu:
             case LadderElementKind.EmptyBox:
             case LadderElementKind.BranchJunction:
-                g.Operand = legacy.Address ?? string.Empty;
+            case LadderElementKind.OpenBranchStub:
+                g.Operand = legacy.Kind == LadderElementKind.OpenBranchStub ? string.Empty : (legacy.Address ?? string.Empty);
                 break;
 
             case LadderElementKind.EdgePositive:
@@ -647,6 +654,9 @@ public static class LadderGraphMigration
 
         switch (g.Kind)
         {
+            case LadderElementKind.BranchJunction:
+            case LadderElementKind.OpenBranchStub:
+                break;
             case LadderElementKind.EdgePositive:
             case LadderElementKind.EdgeNegative:
             case LadderElementKind.CoilEdgePositive:

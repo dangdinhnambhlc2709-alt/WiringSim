@@ -444,7 +444,10 @@ public enum LadderElementKind
     // Nhóm 13: Communication instructions (Modbus RTU / TCP)
     ModbusCommLoad = 210,
     ModbusMaster = 211,
-    ModbusTcpClient = 212
+    ModbusTcpClient = 212,
+
+    // Nút nhánh rỗng (Open Branch Stub ») đặt ở cuối cùng để bảo toàn giá trị số của mọi phần tử hiện có
+    OpenBranchStub = 213
 }
 
 public enum PlcBlockKind

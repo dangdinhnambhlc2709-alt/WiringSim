@@ -168,6 +168,14 @@ public static partial class PlcProgramCompiler
 
         foreach (var conn in graph.Connections)
         {
+            if (nodeMap.TryGetValue(conn.ToNodeId, out var targetCheck) &&
+                targetCheck.Kind == LadderElementKind.OpenBranchStub &&
+                conn.ToPin.Equals(PlcPinNames.In, StringComparison.OrdinalIgnoreCase))
+            {
+                // Bỏ qua cạnh đi vào IN của nút nhánh rỗng OpenBranchStub khi biên dịch
+                continue;
+            }
+
             bool fromRail = conn.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase);
             if (!fromRail)
             {
@@ -176,6 +184,8 @@ public static partial class PlcProgramCompiler
                     AddErr(null, $"NW{netNum}: Connection '{conn.Id}' references missing source node '{conn.FromNodeId}'.");
                     continue;
                 }
+                if (fromNode.Kind == LadderElementKind.OpenBranchStub)
+                    continue;
                 if (!PlcPinSchema.IsBooleanFlowOutputPin(fromNode.Kind, conn.FromPin))
                 {
                     AddErr(fromNode.Id, $"NW{netNum}: Pin '{conn.FromPin}' on {fromNode.Kind} is not a valid BooleanFlow output pin.");
@@ -206,6 +216,13 @@ public static partial class PlcProgramCompiler
         {
             var inc = incomingByNode[node.Id];
             var outc = outgoingByNode[node.Id];
+
+            if (node.Kind == LadderElementKind.OpenBranchStub)
+            {
+                hasConditionBefore[node.Id] = false;
+                branchTerminatedByOutput[node.Id] = false;
+                continue;
+            }
 
             if (node.Kind == LadderElementKind.BranchJunction)
             {
@@ -329,7 +346,14 @@ public static partial class PlcProgramCompiler
         foreach (var node in sorted)
         {
             if (outgoingByNode[node.Id].Count > 0) continue;
-            if (node.Kind == LadderElementKind.EmptyBox) continue;
+            if (node.Kind is LadderElementKind.EmptyBox or LadderElementKind.OpenBranchStub) continue;
+
+            if (node.Kind == LadderElementKind.OpenBranchStub)
+            {
+                hasConditionBefore[node.Id] = false;
+                branchTerminatedByOutput[node.Id] = false;
+                continue;
+            }
 
             if (node.Kind == LadderElementKind.BranchJunction)
             {
@@ -347,7 +371,7 @@ public static partial class PlcProgramCompiler
 
     private static bool ProducesConditionalRlo(LadderGraphNode node)
     {
-        if (node.Kind is LadderElementKind.BranchJunction or LadderElementKind.Label or LadderElementKind.EmptyBox)
+        if (node.Kind is LadderElementKind.BranchJunction or LadderElementKind.OpenBranchStub or LadderElementKind.Label or LadderElementKind.EmptyBox)
             return false;
 
         if (!node.IsOutputOrAction)

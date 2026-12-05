@@ -12,6 +12,7 @@ using WiringSim.Avalonia.Controls;
 using WiringSim.Avalonia.Helpers;
 using WiringSim.Avalonia.Services;
 using WiringSim.Core.Services;
+using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
@@ -77,6 +78,7 @@ public partial class PlcLadderView : UserControl
     private sealed record MobileNetworkCardVisual(int NetIdx, Border Card, Button Badge);
     private sealed record MobileWireVisual(int NetIdx, string ConnId, Polyline Poly, Border CursorDot);
     private sealed record MobileInlineVisual(int NetIdx, LadderGraphNode Node, Border GlyphBorder, Button EditChip);
+    private sealed record MobileStubVisual(int NetIdx, LadderGraphNode Node, Border SelBox, Line LeadLine);
     private sealed record MobileBoxVisual(int NetIdx, LadderGraphNode Node, string PrimaryOutPin, Rectangle BoxRect);
     private sealed record MobileBoolPinVisual(int NetIdx, string NodeId, string PinName, Border PortBtn);
 
@@ -84,10 +86,48 @@ public partial class PlcLadderView : UserControl
     private readonly List<MobileNetworkCardVisual> _networkCardVisuals = new();
     private readonly List<MobileWireVisual> _wireVisuals = new();
     private readonly List<MobileInlineVisual> _inlineNodeVisuals = new();
+    private readonly List<MobileStubVisual> _stubNodeVisuals = new();
     private readonly List<MobileBoxVisual> _boxNodeVisuals = new();
     private readonly List<MobileBoolPinVisual> _boolPinVisuals = new();
     private readonly Dictionary<int, TextBlock> _tagLiveTextBlocks = new();
     private bool _isRebuildingUi;
+
+    // Phiên kéo thả tự do từ nút » để đóng nhánh trên cảm ứng/chuột (Zero-GC trong lúc di chuyển 60-120 FPS)
+    private const double DragCloseThresholdPx = 4.0;
+    private const double DragCloseHitRadiusPx = 18.0;
+    private readonly List<CloseTarget> _dragCloseTargets = new(32);
+    private readonly SimPoint[] _dragPreviewPoints4 = new SimPoint[4];
+    private MobileDragCloseSession? _dragCloseSession;
+
+    private sealed class MobileDragCloseSession
+    {
+        public required int NetIdx { get; init; }
+        public required LadderNetwork Net { get; init; }
+        public required LadderNetworkGraph Graph { get; init; }
+        public required LadderNetworkLayout Layout { get; init; }
+        public required Canvas Canvas { get; init; }
+        public required MobileTiaPalette Palette { get; init; }
+        public required string TailNodeId { get; init; }
+        public required string TailPin { get; init; }
+        public required bool IsStub { get; init; }
+        public LadderGraphNode? StubNode { get; init; }
+        public required SimPoint AnchorPoint { get; init; }
+        public required Point StartCanvasPoint { get; init; }
+        public required Control CaptureControl { get; init; }
+        public required IPointer Pointer { get; init; }
+
+        public bool IsDragging;
+        public bool HasHoverCandidate;
+        public CloseTarget HoveredTarget;
+        public bool HoverOk;
+
+        public Polyline? PreviewLine;
+        public Ellipse? TargetGlowRing;
+        public Ellipse? TargetGlowDot;
+        public Border? ForbiddenBadge;
+        public IBrush? PreviewBlueBrush;
+        public IBrush? PreviewGreenBrush;
+    }
 
     // Modal chỉnh sửa Node & Pin động
     private LadderGraphNode? _editingGraphNode;
@@ -125,10 +165,34 @@ public partial class PlcLadderView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        CancelDragCloseSession();
         base.OnDetachedFromVisualTree(e);
         LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
         ThemeManager.ThemeChanged -= OnThemeChanged;
         SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (_dragCloseSession is not null)
+            {
+                CancelDragCloseSession();
+                e.Handled = true;
+                return;
+            }
+            if (_closingBranchSource is not null)
+            {
+                _closingBranchSource = null;
+                CloseBranchBanner.IsVisible = false;
+                RebuildNetworksUi();
+                UpdateSelectionStatusBar();
+                e.Handled = true;
+                return;
+            }
+        }
+        base.OnKeyDown(e);
     }
 
     private static MobileTiaPalette GetPalette()
@@ -568,24 +632,32 @@ public partial class PlcLadderView : UserControl
         {
             created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, rightPin.NodeId, rightPin.PinName);
         }
-        // 4. Đang chọn một phần tử -> nối tiếp phía sau phần tử đó (hoặc sau Power Rail nếu rỗng)
+        // 4. Đang chọn một phần tử -> chèn trước OpenBranchStub hoặc nối tiếp phía sau phần tử đó
         else if (_selectedGraphNode is not null && graph.FindNode(_selectedGraphNode.Id) is not null)
         {
-            string outPin = PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind);
-            var existingOut = graph.GetOutgoingConnections(_selectedGraphNode.Id, outPin).FirstOrDefault();
-            if (existingOut is not null && !PlcInstructionCatalog.IsOutputOrAction(_selectedGraphNode.Kind))
+            if (_selectedGraphNode.Kind == LadderElementKind.OpenBranchStub)
             {
                 var newNode = LadderGraphEditorService.CreateNode(prog, kind);
-                created = LadderGraphEditorService.InsertNodeOnConnection(net, existingOut.Id, newNode);
+                created = LadderGraphEditorService.InsertNodeBeforeStub(net, _selectedGraphNode.Id, newNode);
             }
             else
             {
-                created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, _selectedGraphNode.Id, outPin);
+                string outPin = PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind);
+                var existingOut = graph.GetOutgoingConnections(_selectedGraphNode.Id, outPin).FirstOrDefault();
+                if (existingOut is not null && !PlcInstructionCatalog.IsOutputOrAction(_selectedGraphNode.Kind))
+                {
+                    var newNode = LadderGraphEditorService.CreateNode(prog, kind);
+                    created = LadderGraphEditorService.InsertNodeOnConnection(net, existingOut.Id, newNode);
+                }
+                else
+                {
+                    created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, _selectedGraphNode.Id, outPin);
+                }
             }
         }
         else
         {
-            var lastNode = graph.Nodes.LastOrDefault(n => n.Kind != LadderElementKind.BranchJunction);
+            var lastNode = graph.Nodes.LastOrDefault(n => n.Kind is not (LadderElementKind.BranchJunction or LadderElementKind.OpenBranchStub));
             if (lastNode is not null && !PlcInstructionCatalog.IsOutputOrAction(lastNode.Kind))
                 created = LadderGraphEditorService.AddSeriesNode(net, prog, kind, lastNode.Id, PlcPinSchema.GetPrimaryFlowOutputPin(lastNode.Kind));
             else
@@ -616,39 +688,32 @@ public partial class PlcLadderView : UserControl
         _closingBranchSource = null;
         CloseBranchBanner.IsVisible = false;
 
-        LadderGraphNode? newBranchNode = null;
-        if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
+        LadderGraphNode stub;
+        if (_selectedPinTarget is { } pt)
         {
-            var conn = graph.Connections.FirstOrDefault(c => c.Id == _selectedConnectionId);
-            if (conn is not null)
-                newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, conn.FromNodeId, conn.FromPin);
-        }
-        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Right } rp)
-        {
-            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, rp.NodeId, rp.PinName);
-        }
-        else if (_selectedPinTarget is { Side: LadderPinVisualSide.Left } lp)
-        {
-            var inc = graph.GetIncomingConnections(lp.NodeId, lp.PinName).FirstOrDefault();
-            string srcId = inc?.FromNodeId ?? LadderNetworkGraph.PowerRailNodeId;
-            string srcPin = inc?.FromPin ?? PlcPinNames.Out;
-            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, srcId, srcPin);
-        }
-        else if (_selectedGraphNode is not null && graph.FindNode(_selectedGraphNode.Id) is not null)
-        {
-            var branchContact = LadderGraphEditorService.CreateNode(prog, LadderElementKind.ContactNO);
-            newBranchNode = LadderGraphEditorService.OpenParallelBranchFromSourceOf(net, _selectedGraphNode.Id, null, branchContact);
+            if (pt.NodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+            {
+                stub = LadderGraphEditorService.OpenEmptyBranchAfterPin(net, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out);
+            }
+            else if (pt.Side == LadderPinVisualSide.Right &&
+                     graph.FindNode(pt.NodeId) is { } outOwner &&
+                     PlcPinSchema.IsBooleanFlowOutputPin(outOwner.Kind, pt.PinName))
+            {
+                stub = LadderGraphEditorService.OpenEmptyBranchAfterPin(net, pt.NodeId, pt.PinName);
+            }
+            else
+            {
+                var inc = graph.GetIncomingConnections(pt.NodeId, pt.PinName).FirstOrDefault();
+                stub = LadderGraphEditorService.OpenEmptyBranchFromSourceOf(net, pt.NodeId, inc?.Id);
+            }
         }
         else
         {
-            newBranchNode = LadderGraphEditorService.AddSeriesNode(net, prog, LadderElementKind.ContactNO, LadderNetworkGraph.PowerRailNodeId, PlcPinNames.Out);
+            stub = LadderGraphEditorService.OpenEmptyBranchFromSourceOf(net, _selectedGraphNode?.Id, _selectedConnectionId);
         }
 
-        if (newBranchNode is not null)
-        {
-            ClearGraphSubSelection();
-            _selectedGraphNode = newBranchNode;
-        }
+        ClearGraphSubSelection();
+        _selectedGraphNode = stub;
 
         NotifyModified();
         RebuildNetworksUi();
@@ -672,6 +737,14 @@ public partial class PlcLadderView : UserControl
         _selectedNetworkIndex = Math.Clamp(_selectedNetworkIndex, 0, prog.Networks.Count - 1);
         var net = prog.Networks[_selectedNetworkIndex];
         var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+
+        if (_selectedGraphNode is { Kind: LadderElementKind.OpenBranchStub } selectedStub &&
+            graph.FindNode(selectedStub.Id) is not null)
+        {
+            BeginCloseBranchTargeting(_selectedNetworkIndex, selectedStub.Id, PlcPinNames.Out);
+            return;
+        }
+
         var layout = GetOrComputeMobileLayout(graph, Math.Max(540, Bounds.Width - 44));
 
         LadderOpenBranchAnchor? anchor = null;
@@ -679,15 +752,22 @@ public partial class PlcLadderView : UserControl
             anchor = layout.OpenBranches.FirstOrDefault(a => a.TailNodeId == _selectedGraphNode.Id);
         anchor ??= layout.OpenBranches.FirstOrDefault();
 
-        if (anchor is null)
+        if (anchor is not null)
         {
-            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
-                ? "Không có nhánh hở nào cần đóng trong Network hiện tại."
-                : "No open branch found to close in the selected network.";
+            BeginCloseBranchTargeting(_selectedNetworkIndex, anchor.TailNodeId, anchor.TailPin);
             return;
         }
 
-        BeginCloseBranchTargeting(_selectedNetworkIndex, anchor.TailNodeId, anchor.TailPin);
+        var firstStub = graph.Nodes.FirstOrDefault(n => n.Kind == LadderElementKind.OpenBranchStub);
+        if (firstStub is not null)
+        {
+            BeginCloseBranchTargeting(_selectedNetworkIndex, firstStub.Id, PlcPinNames.Out);
+            return;
+        }
+
+        TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
+            ? "Không có nhánh hở nào cần đóng trong Network hiện tại."
+            : "No open branch found to close in the selected network.";
     }
 
     private void BeginCloseBranchTargeting(int netIdx, string tailNodeId, string tailPin)
@@ -713,25 +793,89 @@ public partial class PlcLadderView : UserControl
         if (src.NetIndex != netIdx) return;
 
         var net = _plc.DraftProgram.Networks[netIdx];
-        PushUndoSnapshot();
-        bool ok = true;
-        try
+        var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+        var target = new CloseTarget(
+            isAfterOutputPin ? CloseTargetKind.AfterOutputPin : CloseTargetKind.InputPin,
+            targetNodeId,
+            targetPin,
+            null,
+            default);
+        var check = LadderBranchCloseService.Validate(graph, src.TailNodeId, src.TailPin, in target);
+
+        bool ok = false;
+        if (check.IsValid)
         {
-            if (isAfterOutputPin)
-                LadderGraphEditorService.CloseOpenBranchAfterOutputPin(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
-            else
-                LadderGraphEditorService.ConnectPins(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
-        }
-        catch (InvalidOperationException)
-        {
-            ok = false;
+            PushUndoSnapshot();
+            try
+            {
+                var tailNode = graph.FindNode(src.TailNodeId);
+                if (tailNode is { Kind: LadderElementKind.OpenBranchStub })
+                {
+                    ok = LadderGraphEditorService.CloseEmptyBranch(net, src.TailNodeId, targetNodeId, targetPin, isAfterOutputPin);
+                }
+                else if (isAfterOutputPin)
+                {
+                    LadderGraphEditorService.CloseOpenBranchAfterOutputPin(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
+                    ok = true;
+                }
+                else
+                {
+                    LadderGraphEditorService.ConnectPins(net, src.TailNodeId, src.TailPin, targetNodeId, targetPin);
+                    ok = true;
+                }
+
+                if (ok)
+                    graph.IncrementStructureVersion();
+            }
+            catch (InvalidOperationException)
+            {
+                ok = false;
+            }
         }
 
+        FinishCloseBranchTarget(graph, src.TailNodeId, targetNodeId, ok);
+    }
+
+    private void CompleteCloseBranchTargetCore(int netIdx, in CloseTarget target)
+    {
+        if (_plc is null || _closingBranchSource is not { } src) return;
+        if (src.NetIndex != netIdx) return;
+
+        var net = _plc.DraftProgram.Networks[netIdx];
+        var graph = LadderGraphEditorService.EnsureEditableGraph(net);
+        var check = LadderBranchCloseService.Validate(graph, src.TailNodeId, src.TailPin, in target);
+
+        bool ok = false;
+        if (check.IsValid)
+        {
+            PushUndoSnapshot();
+            try
+            {
+                ok = LadderBranchCloseService.ApplyClose(net, src.TailNodeId, src.TailPin, in target);
+                if (ok)
+                    graph.IncrementStructureVersion();
+            }
+            catch (InvalidOperationException)
+            {
+                ok = false;
+            }
+        }
+
+        FinishCloseBranchTarget(graph, src.TailNodeId, target.TargetNodeId, ok);
+    }
+
+    private void FinishCloseBranchTarget(LadderNetworkGraph graph, string tailNodeId, string targetNodeId, bool ok)
+    {
         _closingBranchSource = null;
         CloseBranchBanner.IsVisible = false;
 
         if (ok)
         {
+            if (_selectedGraphNode is { Kind: LadderElementKind.OpenBranchStub } &&
+                _selectedGraphNode.Id.Equals(tailNodeId, StringComparison.OrdinalIgnoreCase))
+            {
+                _selectedGraphNode = graph.FindNode(targetNodeId);
+            }
             NotifyModified();
             RebuildNetworksUi();
             TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
@@ -756,9 +900,14 @@ public partial class PlcLadderView : UserControl
         if (_selectedGraphNode is not null)
         {
             PushUndoSnapshot();
-            LadderGraphEditorService.RemoveNode(net, _selectedGraphNode.Id);
+            if (_selectedGraphNode.Kind == LadderElementKind.OpenBranchStub)
+                LadderGraphEditorService.RemoveEmptyStub(net, _selectedGraphNode.Id);
+            else
+                LadderGraphEditorService.RemoveNode(net, _selectedGraphNode.Id);
             ClearGraphSubSelection();
-            _selectedGraphNode = net.ResolveEffectiveGraph().Nodes.LastOrDefault();
+            _closingBranchSource = null;
+            CloseBranchBanner.IsVisible = false;
+            _selectedGraphNode = net.ResolveEffectiveGraph().Nodes.LastOrDefault(n => n.Kind != LadderElementKind.BranchJunction);
             NotifyModified();
             RebuildNetworksUi();
             UpdateSelectionStatusBar();
@@ -843,6 +992,16 @@ public partial class PlcLadderView : UserControl
             iv.EditChip.IsVisible = isSel;
         }
 
+        foreach (var sv in _stubNodeVisuals)
+        {
+            bool isSel = _selectedGraphNode?.Id == sv.Node.Id && _selectedNetworkIndex == sv.NetIdx;
+            bool pIn = isOnline && _plc.Runtime.LiveNodePowerIn.TryGetValue(sv.Node.Id, out bool pi) && pi;
+            sv.SelBox.Background = isSel ? inlineSelBg : Brushes.Transparent;
+            sv.SelBox.BorderBrush = isSel ? selBlue : Brushes.Transparent;
+            sv.SelBox.BorderThickness = new Thickness(isSel ? 1.8 : 0);
+            sv.LeadLine.Stroke = isSel ? selBlue : (isOnline ? (pIn ? wireOnlineTrue : wireOnlineFalse) : wireOffline);
+        }
+
         foreach (var bv in _boxNodeVisuals)
         {
             bool isSel = _selectedGraphNode?.Id == bv.Node.Id && _selectedNetworkIndex == bv.NetIdx;
@@ -880,11 +1039,13 @@ public partial class PlcLadderView : UserControl
 
     private void RebuildNetworksUiCore()
     {
+        CancelDragCloseSession();
         NetworksHost.Children.Clear();
         _liveOnlineUpdaters.Clear();
         _networkCardVisuals.Clear();
         _wireVisuals.Clear();
         _inlineNodeVisuals.Clear();
+        _stubNodeVisuals.Clear();
         _boxNodeVisuals.Clear();
         _boolPinVisuals.Clear();
         if (_plc is null) return;
@@ -1209,9 +1370,25 @@ public partial class PlcLadderView : UserControl
                 Stroke = Brushes.Transparent,
                 Cursor = new Cursor(StandardCursorType.Hand)
             };
+            var capturedWire = wire;
             hitPoly.PointerPressed += (_, e) =>
             {
                 e.Handled = true;
+                if (_closingBranchSource is { } closing && closing.NetIndex == netIdx)
+                {
+                    if (!capturedWire.Connection.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var wireTarget = new CloseTarget(
+                            CloseTargetKind.WireSplit,
+                            capturedWire.Connection.ToNodeId,
+                            capturedWire.Connection.ToPin,
+                            capturedWire.Connection.Id,
+                            capturedWire.MidPoint);
+                        CompleteCloseBranchTargetCore(netIdx, in wireTarget);
+                    }
+                    return;
+                }
+
                 _selectedNetworkIndex = netIdx;
                 ClearGraphSubSelection();
                 _selectedConnectionId = connId;
@@ -1255,10 +1432,16 @@ public partial class PlcLadderView : UserControl
             });
         }
 
-        // 3. Các nút (BranchJunction, Contact/Coil, FunctionBox)
+        // 3. Các nút (OpenBranchStub, BranchJunction, Contact/Coil, FunctionBox)
         bool isClosingThisNet = _closingBranchSource is { } cbs && cbs.NetIndex == netIdx;
         foreach (var nl in layout.Nodes)
         {
+            if (nl.Node.Kind == LadderElementKind.OpenBranchStub)
+            {
+                RenderStubNode(canvas, netIdx, net, graph, layout, nl, isOnline, pal);
+                continue;
+            }
+
             if (nl.IsJunction || nl.Node.Kind == LadderElementKind.BranchJunction)
             {
                 RenderJunctionNode(canvas, nl, isOnline, pal);
@@ -1271,7 +1454,7 @@ public partial class PlcLadderView : UserControl
                 RenderInlineNode(canvas, netIdx, nl, isOnline, isClosingThisNet, pal);
         }
 
-        // 4. Biểu tượng mũi tên xanh Đóng nhánh (») ở cuối nhánh hở (giống Ảnh 5 & 6 TIA Portal)
+        // 4. Biểu tượng mũi tên xanh Đóng nhánh (») ở cuối nhánh hở — chạm đơn 2 bước hoặc kéo thả tự do >= 4px
         foreach (var anchor in layout.OpenBranches)
         {
             var stub = new Line
@@ -1284,39 +1467,593 @@ public partial class PlcLadderView : UserControl
             canvas.Children.Add(stub);
 
             bool isThisSrc = _closingBranchSource is { } c && c.NetIndex == netIdx && c.TailNodeId == anchor.TailNodeId;
-            var closeBtn = new Button
+            var closeHandle = CreateCloseBranchArrowVisual(isThisSrc);
+            Canvas.SetLeft(closeHandle, anchor.X - 2);
+            Canvas.SetTop(closeHandle, anchor.Y - 12);
+            AttachDragCloseBehavior(
+                closeHandle, canvas, netIdx, net, graph, layout,
+                anchor.TailNodeId, anchor.TailPin,
+                new SimPoint(anchor.X + 10.0, anchor.Y),
+                isStub: false, stubNode: null, pal);
+            canvas.Children.Add(closeHandle);
+        }
+    }
+
+    private void RenderStubNode(
+        Canvas canvas,
+        int netIdx,
+        LadderNetwork net,
+        LadderNetworkGraph graph,
+        LadderNetworkLayout layout,
+        LadderNodeLayout nl,
+        bool isOnline,
+        MobileTiaPalette pal)
+    {
+        if (_plc is null) return;
+        var node = nl.Node;
+        bool isSelected = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+        bool isThisSrc = _closingBranchSource is { } c && c.NetIndex == netIdx && c.TailNodeId == node.Id;
+        bool pIn = isOnline && _plc.Runtime.LiveNodePowerIn.TryGetValue(node.Id, out bool vi) && vi;
+
+        const double leadLen = 18.0;
+        double wireY = nl.PrimaryFlowY;
+
+        // Khung chọn cảm ứng cho nhánh rỗng
+        var selBox = new Border
+        {
+            Width = leadLen + 30.0,
+            Height = 32.0,
+            CornerRadius = new CornerRadius(5),
+            Background = isSelected ? ComponentRenderer.CreateSolid(pal.IsLight ? "#DBEAFE" : "#1E3A8A") : Brushes.Transparent,
+            BorderBrush = isSelected ? ComponentRenderer.CreateSolid(pal.SelectionBlue) : Brushes.Transparent,
+            BorderThickness = new Thickness(isSelected ? 1.8 : 0),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        Canvas.SetLeft(selBox, nl.X - 3.0);
+        Canvas.SetTop(selBox, wireY - 16.0);
+        selBox.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            _selectedNetworkIndex = netIdx;
+            ClearGraphSubSelection();
+            _selectedGraphNode = node;
+            UpdateGraphSelectionInPlace();
+            UpdateSelectionStatusBar();
+        };
+        canvas.Children.Add(selBox);
+
+        // Đoạn dây ngắn 18px nối tới nút mũi tên »
+        var leadLine = new Line
+        {
+            StartPoint = new Point(nl.X, wireY),
+            EndPoint = new Point(nl.X + leadLen, wireY),
+            StrokeThickness = 2.0,
+            Stroke = ComponentRenderer.CreateSolid(
+                isSelected ? pal.SelectionBlue : (isOnline ? (pIn ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline)),
+            IsHitTestVisible = false
+        };
+        canvas.Children.Add(leadLine);
+        _stubNodeVisuals.Add(new MobileStubVisual(netIdx, node, selBox, leadLine));
+
+        _liveOnlineUpdaters.Add(on =>
+        {
+            if (_plc is null) return;
+            bool selNow = _selectedGraphNode?.Id == node.Id && _selectedNetworkIndex == netIdx;
+            if (selNow) return;
+            bool inNow = on && _plc.Runtime.LiveNodePowerIn.TryGetValue(node.Id, out bool pi) && pi;
+            leadLine.Stroke = ComponentRenderer.CreateSolid(on ? (inNow ? pal.WireOnlineTrue : pal.WireOnlineFalse) : pal.WireOffline);
+        });
+
+        // Nút mũi tên » (24x24 px chuẩn chạm cảm ứng) — chạm để chọn / đóng 2 bước hoặc kéo >= 4px để đóng nhánh trực tiếp
+        var arrowHandle = CreateCloseBranchArrowVisual(isThisSrc);
+        Canvas.SetLeft(arrowHandle, nl.X + leadLen);
+        Canvas.SetTop(arrowHandle, wireY - 12.0);
+        AttachDragCloseBehavior(
+            arrowHandle, canvas, netIdx, net, graph, layout,
+            node.Id, PlcPinNames.Out,
+            new SimPoint(nl.X + leadLen + 12.0, wireY),
+            isStub: true, stubNode: node, pal);
+        canvas.Children.Add(arrowHandle);
+    }
+
+    private static Border CreateCloseBranchArrowVisual(bool isActiveClosing)
+    {
+        return new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(4),
+            Background = ComponentRenderer.CreateSolid(isActiveClosing ? "#F59E0B" : "#1D4ED8"),
+            BorderBrush = ComponentRenderer.CreateSolid(isActiveClosing ? "#FEF08A" : "#93C5FD"),
+            BorderThickness = new Thickness(isActiveClosing ? 1.8 : 1.0),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Child = new TextBlock
             {
-                Content = "»",
-                Width = 24,
-                Height = 24,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(4),
-                FontSize = 13,
+                Text = "»",
+                FontSize = 14,
                 FontWeight = FontWeight.Bold,
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid(isThisSrc ? "#F59E0B" : "#1D4ED8"),
                 Foreground = Brushes.White,
-                BorderBrush = ComponentRenderer.CreateSolid("#93C5FD"),
-                BorderThickness = new Thickness(1)
-            };
-            closeBtn.Click += (_, _) =>
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, -1, 0, 0),
+                IsHitTestVisible = false
+            }
+        };
+    }
+
+    private void AttachDragCloseBehavior(
+        Border arrowHandle,
+        Canvas canvas,
+        int netIdx,
+        LadderNetwork net,
+        LadderNetworkGraph graph,
+        LadderNetworkLayout layout,
+        string tailNodeId,
+        string tailPin,
+        SimPoint anchorPoint,
+        bool isStub,
+        LadderGraphNode? stubNode,
+        MobileTiaPalette pal)
+    {
+        arrowHandle.PointerPressed += (_, e) =>
+        {
+            var pointInfo = e.GetCurrentPoint(canvas);
+            if (e.Pointer.Type == PointerType.Mouse && !pointInfo.Properties.IsLeftButtonPressed)
+                return;
+
+            e.Handled = true;
+            CancelDragCloseSession();
+
+            _dragCloseSession = new MobileDragCloseSession
             {
-                if (isThisSrc)
+                NetIdx = netIdx,
+                Net = net,
+                Graph = graph,
+                Layout = layout,
+                Canvas = canvas,
+                Palette = pal,
+                TailNodeId = tailNodeId,
+                TailPin = tailPin,
+                IsStub = isStub,
+                StubNode = stubNode,
+                AnchorPoint = anchorPoint,
+                StartCanvasPoint = pointInfo.Position,
+                CaptureControl = arrowHandle,
+                Pointer = e.Pointer
+            };
+
+            e.Pointer.Capture(arrowHandle);
+        };
+
+        arrowHandle.PointerMoved += (_, e) =>
+        {
+            var s = _dragCloseSession;
+            if (s is null || !ReferenceEquals(s.CaptureControl, arrowHandle))
+                return;
+
+            e.Handled = true;
+            Point cur = e.GetPosition(s.Canvas);
+            double zoom = (s.Canvas.RenderTransform as ScaleTransform)?.ScaleX is > 0.2 and double zx ? zx : 1.0;
+
+            if (!s.IsDragging)
+            {
+                double dx = cur.X - s.StartCanvasPoint.X;
+                double dy = cur.Y - s.StartCanvasPoint.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy) * zoom;
+                if (dist < DragCloseThresholdPx)
+                    return;
+
+                BeginActiveDragCloseSession(s);
+            }
+
+            UpdateDragClosePreview(s, cur, zoom);
+        };
+
+        arrowHandle.PointerReleased += (_, e) =>
+        {
+            var s = _dragCloseSession;
+            if (s is null || !ReferenceEquals(s.CaptureControl, arrowHandle))
+                return;
+
+            e.Handled = true;
+            _dragCloseSession = null;
+            RemoveDragCloseOverlays(s);
+            if (ReferenceEquals(e.Pointer.Captured, arrowHandle))
+                e.Pointer.Capture(null);
+
+            if (!s.IsDragging)
+            {
+                // Chạm nhanh (< 4 px): chọn nhánh rỗng (nếu là stub) và bật/tắt chế độ chọn đích đóng nhánh 2 bước
+                bool wasThisSrc = _closingBranchSource is { } curClose &&
+                                  curClose.NetIndex == s.NetIdx &&
+                                  curClose.TailNodeId.Equals(s.TailNodeId, StringComparison.OrdinalIgnoreCase);
+
+                if (s.StubNode is not null)
+                {
+                    _selectedNetworkIndex = s.NetIdx;
+                    ClearGraphSubSelection();
+                    _selectedGraphNode = s.StubNode;
+                }
+
+                if (wasThisSrc)
                 {
                     _closingBranchSource = null;
                     CloseBranchBanner.IsVisible = false;
                     RebuildNetworksUi();
+                    UpdateSelectionStatusBar();
                 }
                 else
                 {
-                    BeginCloseBranchTargeting(netIdx, anchor.TailNodeId, anchor.TailPin);
+                    BeginCloseBranchTargeting(s.NetIdx, s.TailNodeId, s.TailPin);
                 }
-            };
-            Canvas.SetLeft(closeBtn, anchor.X - 2);
-            Canvas.SetTop(closeBtn, anchor.Y - 12);
-            canvas.Children.Add(closeBtn);
+                return;
+            }
+
+            // Nhả ngón tay / thả chuột sau khi kéo >= 4 px
+            if (s.HasHoverCandidate && s.HoverOk)
+            {
+                PushUndoSnapshot();
+                bool applied = false;
+                try
+                {
+                    applied = LadderBranchCloseService.ApplyClose(s.Net, s.TailNodeId, s.TailPin, in s.HoveredTarget);
+                    if (applied)
+                        s.Graph.IncrementStructureVersion();
+                }
+                catch (InvalidOperationException)
+                {
+                    applied = false;
+                }
+
+                if (applied)
+                {
+                    _closingBranchSource = null;
+                    CloseBranchBanner.IsVisible = false;
+                    if (s.IsStub && _selectedGraphNode?.Id == s.TailNodeId)
+                        _selectedGraphNode = s.Graph.FindNode(s.HoveredTarget.TargetNodeId);
+                    NotifyModified();
+                    RebuildNetworksUi();
+                    TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
+                        ? "[OK] Đã đóng nhánh song song thành công."
+                        : "[OK] Closed parallel branch.";
+                }
+            }
+        };
+
+        arrowHandle.PointerCaptureLost += (_, _) =>
+        {
+            if (_dragCloseSession is { } s && ReferenceEquals(s.CaptureControl, arrowHandle))
+                CancelDragCloseSession();
+        };
+    }
+
+    private void BeginActiveDragCloseSession(MobileDragCloseSession s)
+    {
+        s.IsDragging = true;
+
+        LadderBranchCloseService.CollectTargets(s.Graph, s.Layout, s.TailNodeId, s.TailPin, _dragCloseTargets);
+
+        s.PreviewBlueBrush = ComponentRenderer.CreateSolid(s.Palette.IsLight ? "#2563EB" : "#38BDF8");
+        s.PreviewGreenBrush = ComponentRenderer.CreateSolid("#22C55E");
+
+        var pts = new Points
+        {
+            new Point(s.AnchorPoint.X, s.AnchorPoint.Y),
+            new Point(s.AnchorPoint.X, s.AnchorPoint.Y),
+            new Point(s.AnchorPoint.X, s.AnchorPoint.Y),
+            new Point(s.AnchorPoint.X, s.AnchorPoint.Y)
+        };
+
+        s.PreviewLine = new Polyline
+        {
+            Points = pts,
+            Stroke = s.PreviewBlueBrush,
+            StrokeThickness = 2.6,
+            StrokeDashArray = DashedFalseArray,
+            StrokeJoin = PenLineJoin.Miter,
+            IsHitTestVisible = false,
+            ZIndex = 200
+        };
+        s.Canvas.Children.Add(s.PreviewLine);
+
+        s.TargetGlowRing = new Ellipse
+        {
+            Width = 22,
+            Height = 22,
+            Fill = ComponentRenderer.CreateSolid("#3322C55E"),
+            Stroke = s.PreviewGreenBrush,
+            StrokeThickness = 2.4,
+            IsHitTestVisible = false,
+            IsVisible = false,
+            ZIndex = 201
+        };
+        s.Canvas.Children.Add(s.TargetGlowRing);
+
+        s.TargetGlowDot = new Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Fill = s.PreviewGreenBrush,
+            IsHitTestVisible = false,
+            IsVisible = false,
+            ZIndex = 202
+        };
+        s.Canvas.Children.Add(s.TargetGlowDot);
+
+        s.ForbiddenBadge = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Background = ComponentRenderer.CreateSolid(s.Palette.IsLight ? "#EEFFFFFF" : "#EE0F172A"),
+            BorderBrush = ComponentRenderer.CreateSolid("#EF4444"),
+            BorderThickness = new Thickness(1.4),
+            IsHitTestVisible = false,
+            IsVisible = false,
+            ZIndex = 203,
+            Child = new TextBlock
+            {
+                Text = "⊘",
+                Foreground = ComponentRenderer.CreateSolid("#EF4444"),
+                FontSize = 15,
+                FontWeight = FontWeight.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, -1, 0, 0)
+            }
+        };
+        s.Canvas.Children.Add(s.ForbiddenBadge);
+    }
+
+    private void UpdateDragClosePreview(MobileDragCloseSession s, Point cur, double zoom)
+    {
+        if (s.PreviewLine is null || s.TargetGlowRing is null || s.TargetGlowDot is null || s.ForbiddenBadge is null)
+            return;
+
+        double hitRadius = DragCloseHitRadiusPx / zoom;
+        if (TryFindDragCloseCandidate(s.Layout, cur.X, cur.Y, hitRadius, out var candidate))
+        {
+            if (!s.HasHoverCandidate || !SameCloseTarget(in s.HoveredTarget, in candidate))
+            {
+                var check = LadderBranchCloseService.Validate(s.Graph, s.TailNodeId, s.TailPin, in candidate);
+                s.HasHoverCandidate = true;
+                s.HoveredTarget = candidate;
+                s.HoverOk = check.IsValid;
+            }
         }
+        else
+        {
+            s.HasHoverCandidate = false;
+            s.HoverOk = false;
+        }
+
+        SimPoint endPt = (s.HasHoverCandidate && s.HoverOk)
+            ? s.HoveredTarget.AnchorPoint
+            : new SimPoint(cur.X, cur.Y);
+
+        LadderBranchCloseService.BuildPreviewPoints(s.AnchorPoint, endPt, _dragPreviewPoints4);
+        var pts = s.PreviewLine.Points;
+        for (int i = 0; i < 4; i++)
+            pts[i] = new Point(_dragPreviewPoints4[i].X, _dragPreviewPoints4[i].Y);
+        s.PreviewLine.InvalidateVisual();
+
+        if (s.HasHoverCandidate && s.HoverOk)
+        {
+            s.PreviewLine.Stroke = s.PreviewGreenBrush;
+            s.PreviewLine.StrokeDashArray = null;
+
+            Canvas.SetLeft(s.TargetGlowRing, s.HoveredTarget.AnchorPoint.X - 11.0);
+            Canvas.SetTop(s.TargetGlowRing, s.HoveredTarget.AnchorPoint.Y - 11.0);
+            s.TargetGlowRing.IsVisible = true;
+
+            Canvas.SetLeft(s.TargetGlowDot, s.HoveredTarget.AnchorPoint.X - 5.0);
+            Canvas.SetTop(s.TargetGlowDot, s.HoveredTarget.AnchorPoint.Y - 5.0);
+            s.TargetGlowDot.IsVisible = true;
+
+            s.ForbiddenBadge.IsVisible = false;
+        }
+        else if (s.HasHoverCandidate)
+        {
+            s.PreviewLine.Stroke = s.PreviewBlueBrush;
+            s.PreviewLine.StrokeDashArray = DashedFalseArray;
+
+            s.TargetGlowRing.IsVisible = false;
+            s.TargetGlowDot.IsVisible = false;
+
+            Canvas.SetLeft(s.ForbiddenBadge, cur.X + 12.0);
+            Canvas.SetTop(s.ForbiddenBadge, cur.Y - 26.0);
+            s.ForbiddenBadge.IsVisible = true;
+        }
+        else
+        {
+            s.PreviewLine.Stroke = s.PreviewBlueBrush;
+            s.PreviewLine.StrokeDashArray = DashedFalseArray;
+
+            s.TargetGlowRing.IsVisible = false;
+            s.TargetGlowDot.IsVisible = false;
+            s.ForbiddenBadge.IsVisible = false;
+        }
+    }
+
+    private bool TryFindDragCloseCandidate(
+        LadderNetworkLayout layout,
+        double cursorX,
+        double cursorY,
+        double hitRadius,
+        out CloseTarget matched)
+    {
+        double hitRadiusSq = hitRadius * hitRadius;
+        double bestDistSq = double.MaxValue;
+        bool found = false;
+        matched = default;
+
+        // 1. Ưu tiên bắt dính các chân đích hợp lệ (InputPin / AfterOutputPin)
+        for (int i = 0; i < _dragCloseTargets.Count; i++)
+        {
+            var t = _dragCloseTargets[i];
+            if (t.Kind == CloseTargetKind.WireSplit)
+                continue;
+
+            double dx = t.AnchorPoint.X - cursorX;
+            double dy = t.AnchorPoint.Y - cursorY;
+            double dSq = dx * dx + dy * dy;
+            if (dSq <= hitRadiusSq && dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                matched = t;
+                found = true;
+            }
+        }
+        if (found)
+            return true;
+
+        // 2. Bắt dính điểm chia dây hợp lệ (WireSplit)
+        var wires = layout.Wires;
+        for (int i = 0; i < _dragCloseTargets.Count; i++)
+        {
+            var t = _dragCloseTargets[i];
+            if (t.Kind != CloseTargetKind.WireSplit)
+                continue;
+
+            double dx = t.AnchorPoint.X - cursorX;
+            double dy = t.AnchorPoint.Y - cursorY;
+            double dSq = dx * dx + dy * dy;
+
+            if (dSq > hitRadiusSq && !string.IsNullOrEmpty(t.ConnectionId))
+            {
+                for (int w = 0; w < wires.Count; w++)
+                {
+                    if (wires[w].Connection.Id.Equals(t.ConnectionId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        double segDistSq = DistanceToPolylineSegmentsSq(wires[w].Points, cursorX, cursorY);
+                        if (segDistSq < dSq) dSq = segDistSq;
+                        break;
+                    }
+                }
+            }
+
+            if (dSq <= hitRadiusSq && dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                matched = t;
+                found = true;
+            }
+        }
+        if (found)
+            return true;
+
+        // 3. Kiểm tra chân/dây không hợp lệ để hiện biểu tượng cấm ⊘ màu đỏ khi trỏ vào vùng cấm hoặc gây chu trình
+        var nodes = layout.Nodes;
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var nl = nodes[i];
+            if (nl.Node.Kind == LadderElementKind.OpenBranchStub)
+                continue;
+
+            var leftPins = nl.LeftPins;
+            for (int p = 0; p < leftPins.Count; p++)
+            {
+                var pin = leftPins[p];
+                if (pin.Category != PlcPinCategory.BooleanFlow) continue;
+                double dx = pin.AnchorX - cursorX;
+                double dy = pin.AnchorY - cursorY;
+                double dSq = dx * dx + dy * dy;
+                if (dSq <= hitRadiusSq && dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    matched = new CloseTarget(CloseTargetKind.InputPin, nl.Node.Id, pin.PinName, null, new SimPoint(pin.AnchorX, pin.AnchorY));
+                    found = true;
+                }
+            }
+
+            var rightPins = nl.RightPins;
+            for (int p = 0; p < rightPins.Count; p++)
+            {
+                var pin = rightPins[p];
+                if (pin.Category != PlcPinCategory.BooleanFlow) continue;
+                double dx = pin.AnchorX - cursorX;
+                double dy = pin.AnchorY - cursorY;
+                double dSq = dx * dx + dy * dy;
+                if (dSq <= hitRadiusSq && dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    matched = new CloseTarget(CloseTargetKind.AfterOutputPin, nl.Node.Id, pin.PinName, null, new SimPoint(pin.AnchorX, pin.AnchorY));
+                    found = true;
+                }
+            }
+        }
+        if (found)
+            return true;
+
+        for (int w = 0; w < wires.Count; w++)
+        {
+            var wire = wires[w];
+            double segDistSq = DistanceToPolylineSegmentsSq(wire.Points, cursorX, cursorY);
+            if (segDistSq <= hitRadiusSq && segDistSq < bestDistSq)
+            {
+                bestDistSq = segDistSq;
+                matched = new CloseTarget(
+                    CloseTargetKind.WireSplit,
+                    wire.Connection.ToNodeId,
+                    wire.Connection.ToPin,
+                    wire.Connection.Id,
+                    wire.MidPoint);
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    private static bool SameCloseTarget(in CloseTarget a, in CloseTarget b) =>
+        a.Kind == b.Kind &&
+        string.Equals(a.TargetNodeId, b.TargetNodeId, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.TargetPin, b.TargetPin, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.ConnectionId, b.ConnectionId, StringComparison.OrdinalIgnoreCase);
+
+    private static double DistanceToPolylineSegmentsSq(IReadOnlyList<SimPoint> points, double px, double py)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i < points.Count - 1; i++)
+        {
+            var a = points[i];
+            var b = points[i + 1];
+            double abx = b.X - a.X;
+            double aby = b.Y - a.Y;
+            double lenSq = abx * abx + aby * aby;
+            double t = lenSq > 1e-6 ? Math.Clamp(((px - a.X) * abx + (py - a.Y) * aby) / lenSq, 0.0, 1.0) : 0.0;
+            double projX = a.X + t * abx;
+            double projY = a.Y + t * aby;
+            double dx = px - projX;
+            double dy = py - projY;
+            double dSq = dx * dx + dy * dy;
+            if (dSq < best) best = dSq;
+        }
+        return best;
+    }
+
+    private static void RemoveDragCloseOverlays(MobileDragCloseSession s)
+    {
+        if (s.PreviewLine is not null) s.Canvas.Children.Remove(s.PreviewLine);
+        if (s.TargetGlowRing is not null) s.Canvas.Children.Remove(s.TargetGlowRing);
+        if (s.TargetGlowDot is not null) s.Canvas.Children.Remove(s.TargetGlowDot);
+        if (s.ForbiddenBadge is not null) s.Canvas.Children.Remove(s.ForbiddenBadge);
+        s.PreviewLine = null;
+        s.TargetGlowRing = null;
+        s.TargetGlowDot = null;
+        s.ForbiddenBadge = null;
+    }
+
+    private void CancelDragCloseSession()
+    {
+        var s = _dragCloseSession;
+        if (s is null)
+            return;
+
+        _dragCloseSession = null;
+        RemoveDragCloseOverlays(s);
+        if (ReferenceEquals(s.Pointer.Captured, s.CaptureControl))
+            s.Pointer.Capture(null);
     }
 
     private void RenderJunctionNode(Canvas canvas, LadderNodeLayout nl, bool isOnline, MobileTiaPalette pal)
@@ -1946,6 +2683,12 @@ public partial class PlcLadderView : UserControl
                 ? "Đang chọn đoạn dây dẫn — Chạm lệnh để chèn giữa dây, bấm Mở nhánh hoặc Xóa."
                 : "Wire selected — Tap an instruction to insert on wire, Open Branch, or Delete.";
         }
+        else if (_selectedGraphNode is { Kind: LadderElementKind.OpenBranchStub })
+        {
+            TxtPlcStatusBar.Text = isVi
+                ? "Nhánh rỗng đang hở — chèn lệnh hoặc đóng nhánh bằng »."
+                : "Empty open branch — insert an instruction or drag » to close branch.";
+        }
         else if (_selectedGraphNode is not null)
         {
             var meta = PlcInstructionCatalog.Get(_selectedGraphNode.Kind);
@@ -1993,6 +2736,27 @@ public partial class PlcLadderView : UserControl
 
         var meta = PlcInstructionCatalog.Get(node.Kind);
         TxtNodeEditTitle.Text = $"{meta?.BoxHeader ?? node.Kind.ToString()} ({meta?.Symbol ?? node.Kind.ToString()})";
+
+        bool isStub = node.Kind == LadderElementKind.OpenBranchStub;
+        if (isStub)
+        {
+            ContactSwitchChipsHost.Children.Clear();
+            ContactSwitchRow.IsVisible = false;
+            NodeDataTypeRow.IsVisible = false;
+            DynamicPinEditorsHost.IsVisible = false;
+            TxtActivePinPickerHint.IsVisible = false;
+            QuickTagChipsHost.IsVisible = false;
+            QuickConstChipsHost.IsVisible = false;
+            QuickTagChipsHost.Children.Clear();
+            QuickConstChipsHost.Children.Clear();
+            NodeEditorOverlay.IsVisible = true;
+            return;
+        }
+
+        DynamicPinEditorsHost.IsVisible = true;
+        TxtActivePinPickerHint.IsVisible = true;
+        QuickTagChipsHost.IsVisible = true;
+        QuickConstChipsHost.IsVisible = true;
 
         // 1. Bộ chuyển đổi nhanh tiếp điểm tại chỗ (--||--, --|/|--, --|P|--, --|N|--) giống Ảnh 7
         ContactSwitchChipsHost.Children.Clear();
@@ -2280,7 +3044,10 @@ public partial class PlcLadderView : UserControl
 
         PushUndoSnapshot();
         var net = _plc.DraftProgram.Networks[Math.Clamp(_selectedNetworkIndex, 0, _plc.DraftProgram.Networks.Count - 1)];
-        LadderGraphEditorService.RemoveNode(net, _editingGraphNode.Id);
+        if (_editingGraphNode.Kind == LadderElementKind.OpenBranchStub)
+            LadderGraphEditorService.RemoveEmptyStub(net, _editingGraphNode.Id);
+        else
+            LadderGraphEditorService.RemoveNode(net, _editingGraphNode.Id);
         if (_selectedGraphNode?.Id == _editingGraphNode.Id)
             ClearGraphSubSelection();
 

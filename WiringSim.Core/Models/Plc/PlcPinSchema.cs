@@ -214,6 +214,7 @@ public static class PlcPinSchema
         LadderElementKind.CoilTON or LadderElementKind.CoilTOF or LadderElementKind.CoilTP or LadderElementKind.CoilTONR or
         LadderElementKind.CoilRT or LadderElementKind.CoilPT or
         LadderElementKind.BranchJunction or
+        LadderElementKind.OpenBranchStub or
         LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.Return => PlcPinNames.In,
         _ => PlcPinNames.En
     };
@@ -237,6 +238,7 @@ public static class PlcPinSchema
         LadderElementKind.CoilTON or LadderElementKind.CoilTOF or LadderElementKind.CoilTP or LadderElementKind.CoilTONR or
         LadderElementKind.CoilRT or LadderElementKind.CoilPT or
         LadderElementKind.BranchJunction or
+        LadderElementKind.OpenBranchStub or
         LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.Return => PlcPinNames.Out,
         _ => PlcPinNames.Eno
     };
@@ -292,6 +294,7 @@ public static class PlcPinSchema
         // Cấu trúc đồ thị
         // =====================================================================
         LadderElementKind.BranchJunction => [FlowInReq, FlowOut],
+        LadderElementKind.OpenBranchStub => [FlowInReq, FlowOut],
         LadderElementKind.EmptyBox => [FlowEnReq, FlowEno],
 
         // =====================================================================

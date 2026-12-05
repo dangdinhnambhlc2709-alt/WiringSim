@@ -88,8 +88,17 @@ public partial class PlcLadderEditorControl : UserControl
     private bool _autoExpandedIsSlice;
     private bool _updatingAutoSearch;
     private readonly List<Action> _autoRowActions = new();
-    private readonly List<Button> _autoRowButtons = new();
+    private readonly List<Border> _autoRowBorders = new();
     private int _autoSelectedIndex;
+    private Action? _pressedAutoExpandAction;
+
+    // Trì hoãn mở Popup (StaysOpen="False") sang sau khi nhả chuột trái để không bị WPF tự đóng ngay khi MouseLeftButtonUp
+    private Action? _pendingPopupOpenAction;
+    private UIElement? _pendingPopupHostElement;
+    private Window? _pendingPopupHostWindow;
+    private MouseButtonEventHandler? _pendingPopupMouseUpHandler;
+    private MouseButtonEventHandler? _pendingPopupMouseDownHandler;
+    private EventHandler? _pendingPopupDeactivatedHandler;
 
     // Trạng thái Empty Box [F8] Command Autocomplete Popup
     private LadderNode? _emptyBoxTargetNode;
@@ -127,6 +136,22 @@ public partial class PlcLadderEditorControl : UserControl
 
         Loaded += OnEditorLoaded;
         Unloaded += OnEditorUnloaded;
+        TagAutocompletePopup.Closed += (_, _) => _pressedAutoExpandAction = null;
+        if (TagAutocompletePopup.Child is UIElement popupContent)
+        {
+            popupContent.PreviewMouseLeftButtonUp += (_, _) =>
+            {
+                if (_pressedAutoExpandAction is { } expandAct)
+                {
+                    _pressedAutoExpandAction = null;
+                    Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                    {
+                        if (TagAutocompletePopup.IsOpen)
+                            expandAct();
+                    });
+                }
+            };
+        }
         SizeChanged += (_, _) =>
         {
             if (_isInstructionsVisible && InstructionsColumn is not null)
@@ -148,6 +173,7 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void OnEditorUnloaded(object sender, RoutedEventArgs e)
     {
+        CancelPendingPopupOpen();
         LocalizationManager.LanguageChanged -= OnEditorLanguageChanged;
         ThemeManager.ThemeChanged -= OnEditorThemeChanged;
     }
@@ -275,10 +301,77 @@ public partial class PlcLadderEditorControl : UserControl
 
     private void CloseAllPopups()
     {
+        CancelPendingPopupOpen();
+        _pressedAutoExpandAction = null;
         AddressPickerPopup.IsOpen = false;
         TagAutocompletePopup.IsOpen = false;
         EmptyBoxPopup.IsOpen = false;
         PlcMemConfigPopup.IsOpen = false;
+    }
+
+    private void CancelPendingPopupOpen()
+    {
+        _pendingPopupOpenAction = null;
+        if (_pendingPopupHostElement is not null)
+        {
+            if (_pendingPopupMouseUpHandler is not null)
+                _pendingPopupHostElement.RemoveHandler(UIElement.PreviewMouseLeftButtonUpEvent, _pendingPopupMouseUpHandler);
+            if (_pendingPopupMouseDownHandler is not null)
+                _pendingPopupHostElement.RemoveHandler(UIElement.PreviewMouseLeftButtonDownEvent, _pendingPopupMouseDownHandler);
+            _pendingPopupHostElement = null;
+        }
+        if (_pendingPopupHostWindow is not null && _pendingPopupDeactivatedHandler is not null)
+        {
+            _pendingPopupHostWindow.Deactivated -= _pendingPopupDeactivatedHandler;
+            _pendingPopupHostWindow = null;
+        }
+        _pendingPopupMouseUpHandler = null;
+        _pendingPopupMouseDownHandler = null;
+        _pendingPopupDeactivatedHandler = null;
+    }
+
+    /// <summary>
+    /// Mở Popup (StaysOpen="False") an toàn:
+    /// - Nếu gọi từ bàn phím hoặc Button.Click (chuột trái đã nhả) -> mở tức thì.
+    /// - Nếu gọi trong sự kiện MouseLeftButtonDown (nhấp đúp / nhấp nhãn trên Canvas) -> chờ nhả chuột trái
+    ///   (PreviewMouseLeftButtonUp) rồi mới đặt IsOpen = true để WPF Popup không tự đóng ngay khi nhả chuột.
+    /// </summary>
+    private void SchedulePopupOpenAfterMouseRelease(Action openAction)
+    {
+        CancelPendingPopupOpen();
+
+        if (Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            openAction();
+            return;
+        }
+
+        _pendingPopupOpenAction = openAction;
+        var hostWindow = Window.GetWindow(this);
+        UIElement hostElement = (UIElement?)hostWindow ?? this;
+        _pendingPopupHostElement = hostElement;
+        _pendingPopupHostWindow = hostWindow;
+
+        _pendingPopupMouseUpHandler = (_, _) =>
+        {
+            var action = _pendingPopupOpenAction;
+            CancelPendingPopupOpen();
+            if (action is null) return;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_plc is null || !IsLoaded) return;
+                action();
+            });
+        };
+
+        _pendingPopupMouseDownHandler = (_, _) => CancelPendingPopupOpen();
+        _pendingPopupDeactivatedHandler = (_, _) => CancelPendingPopupOpen();
+
+        hostElement.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, _pendingPopupMouseUpHandler, handledEventsToo: true);
+        hostElement.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, _pendingPopupMouseDownHandler, handledEventsToo: true);
+        if (hostWindow is not null)
+            hostWindow.Deactivated += _pendingPopupDeactivatedHandler;
     }
 
     private bool IsKeyboardFocusWithinTagInputs() =>
@@ -994,7 +1087,9 @@ public partial class PlcLadderEditorControl : UserControl
         var meta = PlcInstructionCatalog.Get(node.Kind);
         string instrName = meta?.BoxHeader ?? node.Kind.ToString();
 
-        int autoNum = prog.AllocateNextDbNumber();
+        int autoNum = (!isNewInsert && TryExtractDbNumber(node.Address, out int existingLegacyDb))
+            ? existingLegacyDb
+            : prog.AllocateNextDbNumber();
         string suggestedName = !isNewInsert && !string.IsNullOrWhiteSpace(node.SymbolName)
             ? PlcAddressHelper.StripQuotes(node.SymbolName)
             : node.Kind switch
@@ -1055,9 +1150,15 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
 
-        // Esc luôn đóng popup, hủy chế độ đóng nhánh, đóng in-place overlay hoặc hủy Inline Edit
+        // Esc luôn hủy kéo đóng nhánh, đóng popup, hủy chế độ đóng nhánh, đóng in-place overlay hoặc hủy Inline Edit
         if (e.Key == Key.Escape)
         {
+            if (_dragCloseSession is not null)
+            {
+                CancelDragCloseSession();
+                e.Handled = true;
+                return;
+            }
             if (_inPlaceSwitcherNodeId is not null || _inPlaceParamEditorTarget is not null)
             {
                 _inPlaceSwitcherNodeId = null;
@@ -1609,14 +1710,21 @@ public partial class PlcLadderEditorControl : UserControl
     private void OpenEmptyBoxPopup(UIElement anchor, LadderNode node)
     {
         _emptyBoxTargetNode = node;
-        EmptyBoxPopup.PlacementTarget = anchor;
+        _emptyBoxTargetGraphNode = null;
+        EmptyBoxPopup.IsOpen = false;
+        EmptyBoxPopup.PlacementTarget = PresentationSource.FromVisual(anchor) is not null ? anchor : this;
         TbEmptyBoxCmd.Text = node.Address == "???" ? string.Empty : node.Address;
         RebuildEmptyBoxSuggestions();
-        EmptyBoxPopup.IsOpen = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        SchedulePopupOpenAfterMouseRelease(() =>
         {
-            TbEmptyBoxCmd.Focus();
-            TbEmptyBoxCmd.SelectAll();
+            if (EmptyBoxPopup.PlacementTarget is not UIElement target || PresentationSource.FromVisual(target) is null)
+                EmptyBoxPopup.PlacementTarget = this;
+            EmptyBoxPopup.IsOpen = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                TbEmptyBoxCmd.Focus();
+                TbEmptyBoxCmd.SelectAll();
+            });
         });
     }
 
@@ -1660,29 +1768,45 @@ public partial class PlcLadderEditorControl : UserControl
             row.Children.Add(sym);
             row.Children.Add(desc);
 
-            var btn = new Button
+            var rowBorder = new Border
             {
-                Content = row,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Child = row,
                 Background = idx == _emptyBoxSelectedIndex ? (Brush)FindResource("MenuHoverBrush") : Brushes.Transparent,
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(6, 4, 6, 4),
-                Cursor = Cursors.Hand
+                Padding = new Thickness(6, 5, 6, 5),
+                Cursor = Cursors.Hand,
+                SnapsToDevicePixels = true
             };
-            btn.SetResourceReference(BorderBrushProperty, "BorderSubtleBrush");
-            btn.Click += (_, _) => TransformEmptyBoxTo(meta.Kind);
-            EmptyBoxSuggestionsStack.Children.Add(btn);
+            rowBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+            rowBorder.MouseEnter += (_, _) =>
+            {
+                _emptyBoxSelectedIndex = idx;
+                HighlightEmptyBoxRow(bringIntoView: false);
+            };
+            rowBorder.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                TransformEmptyBoxTo(meta.Kind);
+            };
+            EmptyBoxSuggestionsStack.Children.Add(rowBorder);
         }
     }
 
-    private void HighlightEmptyBoxRow()
+    private void HighlightEmptyBoxRow(bool bringIntoView = true)
     {
         for (int i = 0; i < EmptyBoxSuggestionsStack.Children.Count; i++)
         {
-            if (EmptyBoxSuggestionsStack.Children[i] is Button b)
+            if (EmptyBoxSuggestionsStack.Children[i] is Border b)
             {
-                b.Background = i == _emptyBoxSelectedIndex ? (Brush)FindResource("MenuHoverBrush") : Brushes.Transparent;
-                if (i == _emptyBoxSelectedIndex) b.BringIntoView();
+                if (i == _emptyBoxSelectedIndex)
+                {
+                    b.SetResourceReference(Border.BackgroundProperty, "MenuHoverBrush");
+                    if (bringIntoView) b.BringIntoView();
+                }
+                else
+                {
+                    b.Background = Brushes.Transparent;
+                }
             }
         }
     }
@@ -3627,18 +3751,21 @@ public partial class PlcLadderEditorControl : UserControl
         OpenTagAutocompletePopup(btn, _selectedNode, field);
     }
 
-    private void OpenTagAutocompletePopup(UIElement anchor, LadderNode? node, string targetField, PlcWatchEntry? watchEntry = null)
+    private void OpenTagAutocompletePopup(UIElement anchor, LadderNode? node, string targetField, PlcWatchEntry? watchEntry = null, bool keepGraphTarget = false)
     {
         if (_plc is null) return;
 
+        if (!keepGraphTarget)
+            _autoTargetGraphNode = null;
         _autoTargetNode = node;
         _autoTargetWatch = watchEntry;
         _autoTargetField = targetField;
         _autoExpandedTag = null;
         _autoExpandedIsSlice = false;
+        _pressedAutoExpandAction = null;
 
         TagAutocompletePopup.IsOpen = false;
-        TagAutocompletePopup.PlacementTarget = anchor;
+        TagAutocompletePopup.PlacementTarget = PresentationSource.FromVisual(anchor) is not null ? anchor : this;
         _updatingAutoSearch = true;
         TbAutoSearch.Text = string.Empty;
         _updatingAutoSearch = false;
@@ -3665,12 +3792,16 @@ public partial class PlcLadderEditorControl : UserControl
         TxtAutoSearchHint.Visibility = Visibility.Visible;
 
         RebuildAutocompleteResults();
-        TagAutocompletePopup.IsOpen = true;
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        SchedulePopupOpenAfterMouseRelease(() =>
         {
-            TbAutoSearch.Focus();
-            TbAutoSearch.SelectAll();
+            if (TagAutocompletePopup.PlacementTarget is not UIElement target || PresentationSource.FromVisual(target) is null)
+                TagAutocompletePopup.PlacementTarget = this;
+            TagAutocompletePopup.IsOpen = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                TbAutoSearch.Focus();
+                TbAutoSearch.SelectAll();
+            });
         });
     }
 
@@ -3684,24 +3815,30 @@ public partial class PlcLadderEditorControl : UserControl
         if (dot > 0)
         {
             string left = PlcAddressHelper.StripQuotes(raw[..dot]);
-            var db = _plc.DraftProgram.GetAllDataBlocks().FirstOrDefault(d =>
-                d.Name.Equals(left, StringComparison.OrdinalIgnoreCase) ||
-                d.Address.TrimStart('%').Equals(left, StringComparison.OrdinalIgnoreCase));
-            if (db is not null)
+            bool keepCurrentExpanded = _autoExpandedTag is not null &&
+                (_autoExpandedTag.Name.Equals(left, StringComparison.OrdinalIgnoreCase) ||
+                 _autoExpandedTag.Address.TrimStart('%').Equals(left, StringComparison.OrdinalIgnoreCase));
+            if (!keepCurrentExpanded)
             {
-                _autoExpandedTag = db;
-                _autoExpandedIsSlice = false;
-            }
-            else
-            {
-                var sliceTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
-                    t.Name.Equals(left, StringComparison.OrdinalIgnoreCase) &&
-                    PlcDataTypeHelper.TryParse(t.DataType, out var dt) &&
-                    PlcDataTypeHelper.CanSlice(dt));
-                if (sliceTag is not null)
+                var db = _plc.DraftProgram.GetAllDataBlocks().FirstOrDefault(d =>
+                    d.Name.Equals(left, StringComparison.OrdinalIgnoreCase) ||
+                    d.Address.TrimStart('%').Equals(left, StringComparison.OrdinalIgnoreCase));
+                if (db is not null)
                 {
-                    _autoExpandedTag = sliceTag;
-                    _autoExpandedIsSlice = true;
+                    _autoExpandedTag = db;
+                    _autoExpandedIsSlice = false;
+                }
+                else
+                {
+                    var sliceTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
+                        t.Name.Equals(left, StringComparison.OrdinalIgnoreCase) &&
+                        PlcDataTypeHelper.TryParse(t.DataType, out var dt) &&
+                        PlcDataTypeHelper.CanSlice(dt));
+                    if (sliceTag is not null)
+                    {
+                        _autoExpandedTag = sliceTag;
+                        _autoExpandedIsSlice = true;
+                    }
                 }
             }
         }
@@ -3724,13 +3861,13 @@ public partial class PlcLadderEditorControl : UserControl
         else if (e.Key == Key.Down && _autoRowActions.Count > 0)
         {
             _autoSelectedIndex = (_autoSelectedIndex + 1) % _autoRowActions.Count;
-            HighlightAutoRow();
+            HighlightAutoRow(bringIntoView: true);
             e.Handled = true;
         }
         else if (e.Key == Key.Up && _autoRowActions.Count > 0)
         {
             _autoSelectedIndex = (_autoSelectedIndex - 1 + _autoRowActions.Count) % _autoRowActions.Count;
-            HighlightAutoRow();
+            HighlightAutoRow(bringIntoView: true);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)
@@ -3743,18 +3880,18 @@ public partial class PlcLadderEditorControl : UserControl
         }
     }
 
-    private void HighlightAutoRow()
+    private void HighlightAutoRow(bool bringIntoView = false)
     {
-        for (int i = 0; i < _autoRowButtons.Count; i++)
+        for (int i = 0; i < _autoRowBorders.Count; i++)
         {
             if (i == _autoSelectedIndex)
             {
-                _autoRowButtons[i].SetResourceReference(BackgroundProperty, "MenuHoverBrush");
-                _autoRowButtons[i].BringIntoView();
+                _autoRowBorders[i].SetResourceReference(Border.BackgroundProperty, "MenuHoverBrush");
+                if (bringIntoView) _autoRowBorders[i].BringIntoView();
             }
             else
             {
-                _autoRowButtons[i].Background = Brushes.Transparent;
+                _autoRowBorders[i].Background = Brushes.Transparent;
             }
         }
     }
@@ -3775,7 +3912,8 @@ public partial class PlcLadderEditorControl : UserControl
     {
         AutoResultsStack.Children.Clear();
         _autoRowActions.Clear();
-        _autoRowButtons.Clear();
+        _autoRowBorders.Clear();
+        _pressedAutoExpandAction = null;
         _autoSelectedIndex = 0;
         if (_plc is null) return;
 
@@ -3803,11 +3941,16 @@ public partial class PlcLadderEditorControl : UserControl
                             m.DataType.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
+            bool hasDuplicateDbName = !_autoExpandedIsSlice &&
+                prog.GetAllDataBlocks().Count(d => d.Name.Equals(_autoExpandedTag.Name, StringComparison.OrdinalIgnoreCase)) > 1;
+
             foreach (var mem in members)
             {
                 string symbolicMember = $"\"{_autoExpandedTag.Name}\".{mem.Name}";
+                string cleanMemberLabel = $"{_autoExpandedTag.Name}.{mem.Name}";
                 string absMember = $"{PlcProgramModel.NormalizeAddress(_autoExpandedTag.Address)}.{mem.Name}";
-                Action selectAction = () => ApplyAutocompleteSelection(symbolicMember, symbolicMember);
+                string pickMember = hasDuplicateDbName ? absMember : symbolicMember;
+                Action selectAction = () => ApplyAutocompleteSelection(pickMember, cleanMemberLabel);
                 _autoRowActions.Add(selectAction);
 
                 AutoResultsStack.Children.Add(CreateAutocompleteRow(
@@ -3903,7 +4046,8 @@ public partial class PlcLadderEditorControl : UserControl
                 }
                 : null;
 
-            Action clickAction = (badge == "DB")
+            bool isExpandOnly = badge == "DB";
+            Action clickAction = isExpandOnly
                 ? expandAction!
                 : () =>
                 {
@@ -3920,7 +4064,8 @@ public partial class PlcLadderEditorControl : UserControl
                 dataType: entry.DataType,
                 absAddr: badge == "DB" ? normAddr.TrimStart('%') : normAddr,
                 onClick: clickAction,
-                onExpandDb: expandAction));
+                onExpandDb: expandAction,
+                isExpandOnly: isExpandOnly));
         }
 
         if (filtered.Count == 0) AddAutocompleteEmptyRow();
@@ -3933,7 +4078,8 @@ public partial class PlcLadderEditorControl : UserControl
         string dataType,
         string absAddr,
         Action onClick,
-        Action? onExpandDb)
+        Action? onExpandDb,
+        bool isExpandOnly = false)
     {
         var rowGrid = new Grid();
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -3966,20 +4112,37 @@ public partial class PlcLadderEditorControl : UserControl
 
         if (onExpandDb is not null)
         {
-            var expandBtn = new Button
+            var expandText = new TextBlock
             {
-                Content = ">>",
-                Padding = new Thickness(5, 0.5, 5, 0.5),
-                Margin = new Thickness(4, 0, 4, 0),
+                Text = ">>",
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 9.5,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            expandBtn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
-            expandBtn.Click += (_, e) => { e.Handled = true; onExpandDb(); };
-            DockPanel.SetDock(expandBtn, Dock.Right);
-            nameDock.Children.Add(expandBtn);
+            expandText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+
+            var expandPill = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(4, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Child = expandText
+            };
+            expandPill.SetResourceReference(Border.BackgroundProperty, "ButtonBgBrush");
+            expandPill.SetResourceReference(Border.BorderBrushProperty, "ButtonBorderBrush");
+            expandPill.MouseEnter += (_, _) => expandPill.SetResourceReference(Border.BackgroundProperty, "ButtonHoverBrush");
+            expandPill.MouseLeave += (_, _) => expandPill.SetResourceReference(Border.BackgroundProperty, "ButtonBgBrush");
+            expandPill.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _pressedAutoExpandAction = onExpandDb;
+            };
+            DockPanel.SetDock(expandPill, Dock.Right);
+            nameDock.Children.Add(expandPill);
         }
 
         var nameTb = new TextBlock
@@ -4019,22 +4182,39 @@ public partial class PlcLadderEditorControl : UserControl
         Grid.SetColumn(addrTb, 2);
         rowGrid.Children.Add(addrTb);
 
-        var btn = new Button
+        var rowBorder = new Border
         {
-            Content = rowGrid,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Child = rowGrid,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(6, 4, 6, 4),
-            Cursor = Cursors.Hand
+            Padding = new Thickness(6, 5, 6, 5),
+            Cursor = Cursors.Hand,
+            SnapsToDevicePixels = true
         };
-        int rowIdx = _autoRowButtons.Count;
-        _autoRowButtons.Add(btn);
-        if (rowIdx == 0) btn.SetResourceReference(BackgroundProperty, "MenuHoverBrush");
-        btn.SetResourceReference(BorderBrushProperty, "BorderSubtleBrush");
-        btn.MouseEnter += (_, _) => { _autoSelectedIndex = rowIdx; HighlightAutoRow(); };
-        btn.Click += (_, _) => onClick();
-        return btn;
+        int rowIdx = _autoRowBorders.Count;
+        _autoRowBorders.Add(rowBorder);
+        if (rowIdx == 0) rowBorder.SetResourceReference(Border.BackgroundProperty, "MenuHoverBrush");
+        rowBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+        rowBorder.MouseEnter += (_, _) => { _autoSelectedIndex = rowIdx; HighlightAutoRow(bringIntoView: false); };
+
+        if (isExpandOnly && onExpandDb is not null)
+        {
+            rowBorder.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _pressedAutoExpandAction = onExpandDb;
+            };
+        }
+        else
+        {
+            rowBorder.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                _pressedAutoExpandAction = null;
+                onClick();
+            };
+        }
+        return rowBorder;
     }
 
     private void AddAutocompleteEmptyRow()

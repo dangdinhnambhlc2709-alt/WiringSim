@@ -228,91 +228,193 @@ public static class LadderGraphLayoutEngine
         foreach (var nl in nodeLayouts)
             nl.X = colX[nl.Column];
 
-        // 4. Tính tọa độ Y trực giao tránh chồng chéo, giữ nhánh chính nằm ngang thẳng hàng & nhánh song song rơi xuống gọn gàng
+        // 4. Tính tọa độ Y trực giao tránh chồng chéo:
+        //    - Designated Primary Child: với mỗi (srcId, srcPin), ưu tiên con cùng LayoutRow với nguồn (hoặc LayoutRow nhỏ nhất nếu từ RAIL) giữ đường ngang thẳng hàng.
+        //    - Duyệt theo hàng trước (LayoutRow -> Column -> originalOrder) và duy trì rowFloorBottom đơn điệu theo LayoutRow để không bao giờ đan xen gây cắt chéo dây.
+        var originalOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < nodeLayouts.Count; i++)
+            originalOrder[nodeLayouts[i].Node.Id] = i;
+
+        var mainEdgeByNode = new Dictionary<string, LadderConnection>(StringComparer.OrdinalIgnoreCase);
+        var childrenBySource = new Dictionary<string, List<LadderNodeLayout>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var nl in nodeLayouts)
+        {
+            var inc = incomingByNode[nl.Node.Id];
+            if (inc.Count == 0) continue;
+
+            string primaryIn = PlcPinSchema.GetPrimaryFlowInputPin(nl.Node.Kind);
+            var primaryCandidates = inc.Where(c => c.ToPin.Equals(primaryIn, StringComparison.OrdinalIgnoreCase)).ToList();
+            var pool = primaryCandidates.Count > 0 ? primaryCandidates : inc;
+
+            LadderConnection mainEdge = pool[0];
+            int bestScore = int.MaxValue;
+            int bestRow = int.MaxValue;
+            int bestOrig = int.MaxValue;
+            foreach (var edge in pool)
+            {
+                bool isRail = edge.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase);
+                int srcRow = isRail ? 0 : (layout.NodeMap.TryGetValue(edge.FromNodeId, out var sNl) ? sNl.Node.LayoutRow : 0);
+                int srcOrig = isRail ? -1 : originalOrder.GetValueOrDefault(edge.FromNodeId, int.MaxValue);
+                int score = srcRow == nl.Node.LayoutRow ? 0 : 1;
+
+                if (score < bestScore ||
+                    (score == bestScore && srcRow < bestRow) ||
+                    (score == bestScore && srcRow == bestRow && srcOrig < bestOrig))
+                {
+                    bestScore = score;
+                    bestRow = srcRow;
+                    bestOrig = srcOrig;
+                    mainEdge = edge;
+                }
+            }
+
+            mainEdgeByNode[nl.Node.Id] = mainEdge;
+            string srcKey = $"{mainEdge.FromNodeId}:{mainEdge.FromPin}";
+            if (!childrenBySource.TryGetValue(srcKey, out var list))
+            {
+                list = new List<LadderNodeLayout>();
+                childrenBySource[srcKey] = list;
+            }
+            list.Add(nl);
+        }
+
+        // Xác định Designated Primary Child cho từng chân nguồn (srcId:srcPin) và sắp xếp con rơi xuống theo LayoutRow tăng dần
+        var designatedPrimaryChild = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (srcKey, children) in childrenBySource)
+        {
+            children.Sort((a, b) =>
+            {
+                int cmp = a.Node.LayoutRow.CompareTo(b.Node.LayoutRow);
+                if (cmp != 0) return cmp;
+                cmp = a.Column.CompareTo(b.Column);
+                if (cmp != 0) return cmp;
+                return originalOrder[a.Node.Id].CompareTo(originalOrder[b.Node.Id]);
+            });
+
+            int sepIdx = srcKey.IndexOf(':');
+            string srcId = sepIdx > 0 ? srcKey[..sepIdx] : srcKey;
+            bool fromRail = srcId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase);
+
+            LadderNodeLayout winner;
+            if (fromRail)
+            {
+                winner = children[0];
+            }
+            else if (layout.NodeMap.TryGetValue(srcId, out var srcNl))
+            {
+                winner = children.FirstOrDefault(c => c.Node.LayoutRow == srcNl.Node.LayoutRow)
+                         ?? children.FirstOrDefault(c => c.Node.LayoutRow > srcNl.Node.LayoutRow)
+                         ?? children[0];
+            }
+            else
+            {
+                winner = children[0];
+            }
+
+            designatedPrimaryChild[srcKey] = winner.Node.Id;
+        }
+
         var colBottomY = new Dictionary<int, double>();
         var assignedFlowY = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
-        // Sắp xếp duyệt theo nhánh chính trước để đảm bảo nhánh đầu tiên (Row 0) nằm trên cùng
         var orderedForY = nodeLayouts
-            .OrderBy(n => n.Column)
-            .ThenBy(n => n.Node.LayoutRow)
+            .OrderBy(n => n.Node.LayoutRow)
+            .ThenBy(n => n.Column)
+            .ThenBy(n => originalOrder[n.Node.Id])
             .ToList();
+
+        int currentLayoutRow = int.MinValue;
+        double rowFloorBottom = TopPadding;
+        double currentRowMaxBottom = TopPadding;
 
         double GetMinAllowedTopForNode(LadderNodeLayout nl)
         {
             double minTop = TopPadding + TopAddressMargin;
-            // Kiểm tra khoảng cột [Column] (và lân cận nếu có lề nhãn tham số) để không bao giờ đè nhau
+            if (rowFloorBottom > TopPadding)
+                minTop = Math.Max(minTop, rowFloorBottom + VerticalGap + TopAddressMargin);
             if (colBottomY.TryGetValue(nl.Column, out double existingBottom))
                 minTop = Math.Max(minTop, existingBottom + VerticalGap + TopAddressMargin);
             return minTop;
         }
 
-        // Lưu xem đầu ra (srcNodeId, srcPin) đã gán đứa con đầu tiên nằm ngang cùng hàng hay chưa
-        var primaryLineTaken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         foreach (var nl in orderedForY)
         {
-            var inc = incomingByNode[nl.Node.Id];
+            if (nl.Node.LayoutRow != currentLayoutRow)
+            {
+                if (currentLayoutRow != int.MinValue)
+                    rowFloorBottom = Math.Max(rowFloorBottom, currentRowMaxBottom);
+                currentLayoutRow = nl.Node.LayoutRow;
+                currentRowMaxBottom = rowFloorBottom;
+            }
+
+            double localFlowOff = GetPrimaryFlowLocalOffsetY(nl);
             double desiredPrimaryFlowY = -1.0;
 
-            if (inc.Count > 0)
+            if (mainEdgeByNode.TryGetValue(nl.Node.Id, out var mainEdge))
             {
-                // Ưu tiên bám theo đường dây vào chân chính (primary input pin)
-                string primaryIn = PlcPinSchema.GetPrimaryFlowInputPin(nl.Node.Kind);
-                var mainEdge = inc.FirstOrDefault(c => c.ToPin.Equals(primaryIn, StringComparison.OrdinalIgnoreCase)) ?? inc[0];
                 string srcKey = $"{mainEdge.FromNodeId}:{mainEdge.FromPin}";
+                bool isPrimaryChild = designatedPrimaryChild.TryGetValue(srcKey, out var primaryId) &&
+                                      primaryId.Equals(nl.Node.Id, StringComparison.OrdinalIgnoreCase);
 
                 if (mainEdge.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Nhánh bắt đầu từ PowerRail: nếu hàng đầu chưa dùng thì đặt ở trên cùng, ngược lại rơi xuống dưới toàn bộ khối trước đó
-                    double globalBottom = colBottomY.Count > 0 ? colBottomY.Values.Max() : TopPadding;
-                    double targetTop = primaryLineTaken.Add(srcKey)
-                        ? TopPadding + TopAddressMargin
-                        : globalBottom + VerticalGap + TopAddressMargin;
-                    desiredPrimaryFlowY = targetTop + GetPrimaryFlowLocalOffsetY(nl);
+                    if (isPrimaryChild)
+                    {
+                        desiredPrimaryFlowY = (TopPadding + TopAddressMargin) + localFlowOff;
+                    }
+                    else
+                    {
+                        double globalBottom = Math.Max(rowFloorBottom, colBottomY.Count > 0 ? colBottomY.Values.Max() : TopPadding);
+                        desiredPrimaryFlowY = (globalBottom + VerticalGap + TopAddressMargin) + localFlowOff;
+                    }
                 }
-                else if (layout.NodeMap.TryGetValue(mainEdge.FromNodeId, out var srcNl))
+                else if (layout.NodeMap.TryGetValue(mainEdge.FromNodeId, out var srcNl) &&
+                         assignedFlowY.ContainsKey(mainEdge.FromNodeId))
                 {
                     var outPinLayout = srcNl.FindPin(mainEdge.FromPin);
                     double srcPinY = outPinLayout is not null ? outPinLayout.AnchorY : srcNl.PrimaryFlowY;
 
-                    if (primaryLineTaken.Add(srcKey))
+                    if (isPrimaryChild)
                     {
-                        // Con đầu tiên của (srcNode, srcPin): đi thẳng ngang cùng cao độ Y
+                        // Con chính được chỉ định (cùng hàng với nguồn): giữ nguyên đường thẳng ngang
                         desiredPrimaryFlowY = srcPinY;
                     }
                     else
                     {
-                        // Nhánh rẽ song song thứ 2, 3... từ cùng 1 chân ra: rơi xuống dưới vùng đang chiếm dụng!
-                        double occupiedBelow = srcNl.Y + srcNl.Height;
+                        // Nhánh con song song rơi xuống dưới vùng đang chiếm dụng theo thứ tự LayoutRow tăng dần
+                        double occupiedBelow = Math.Max(rowFloorBottom, srcNl.Y + srcNl.Height);
                         foreach (var kv in colBottomY)
                         {
                             if (kv.Key >= nl.Column)
                                 occupiedBelow = Math.Max(occupiedBelow, kv.Value);
                         }
                         double targetTop = occupiedBelow + VerticalGap + TopAddressMargin;
-                        desiredPrimaryFlowY = targetTop + GetPrimaryFlowLocalOffsetY(nl);
+                        desiredPrimaryFlowY = targetTop + localFlowOff;
                     }
                 }
             }
 
-            double localFlowOff = GetPrimaryFlowLocalOffsetY(nl);
             double minTop = GetMinAllowedTopForNode(nl);
             double computedTop = desiredPrimaryFlowY > 0 ? Math.Max(minTop, desiredPrimaryFlowY - localFlowOff) : minTop;
 
             nl.Y = computedTop;
             nl.PrimaryFlowY = nl.Y + localFlowOff;
+            nl.Row = nl.Node.LayoutRow;
             assignedFlowY[nl.Node.Id] = nl.PrimaryFlowY;
 
             // Cập nhật lại tọa độ tuyệt đối của tất cả Pin trên nút này
             FinalizePinCoordinates(nl);
 
-            double nodeBottom = nl.Y + nl.Height;
+            double nodeBottom = nl.Node.Kind == LadderElementKind.OpenBranchStub
+                ? nl.PrimaryFlowY + 14.0
+                : nl.Y + nl.Height;
             colBottomY[nl.Column] = Math.Max(colBottomY.GetValueOrDefault(nl.Column), nodeBottom);
+            currentRowMaxBottom = Math.Max(currentRowMaxBottom, nodeBottom);
         }
 
         // Căn lại các nhánh nguồn phụ nối trực tiếp vào chân Boolean phụ (VD: RS.S1, SR.R1, TONR.R, CTU.R, CTUD.CD/LD)
-        // nếu nhánh phụ chỉ có 1 nút độc lập bắt nguồn từ PowerRail và chưa bị va chạm
+        // nếu nhánh phụ chỉ có 1 nút độc lập bắt nguồn từ PowerRail, không va chạm và không đảo ngược thứ tự LayoutRow
         foreach (var nl in nodeLayouts)
         {
             if (nl.IsInlineGlyph || nl.IsJunction) continue;
@@ -330,11 +432,13 @@ public static class LadderGraphLayoutEngine
                     double targetY = pin.AnchorY - GetPrimaryFlowLocalOffsetY(feeder);
                     if (targetY > feeder.Y)
                     {
-                        bool overlapsAny = nodeLayouts.Any(other =>
+                        bool violatesOrderOrOverlaps = nodeLayouts.Any(other =>
                             other != feeder &&
                             other.Column == feeder.Column &&
-                            !(targetY + feeder.Height + 12 < other.Y || targetY > other.Y + other.Height + 12));
-                        if (!overlapsAny)
+                            (!(targetY + feeder.Height + 12 < other.Y || targetY > other.Y + other.Height + 12) ||
+                             (other.Node.LayoutRow < feeder.Node.LayoutRow && targetY < other.Y + other.Height + 12) ||
+                             (other.Node.LayoutRow > feeder.Node.LayoutRow && targetY + feeder.Height + 12 > other.Y)));
+                        if (!violatesOrderOrOverlaps)
                         {
                             feeder.Y = targetY;
                             feeder.PrimaryFlowY = feeder.Y + GetPrimaryFlowLocalOffsetY(feeder);
@@ -345,8 +449,104 @@ public static class LadderGraphLayoutEngine
             }
         }
 
-        // 5. Định tuyến toàn bộ dây dẫn trực giao (Orthogonal Polyline Routing)
-        var trunkXBySourcePin = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        // 5. Định tuyến toàn bộ dây dẫn trực giao (Orthogonal Polyline Routing) tránh đè hộp hàm và cắt chéo nhau trong khe hở cột
+        var trunkXBySourceGap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        var bendGroupsByGap = new Dictionary<(int SrcCol, int DstCol, bool GoingUp), List<(string Key, double MinLeft, double MaxRight, double SortPrimaryY, double SortSecondaryY)>>();
+
+        foreach (var conn in graph.Connections)
+        {
+            if (conn.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!layout.NodeMap.TryGetValue(conn.FromNodeId, out var srcNl) ||
+                !layout.NodeMap.TryGetValue(conn.ToNodeId, out var dstNl))
+                continue;
+            var srcPin = srcNl.FindPin(conn.FromPin);
+            var dstPin = dstNl.FindPin(conn.ToPin);
+            if (srcPin is null || dstPin is null) continue;
+            if (Math.Abs(srcPin.AnchorY - dstPin.AnchorY) < 1.5) continue;
+
+            bool goingUp = dstPin.AnchorY < srcPin.AnchorY;
+            var gapKey = (srcNl.Column, dstNl.Column, goingUp);
+            string trunkKey = $"{conn.FromNodeId}:{conn.FromPin}|{srcNl.Column}->{dstNl.Column}|{(goingUp ? "U" : "D")}";
+
+            double srcRightClear = srcPin.AnchorX + (srcNl.RightPins.Any(p => p.Category == PlcPinCategory.ValueParameter) ? RightParamGutter * 0.72 : 12.0);
+            double dstLeftClear = dstPin.AnchorX - (dstNl.LeftPins.Any(p => p.Category == PlcPinCategory.ValueParameter) ? LeftParamGutter * 0.78 : 12.0);
+            if (dstLeftClear <= srcRightClear + 4.0)
+            {
+                double lo = Math.Min(srcPin.AnchorX, dstPin.AnchorX);
+                double hi = Math.Max(srcPin.AnchorX, dstPin.AnchorX);
+                srcRightClear = lo + Math.Min(6.0, (hi - lo) * 0.25);
+                dstLeftClear = hi - Math.Min(6.0, (hi - lo) * 0.25);
+            }
+
+            if (!bendGroupsByGap.TryGetValue(gapKey, out var entries))
+            {
+                entries = new List<(string Key, double MinLeft, double MaxRight, double SortPrimaryY, double SortSecondaryY)>();
+                bendGroupsByGap[gapKey] = entries;
+            }
+
+            int existingIdx = entries.FindIndex(e => e.Key.Equals(trunkKey, StringComparison.OrdinalIgnoreCase));
+            if (existingIdx < 0)
+            {
+                entries.Add((trunkKey, srcRightClear, dstLeftClear, dstPin.AnchorY, srcPin.AnchorY));
+            }
+            else
+            {
+                var cur = entries[existingIdx];
+                double mergedLeft = Math.Max(cur.MinLeft, srcRightClear);
+                double mergedRight = Math.Min(cur.MaxRight, dstLeftClear);
+                if (mergedRight < mergedLeft)
+                {
+                    mergedLeft = cur.MinLeft;
+                    mergedRight = cur.MaxRight;
+                }
+                double mergedPrimaryY = goingUp ? Math.Min(cur.SortPrimaryY, dstPin.AnchorY) : Math.Max(cur.SortPrimaryY, dstPin.AnchorY);
+                entries[existingIdx] = (cur.Key, mergedLeft, mergedRight, mergedPrimaryY, cur.SortSecondaryY);
+            }
+        }
+
+        // Phân bổ tọa độ branchTrunkX gọn trong khe hở giữa cột nguồn và cột đích, lệch nhẹ nếu nhiều nguồn chung khe
+        // - Nhóm đi lên (GoingUp): đích cao hơn (Y nhỏ hơn) nằm bên trái -> tuyệt đối không cắt dây đi lên tới chân thấp hơn
+        // - Nhóm đi xuống (!GoingUp): đích thấp hơn (Y lớn hơn) nằm bên trái -> tuyệt đối không cắt dây đi xuống từ hàng cao hơn
+        foreach (var (gapKey, entries) in bendGroupsByGap)
+        {
+            if (gapKey.GoingUp)
+            {
+                entries.Sort((a, b) =>
+                {
+                    int cmp = a.SortPrimaryY.CompareTo(b.SortPrimaryY);
+                    return cmp != 0 ? cmp : a.SortSecondaryY.CompareTo(b.SortSecondaryY);
+                });
+            }
+            else
+            {
+                entries.Sort((a, b) =>
+                {
+                    int cmp = b.SortPrimaryY.CompareTo(a.SortPrimaryY);
+                    return cmp != 0 ? cmp : b.SortSecondaryY.CompareTo(a.SortSecondaryY);
+                });
+            }
+
+            int count = entries.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var entry = entries[i];
+                double span = Math.Max(0.0, entry.MaxRight - entry.MinLeft);
+                double tx;
+                if (count == 1)
+                {
+                    tx = entry.MinLeft + Math.Min(16.0, span * 0.45);
+                }
+                else
+                {
+                    double step = Math.Min(12.0, span / (count + 1));
+                    double totalWidth = step * (count - 1);
+                    double startX = entry.MinLeft + Math.Max(0.0, (span - totalWidth) * 0.5);
+                    tx = startX + i * step;
+                }
+                trunkXBySourceGap[entry.Key] = tx;
+            }
+        }
 
         foreach (var conn in graph.Connections)
         {
@@ -356,7 +556,6 @@ public static class LadderGraphLayoutEngine
 
             SimPoint pEnd = new(dstPin.AnchorX, dstPin.AnchorY);
             SimPoint pStart;
-            double branchTrunkX;
 
             if (conn.FromNodeId.Equals(LadderNetworkGraph.PowerRailNodeId, StringComparison.OrdinalIgnoreCase))
             {
@@ -371,7 +570,6 @@ public static class LadderGraphLayoutEngine
             if (srcPin is null) continue;
 
             pStart = new SimPoint(srcPin.AnchorX, srcPin.AnchorY);
-            string srcKey = $"{conn.FromNodeId}:{conn.FromPin}";
 
             if (Math.Abs(pStart.Y - pEnd.Y) < 1.5)
             {
@@ -380,15 +578,11 @@ public static class LadderGraphLayoutEngine
             }
             else
             {
-                if (!trunkXBySourcePin.TryGetValue(srcKey, out branchTrunkX))
-                {
-                    double srcRightClear = srcPin.AnchorX + (srcNl.RightPins.Any(p => p.Category == PlcPinCategory.ValueParameter) ? RightParamGutter * 0.72 : 18.0);
-                    double dstLeftClear = dstPin.AnchorX - (dstNl.LeftPins.Any(p => p.Category == PlcPinCategory.ValueParameter) ? LeftParamGutter * 0.78 : 18.0);
-                    branchTrunkX = dstLeftClear > srcRightClear
-                        ? srcRightClear + Math.Min(16.0, (dstLeftClear - srcRightClear) * 0.45)
-                        : (pStart.X + pEnd.X) * 0.5;
-                    trunkXBySourcePin[srcKey] = branchTrunkX;
-                }
+                bool goingUp = pEnd.Y < pStart.Y;
+                string trunkKey = $"{conn.FromNodeId}:{conn.FromPin}|{srcNl.Column}->{dstNl.Column}|{(goingUp ? "U" : "D")}";
+                double branchTrunkX = trunkXBySourceGap.TryGetValue(trunkKey, out double assignedX)
+                    ? assignedX
+                    : (pStart.X + pEnd.X) * 0.5;
 
                 var pts = new List<SimPoint>
                 {
@@ -402,10 +596,12 @@ public static class LadderGraphLayoutEngine
             }
         }
 
-        // 6. Phát hiện nhánh đang hở để đặt nút mũi tên đóng nhánh (Close Branch Arrow — Ảnh 5 & 6)
+        // 6. Phát hiện nhánh đang hở để đặt nút mũi tên đóng nhánh (Close Branch Arrow — loại trừ OpenBranchStub vì bản thân stub vẽ nút '»' trực tiếp)
         foreach (var nl in nodeLayouts)
         {
-            if (nl.IsJunction || nl.Node.IsOutputOrAction || nl.Node.Kind == LadderElementKind.Label || nl.Node.Kind == LadderElementKind.EmptyBox)
+            if (nl.IsJunction ||
+                nl.Node.IsOutputOrAction ||
+                nl.Node.Kind is LadderElementKind.Label or LadderElementKind.EmptyBox or LadderElementKind.OpenBranchStub)
                 continue;
             if (outgoingByNode[nl.Node.Id].Count == 0)
             {
@@ -451,6 +647,22 @@ public static class LadderGraphLayoutEngine
 
     private static LadderNodeLayout MeasureNode(LadderGraphNode node, bool hasNoOutgoing)
     {
+        if (node.Kind == LadderElementKind.OpenBranchStub)
+        {
+            var stub = new LadderNodeLayout
+            {
+                Node = node,
+                Width = 0.0,
+                Height = 0.0,
+                IsJunction = false,
+                IsInlineGlyph = true,
+                IsRightAlignedOutput = false
+            };
+            stub.LeftPins.Add(new LadderPinLayout(node.Id, PlcPinNames.In, PlcPinDirection.Input, PlcPinCategory.BooleanFlow, LadderPinVisualSide.Left, 0, 0, 0, true, true));
+            stub.RightPins.Add(new LadderPinLayout(node.Id, PlcPinNames.Out, PlcPinDirection.Output, PlcPinCategory.BooleanFlow, LadderPinVisualSide.Right, 0, 0, 0, false, true));
+            return stub;
+        }
+
         if (node.Kind == LadderElementKind.BranchJunction)
         {
             var j = new LadderNodeLayout
@@ -554,6 +766,7 @@ public static class LadderGraphLayoutEngine
 
     private static double GetPrimaryFlowLocalOffsetY(LadderNodeLayout nl)
     {
+        if (nl.Node.Kind == LadderElementKind.OpenBranchStub) return 0.0;
         if (nl.IsJunction) return 4.0;
         if (nl.IsInlineGlyph) return InlineWireOffsetY;
         string primaryIn = PlcPinSchema.GetPrimaryFlowInputPin(nl.Node.Kind);
@@ -563,6 +776,15 @@ public static class LadderGraphLayoutEngine
 
     private static void FinalizePinCoordinates(LadderNodeLayout nl)
     {
+        if (nl.Node.Kind == LadderElementKind.OpenBranchStub)
+        {
+            for (int i = 0; i < nl.LeftPins.Count; i++)
+                nl.LeftPins[i] = nl.LeftPins[i] with { AnchorX = nl.X, AnchorY = nl.PrimaryFlowY, StubEndX = nl.X };
+            for (int i = 0; i < nl.RightPins.Count; i++)
+                nl.RightPins[i] = nl.RightPins[i] with { AnchorX = nl.X, AnchorY = nl.PrimaryFlowY, StubEndX = nl.X };
+            return;
+        }
+
         if (nl.IsJunction)
         {
             for (int i = 0; i < nl.LeftPins.Count; i++)

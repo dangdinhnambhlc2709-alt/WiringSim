@@ -252,6 +252,20 @@ public static class PlcInstructionCatalog
         Add(LadderElementKind.ModbusCommLoad, 13, "Modbus RTU", "Modbus_Comm_Load", "MB_COMM_LOAD", "Str.Plc.D.MB_LOAD", "#EAB308", false, true, true, "DB", "PORT", "BAUD", "PARITY", "STATUS");
         Add(LadderElementKind.ModbusMaster, 13, "Modbus RTU", "Modbus_Master", "Modbus_Master", "Str.Plc.D.MB_MASTER", "#EAB308", false, true, true, "DB", "MB_ADDR", "MODE", "ADDR,LEN", "DATA_PTR");
         Add(LadderElementKind.ModbusTcpClient, 13, "Modbus TCP", "MB_CLIENT", "MB_CLIENT", "Str.Plc.D.MB_CLIENT", "#D97706", false, true, true, "DB", "UNIT_ID", "MB_MODE", "ADDR,LEN", "DATA_PTR");
+
+        // Nút nhánh rỗng (Open Branch Stub »): đăng ký metadata tra cứu nội bộ, KHÔNG thêm vào _all (cây thư viện lệnh người dùng)
+        _byKind[LadderElementKind.OpenBranchStub] = new PlcInstructionMeta(
+            Kind: LadderElementKind.OpenBranchStub,
+            GroupIndex: 0,
+            GroupTitleKey: string.Empty,
+            SubGroupName: null,
+            Symbol: "»",
+            BoxHeader: "Open Branch",
+            DescKey: "Str.Plc.OpenBranch",
+            AccentHex: "#0EA5E9",
+            IsInlineGlyph: true,
+            IsOutputOrAction: false,
+            UsesDbBlock: false);
     }
 
     private static void Add(

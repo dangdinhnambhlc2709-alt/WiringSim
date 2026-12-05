@@ -119,8 +119,20 @@ public sealed partial class PlcRuntimeEngine
         bool collect = CollectLiveOverlay;
 
         // =========================================================================
-        // 0. NÚT NỐI ĐỒ THỊ (BRANCH JUNCTION / OR MERGE)
+        // 0. NÚT NỐI ĐỒ THỊ (BRANCH JUNCTION / OR MERGE) & NHÁNH RỖNG (OPEN BRANCH STUB)
         // =========================================================================
+        if (cn.Kind == LadderElementKind.OpenBranchStub)
+        {
+            bool stubIn = EvalCompiledBoolPin(compiled, cn, cn.IdxIn);
+            if (collect)
+            {
+                LiveNodePowerIn[cn.NodeId] = stubIn;
+                LiveNodePowerOut[cn.NodeId] = stubIn;
+            }
+            SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, stubIn);
+            return;
+        }
+
         if (cn.Kind == LadderElementKind.BranchJunction)
         {
             bool merged = EvalCompiledBoolPin(compiled, cn, cn.IdxIn);
