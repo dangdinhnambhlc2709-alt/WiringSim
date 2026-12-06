@@ -1,6 +1,6 @@
 # FEAT-001 — Nâng Cấp Độ Trung Thực Lõi Siemens S7-1200 (P0 Fidelity)
 
-- **Phiên bản đặc tả (Spec Version):** `v1.3` *(bản vá ổn định `S30` Zero-GC, hiệu chỉnh audit G3 §8.2 và bổ sung `DEV-08` / `API-F7` — trình chủ dự án xác nhận trước khi `git push`)*
+- **Phiên bản đặc tả (Spec Version):** `v1.3` *(đã chốt `[VERIFY-01]`..`[VERIFY-11]`, đăng ký §4.2.E, §4.2.F `API-F1`..`API-F7`, `DEV-01`..`DEV-08` và hiệu chỉnh audit G3 §8.2 — Chủ dự án xác nhận ngày `2026-12-06`)*
 - **Trạng thái (Status):** `IMPLEMENTED` *(hoàn tất Đợt 1 B1–B3, Đợt 2 B4–B6 & ổn định `v1.3` ngày `2026-12-06`; 10/10 lượt chạy liên tiếp 122/122 xUnit cases Passed; 0 Error / 0 C# Warning; `S30 TotalAlloc = 0 B`)*
 - **Ưu tiên (Priority):** `P0`
 - **Phạm vi nền tảng:** `WiringSim.Core`, `WiringSim.Tests` *(thuần tầng lõi & kiểm thử; chưa chỉnh sửa UI)*
@@ -344,10 +344,10 @@ Toàn bộ **30 kịch bản** (`35` xUnit cases thực tế: `29` `[Fact]` + `S
 
 - `[x] G1` — Chủ dự án đã phê duyệt Phương án A cho toàn bộ 11 mục `[VERIFY-01]`..`[VERIFY-11]` (`2026-12-05` / `2026-12-06`).
 - `[x] G2` — Đã hoàn tất grep/kiểm chứng mã nguồn thật cho `G2.1`, `G2.2`, `G2.3`, `G2.4` (§8.1).
-- `[x] G3` — Đã rà soát toàn bộ 87 Unit Tests (124 lời gọi `ExecuteScanCycle`), xác nhận **0** bước sub-ms và **0** bước lẻ ms (§8.2).
+- `[x] G3` — Đã rà soát toàn bộ 10 tệp kiểm thử nền / 87 Unit Tests (126 lời gọi `ExecuteScanCycle`), xác nhận **0** bước sub-ms và **0** bước lẻ ms (§8.2).
 - `[x] G4` — `File Allowlist` chính thức đã khóa (§8.3); đặc tả đã hoàn tất triển khai và chuyển trạng thái **`IMPLEMENTED`**.
 
-### 7.3. Khối ký xác nhận hoàn tất đặc tả (`v1.2 IMPLEMENTED`)
+### 7.3. Khối ký xác nhận hoàn tất đặc tả (`v1.2` / `v1.3 IMPLEMENTED`)
 
 | Hạng mục xác nhận | Trạng thái | Người xác nhận | Ngày xác nhận |
 |---|---|---|---|
@@ -355,6 +355,7 @@ Toàn bộ **30 kịch bản** (`35` xUnit cases thực tế: `29` `[Fact]` + `S
 | Phê duyệt đăng ký 5 API public bổ sung §4.2.E và 6 hành vi gia cố §4.2.F (`API-F1`..`API-F6`) | `[x] Đã xác nhận` | Chủ dự án | 2026-12-06 |
 | Phê duyệt giữ nhánh đồng bộ `String`/`DTL` (`API-F1`) kèm sổ lệch chuẩn `DEV-06`, `DEV-07` | `[x] Đã xác nhận` | Chủ dự án | 2026-12-06 |
 | Xác nhận nghiệm thu `122/122` xUnit cases (`87` nền cũ + `35` từ `30` kịch bản `S01..S30`), `0 Error / 0 Warning`, `S30 = 0 B/scan` | `[x] Đạt 100%` | Chủ dự án / Kỹ sư triển khai | 2026-12-06 |
+| Phê duyệt bản vá `v1.3`: `API-F7` (cách ly cache theo từng model, xóa `PlcModelMutationCounter`, chọn **PA-1a** giữ nguyên `122/122`), hiệu chỉnh §8.2 và bổ sung `DEV-08` | `[x] Đã xác nhận` | Chủ dự án | 2026-12-06 |
 
 ---
 
