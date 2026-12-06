@@ -7,9 +7,17 @@ using Xunit.Abstractions;
 namespace WiringSim.Tests;
 
 /// <summary>
-/// Bộ kiểm thử chuẩn độ trung thực lõi Siemens S7-1200 P0 theo đặc tả FEAT-001 (v1.1 APPROVED).
+/// Cô lập thực thi tuần tự cho bộ kiểm thử chuẩn S7-1200 P0 (đặc biệt S30 Zero-GC)
+/// nhằm tránh nhiễu chéo runtime/thread-pool từ các test collection song song khác.
+/// </summary>
+[CollectionDefinition("PlcFidelityZeroGcIsolated", DisableParallelization = true)]
+public sealed class PlcFidelityZeroGcCollection { }
+
+/// <summary>
+/// Bộ kiểm thử chuẩn độ trung thực lõi Siemens S7-1200 P0 theo đặc tả FEAT-001 (v1.3 IMPLEMENTED).
 /// Không sửa/xóa bất kỳ tệp kiểm thử cũ nào (bảo toàn 87/87 tests nền).
 /// </summary>
+[Collection("PlcFidelityZeroGcIsolated")]
 public sealed class PlcS71200FidelityP0Tests
 {
     private readonly ITestOutputHelper _output;
@@ -1684,8 +1692,16 @@ public sealed class PlcS71200FidelityP0Tests
         var rt = new PlcRuntimeEngine { CollectLiveOverlay = false };
         rt.PhysicalDi[0] = true;
 
-        // Warm-up 10 vòng quét (biên dịch CompiledNetwork, điền _operandCache, đồng bộ _optimizedDbSlots, làm nóng JIT)
-        for (int i = 0; i < 10; i++)
+        // Chuẩn bị sẵn DraftProgram tách biệt TRƯỚC vùng đo (PA-1a: chứng minh sửa DraftProgram không vô hiệu hóa cache của LoadedProgram)
+        var draftProg = new PlcProgramModel();
+        var draftTag = new PlcTagEntry { Name = "DRAFT_BTN", Address = "%I0.2", DataType = "Bool" };
+        draftProg.Tags.Add(draftTag);
+        var draftDb = draftProg.CreateDataBlock(20, "DraftDB");
+        var draftField = new PlcDbField { Name = "DraftSpeed", DataType = "Int", InitialValue = "10" };
+        draftDb.Fields.Add(draftField);
+
+        // Warm-up 50 vòng quét (vượt ngưỡng 30 lượt của Tiered Compilation .NET 8, biên dịch CompiledNetwork, điền _operandCache, đồng bộ _optimizedDbSlots)
+        for (int i = 0; i < 50; i++)
         {
             rt.PhysicalDi[1] = (i & 1) == 0;
             rt.ExecuteScanCycle(prog, 50L);
@@ -1697,6 +1713,15 @@ public sealed class PlcS71200FidelityP0Tests
         long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < measuredScans; i++)
         {
+            if (i == 500)
+            {
+                // Đột biến mạnh trên DraftProgram khác ngay giữa vòng đo -> tuyệt đối không làm lệch cache hay cấp phát trên LoadedProgram (prog)
+                draftProg.SystemMemoryByte = 5;
+                draftTag.Address = "%I0.5";
+                draftDb.IsOptimized = false;
+                draftField.InitialValue = "999";
+            }
+
             rt.PhysicalDi[1] = (i & 1) == 0;
             rt.ExecuteScanCycle(prog, 50L);
         }
@@ -1710,8 +1735,12 @@ public sealed class PlcS71200FidelityP0Tests
 
         Assert.Equal(0L, deltaBytes);
         Assert.True(msPerScan < 0.5, $"Average scan time {msPerScan:F4} ms/scan exceeded 0.5 ms/scan budget.");
+        Assert.Equal(5, draftProg.SystemMemoryByte);
+        Assert.False(draftDb.IsOptimized);
+        Assert.Equal(1, prog.SystemMemoryByte);
+        Assert.True(optDb.IsOptimized);
         Assert.True(rt.PhysicalDq[0]); // TON đã quá 500ms
-        Assert.True(rt.PhysicalDq[1]); // CTU đã đạt PV=500 (500 cạnh lên trong 1000 scan)
+        Assert.True(rt.PhysicalDq[1]); // CTU đã đạt PV=500 (525 cạnh lên trong 1050 scan)
         Assert.Equal(101, rt.ReadWordOrConstant("\"MotorDB\".Target"));
     }
 }

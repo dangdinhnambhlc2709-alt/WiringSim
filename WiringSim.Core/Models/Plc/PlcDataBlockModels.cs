@@ -21,40 +21,42 @@ public sealed class PlcDbField
     private int? _byteOffset;
     private int? _bitOffset;
 
+    internal int MutationVersion { get; private set; }
+
     public string Name
     {
         get => _name;
-        set { if (!string.Equals(_name, value, StringComparison.Ordinal)) { _name = value; PlcModelMutationCounter.Bump(); } }
+        set { if (!string.Equals(_name, value, StringComparison.Ordinal)) { _name = value; MutationVersion++; } }
     }
 
     public string DataType
     {
         get => _dataType;
-        set { if (!string.Equals(_dataType, value, StringComparison.Ordinal)) { _dataType = value; PlcModelMutationCounter.Bump(); } }
+        set { if (!string.Equals(_dataType, value, StringComparison.Ordinal)) { _dataType = value; MutationVersion++; } }
     }
 
     public string InitialValue
     {
         get => _initialValue;
-        set { if (!string.Equals(_initialValue, value, StringComparison.Ordinal)) { _initialValue = value; PlcModelMutationCounter.Bump(); } }
+        set { if (!string.Equals(_initialValue, value, StringComparison.Ordinal)) { _initialValue = value; MutationVersion++; } }
     }
 
     public bool Retain
     {
         get => _retain;
-        set { if (_retain != value) { _retain = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_retain != value) { _retain = value; MutationVersion++; } }
     }
 
     public int? ByteOffset
     {
         get => _byteOffset;
-        set { if (_byteOffset != value) { _byteOffset = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_byteOffset != value) { _byteOffset = value; MutationVersion++; } }
     }
 
     public int? BitOffset
     {
         get => _bitOffset;
-        set { if (_bitOffset != value) { _bitOffset = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_bitOffset != value) { _bitOffset = value; MutationVersion++; } }
     }
 
     public string Comment { get; set; } = string.Empty;
@@ -83,28 +85,30 @@ public sealed class PlcDataBlock
     private PlcDataBlockKind _kind = PlcDataBlockKind.Global;
     private bool _isOptimized = true;
 
+    internal int MutationVersion { get; private set; }
+
     public int Number
     {
         get => _number;
-        set { if (_number != value) { _number = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_number != value) { _number = value; MutationVersion++; } }
     }
 
     public string Name
     {
         get => _name;
-        set { if (!string.Equals(_name, value, StringComparison.Ordinal)) { _name = value; PlcModelMutationCounter.Bump(); } }
+        set { if (!string.Equals(_name, value, StringComparison.Ordinal)) { _name = value; MutationVersion++; } }
     }
 
     public PlcDataBlockKind Kind
     {
         get => _kind;
-        set { if (_kind != value) { _kind = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_kind != value) { _kind = value; MutationVersion++; } }
     }
 
     public bool IsOptimized
     {
         get => _isOptimized;
-        set { if (_isOptimized != value) { _isOptimized = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_isOptimized != value) { _isOptimized = value; MutationVersion++; } }
     }
 
     public string? OwnerBlockRef { get; set; }

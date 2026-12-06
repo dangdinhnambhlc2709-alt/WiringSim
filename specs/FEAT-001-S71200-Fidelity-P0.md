@@ -1,7 +1,7 @@
 # FEAT-001 — Nâng Cấp Độ Trung Thực Lõi Siemens S7-1200 (P0 Fidelity)
 
-- **Phiên bản đặc tả (Spec Version):** `v1.2` *(đã chốt `[VERIFY-01]`..`[VERIFY-11]`, đăng ký đầy đủ §4.2.E, §4.2.F và `DEV-01`..`DEV-07`)*
-- **Trạng thái (Status):** `IMPLEMENTED` *(hoàn tất Đợt 1 B1–B3 & Đợt 2 B4–B6 ngày `2026-12-06`; 122/122 xUnit cases Passed; 0 Error / 0 Warning; 0 B/scan)*
+- **Phiên bản đặc tả (Spec Version):** `v1.3` *(bản vá ổn định `S30` Zero-GC, hiệu chỉnh audit G3 §8.2 và bổ sung `DEV-08` / `API-F7` — trình chủ dự án xác nhận trước khi `git push`)*
+- **Trạng thái (Status):** `IMPLEMENTED` *(hoàn tất Đợt 1 B1–B3, Đợt 2 B4–B6 & ổn định `v1.3` ngày `2026-12-06`; 10/10 lượt chạy liên tiếp 122/122 xUnit cases Passed; 0 Error / 0 C# Warning; `S30 TotalAlloc = 0 B`)*
 - **Ưu tiên (Priority):** `P0`
 - **Phạm vi nền tảng:** `WiringSim.Core`, `WiringSim.Tests` *(thuần tầng lõi & kiểm thử; chưa chỉnh sửa UI)*
 - **Tham chiếu bắt buộc:** [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.2`)
@@ -219,7 +219,7 @@ Toàn bộ các thành viên `public` phát sinh trong quá trình triển khai 
 | 4 | `WiringSim.Core/Models/Plc/PlcCompilerAndRuntime.cs` | `PlcTimerDbState`: `StartVirtualTimeMs` (`long`), `AccumulatedMs` (`long`), `LastEvaluatedTimeMs` (`long`), `HasStarted` (`bool`) | Lưu mốc thời gian ảo cho lõi IEC Timer `on-call` (`REQ-03`, `BH-11..15`), đã mô tả khái niệm ở §1 nhưng đăng ký tường minh chữ ký tại `v1.2`. |
 | 5 | `WiringSim.Core/Models/Plc/PlcValueAndOperandResolver.cs` | `ResolvedOperand.Invalid(string raw, string error, string? diagnosticCode = null)` | Mở rộng tham số mặc định ở cuối `string? diagnosticCode = null` (tương thích ngược 100% lời gọi 2 tham số cũ) để gắn mã `E-DB-001`/`E-DB-002`/`E-OP-001`. |
 
-#### F. Hành vi gia cố nội bộ Đợt 2 (Batch B4–B5 — `API-F1`..`API-F6`, đăng ký tại `v1.2`)
+#### F. Hành vi gia cố nội bộ Đợt 2 & Ổn định `v1.3` (`API-F1`..`API-F7`)
 
 | Mã | Tệp (trong Allowlist §8.3) | Hành vi gia cố | Ghi chú & Truy vết |
 |---|---|---|---|
@@ -229,6 +229,7 @@ Toàn bộ các thành viên `public` phát sinh trong quá trình triển khai 
 | `API-F4` | `WiringSim.Core/Models/Plc/PlcValueAndOperandResolver.cs` | `BuildSlicedOperand(...)` kiểm tra bổ sung `IsOptimized == true` trên DB mục tiêu của Tag gốc và phát `E-DB-001` khi dùng Tag Slice (VD: `"DbTag".%X0`) trỏ vào offset của Optimized DB. | Bảo đảm nhất quán `BH-20` cho cả truy cập trực tiếp lẫn qua Tag Slice. |
 | `API-F5` | `WiringSim.Core/Models/Plc/PlcValueAndOperandResolver.cs`, `PlcCompilerAndRuntime.cs` | Siết chặt phạm vi `E-DB-002`: chỉ phát khi (a) DB đã khai báo thiếu trường/thành viên hoặc (b) tên symbolic `"UnknownDB".Field` không khớp DB/Tag nào; địa chỉ `%DBn` sai cú pháp/vượt biên dùng `E-OP-001` lúc biên dịch nhưng vẫn được `IsDbAccessError` bắt lỗi `0x8205` lúc chạy. Bổ sung tra cứu `FindDataBlockByName` ở bước 5C. | Chốt chặn bảo vệ 100% 87 test nền cũ (`BH-21`). |
 | `API-F6` | `WiringSim.Core/Models/Plc/PlcGraphCompiler.cs` | Gắn mã `E-OP-001` cho lỗi sai kiểu Timer DB trên `CoilRT`/`CoilPT` (`CheckTimerDbType`) và lỗi biểu thức `CALCULATE`, bảo toàn nguyên từng ký tự thông điệp cũ. | Hoàn thiện độ phủ `BH-24`. |
+| `API-F7` | `WiringSim.Core/Models/Plc/PlcLadderModels.cs`, `PlcDataBlockModels.cs`, `PlcCompilerAndRuntime.cs`, `WiringSim.Tests/PlcS71200FidelityP0Tests.cs` | Loại bỏ bộ đếm tĩnh toàn tiến trình `PlcModelMutationCounter`, thay bằng `internal int MutationVersion` cục bộ trên `PlcTagEntry`/`PlcDbField`/`PlcDataBlock` và dấu băm 0-alloc `PlcProgramModel.ComputeLocalMutationStamp()` (không thêm back-reference `owner`, không đổi bất kỳ chữ ký `public` nào) để khóa hiệu lực `_operandCache` theo **từng `PlcProgramModel`**. Chỉnh sửa `DraftProgram` không còn làm mất hiệu lực cache của `LoadedProgram` đang chạy. Kiểm thử `S30` nâng warm-up `10 → 50` scan, cô lập `[Collection("PlcFidelityZeroGcIsolated", DisableParallelization = true)]` và gộp xác minh cách ly `DraftProgram` vs `LoadedProgram` ngay trong `S30` theo **PA-1a** (giữ nguyên mốc nền `122/122`). | Khắc phục triệt để nguyên nhân kép `H2 + H1` gây flake `S30` (`1048 B`, 1/7 lượt chạy trên clone sạch); đã xác minh `10/10` lượt chạy liên tiếp đạt `0 B` (`v1.3`). |
 
 *(Danh sách File Allowlist chính thức cuối cùng đã khóa nằm tại **§8.3**.)*
 
@@ -269,7 +270,7 @@ Toàn bộ **30 kịch bản** (`35` xUnit cases thực tế: `29` `[Fact]` + `S
 | `S27` | `DB Retain/Init` | Optimized DB có trường `BatchCount (Int, Retain=true, InitialValue="1")` và `TempStep (Int, Retain=false, InitialValue="5")`; ghi `BatchCount=9`, `TempStep=99`, sau đó chuyển `STOP → RUN`. | Sau `STOP → RUN`: `BatchCount == 9` (giữ Retain), `TempStep == 5` (khôi phục `InitialValue`, theo `[VERIFY-10]` A). |
 | `S28` | `Counter DataTypes` | Kiểm tra đủ 6 kiểu nguyên `SInt`, `USInt`, `Int`, `UInt`, `DInt`, `UDInt` trên `CTU`/`CTD`/`CTUD` ở cả biên dưới và biên trên. | Mọi kiểu chặn ngưỡng chính xác tại `MinBound..MaxBound`, không tràn số âm/dương. |
 | `S29` | `PlcDiagnostic Compat` | Tạo `new PlcDiagnostic(true, 1, "n1", "msg")` (4 tham số cũ) và `new PlcDiagnostic(true, 1, "n1", "msg", PlcDiagnosticCodes.DbOptimizedAbsoluteAccess)` (5 tham số). | Cả hai biên dịch và hoạt động bình thường; `Code` mặc định là `null` với constructor 4 tham số. |
-| `S30` | `Zero-GC Hot Path` | Warm-up rồi chạy 1.000 vòng quét `ExecuteScanCycle` với `CollectLiveOverlay = false` trên mạch có Timer, Counter, Math, `:P` và đọc/ghi Optimized DB (`P1b`). | Tổng cấp phát bộ nhớ trên luồng hiện tại (`GC.GetAllocatedBytesForCurrentThread()`) đạt ngân sách Zero-GC (**0 B / scan** sau warm-up). |
+| `S30` | `Zero-GC Hot Path` | Warm-up (50 scan) rồi chạy 1.000 vòng quét `ExecuteScanCycle` với `CollectLiveOverlay = false` trên mạch có Timer, Counter, Math, `:P` và đọc/ghi Optimized DB (`P1b`), đồng thời sửa một `DraftProgram` độc lập giữa vòng đo (`PA-1a`, cô lập song song). | Tổng cấp phát bộ nhớ trên luồng hiện tại (`GC.GetAllocatedBytesForCurrentThread()`) đạt ngân sách Zero-GC (**0 B / scan** sau warm-up); `DraftProgram` đổi không làm vô hiệu cache của `LoadedProgram`. |
 
 ---
 
@@ -370,8 +371,8 @@ Toàn bộ **30 kịch bản** (`35` xUnit cases thực tế: `29` `[Fact]` + `S
 
 ### 8.2. Kết quả audit Cổng G3 (`ExecuteScanCycle` trong toàn bộ 87 Unit Tests)
 
-- **Phạm vi quét:** Toàn bộ 9 tệp kiểm thử trong `WiringSim.Tests` (`CoreWave1RegressionTests.cs`, `CoreWave2RegressionTests.cs`, `CoreWave3RegressionTests.cs`, `CoreWave4PerformanceTests.cs`, `CrossPlatformSyncTests.cs`, `PlcGraphAndPinSchemaTests.cs`, `PlcMigrationAndSerializationTests.cs`, `PlcScanCycleAlgorithmTests.cs`, `UiWavesVerificationTests.cs`).
-- **Tổng số lời gọi `ExecuteScanCycle(...)`:** **124 lời gọi**.
+- **Phạm vi quét:** Toàn bộ **10 tệp kiểm thử nền (87 Unit Tests)** trong `WiringSim.Tests` (`CoreWave1RegressionTests.cs`, `CoreWave2RegressionTests.cs`, `CoreWave3RegressionTests.cs`, `CoreWave4PerformanceTests.cs`, `CrossPlatformSyncTests.cs`, `PlcBranchAndLayoutTests.cs`, `PlcGraphAndPinSchemaTests.cs`, `PlcMigrationAndSerializationTests.cs`, `PlcScanCycleAlgorithmTests.cs`, `UiWavesVerificationTests.cs`).
+- **Tổng số lời gọi `ExecuteScanCycle(...)`:** **126 lời gọi** trong 10 tệp nền (`124` trong 8 tệp lõi + `2` trong `UiWavesVerificationTests.cs` + `0` trong `PlcBranchAndLayoutTests.cs` gồm `9 [Fact]`). *(Quét bổ sung trên tệp mới `PlcS71200FidelityP0Tests.cs` ở `v1.2`: toàn bộ lời gọi dùng `long` nguyên ms hoặc `double` nguyên ms, `0` sub-ms, `0` lẻ ms.)*
 - **Tập giá trị `deltaSeconds` thực tế được truyền:**
   - `0.02` (`20 ms`), `0.05` (`50 ms`), `0.1` (`100 ms`), `0.2` (`200 ms`), `0.25` (`250 ms`), `0.30` (`300 ms`), `0.4` (`400 ms`), `0.45` (`450 ms`), `0.5` (`500 ms`), `0.6` (`600 ms`), `1.0` (`1000 ms`), `1.5` (`1500 ms`), `2.5` (`2500 ms`).
   - Tại `UiWavesVerificationTests.cs:647-650`, helper `Scan(int count = 1, double dt = 0.05)` luôn được gọi với giá trị mặc định `dt = 0.05` (`50 ms`).
@@ -419,21 +420,30 @@ Toàn bộ **30 kịch bản** (`35` xUnit cases thực tế: `29` `[Fact]` + `S
 
 ---
 
-## Phụ lục A — Sổ lệch chuẩn có kiểm soát (`DEV-01`..`DEV-07`) & Changelog
+## Phụ lục A — Sổ lệch chuẩn có kiểm soát (`DEV-01`..`DEV-08`) & Changelog
 
-### A.1. Sổ lệch chuẩn (`DEV-01`..`DEV-07`)
+### A.1. Sổ lệch chuẩn (`DEV-01`..`DEV-08`)
 
 | Mã | Nội dung lệch chuẩn so với phần cứng S7-1200 vật lý | Lý do kỹ thuật / Tương thích ngược | Kế hoạch về sau |
 |---|---|---|---|
 | `DEV-01` | `TON` trên vòng quét sườn lên `IN: 0 -> 1` chốt `StartVirtualTimeMs = nowMs - deltaMs` nên `ET` vòng đầu bằng `deltaMs` thay vì `0 ms` (chốt tại `[VERIFY-02]` A). | Bảo toàn tuyệt đối test hồi quy cũ `PlcScanCycleAlgorithmTests.cs:266-271` (`0.30 + 0.45 + 0.25 == 1000 ms`) theo bất biến cấm sửa test cũ. | Giữ nguyên ở P0; chỉ xem xét chế độ `StrictHardwareTonEdge` nếu mở cấu hình CPU ở P1+. |
 | `DEV-02` | DB legacy chưa khai báo trong `PlcProgramModel.DataBlocks` tự động xử lý như `Non-optimized` (`IsOptimized = false`) thay vì báo lỗi biên dịch (chốt tại `[VERIFY-05]` A). | Bảo toàn 100% tệp dự án `.json` v1/v2 cũ và các test dùng trực tiếp `%DBn.DBWn` trước khi có bảng `DataBlocks`. | Khi có màn hình DB Editor (UI), mọi DB mới người dùng tạo đều qua `CreateDataBlock` (`IsOptimized = true`). |
-| `DEV-03` | Độ phân giải đồng hồ ảo của `PlcScanScheduler` là `1 ms` (`long VirtualTimeMs`), không mô phỏng độ trễ micro-giây của bus phần cứng (chốt tại `[VERIFY-07]` A + G3). | Khớp kiểu `Time` IEC 61131-3 (32-bit signed ms) và toàn bộ 124 lời gọi test hiện hành; loại trừ sai số tích lũy `double`. | Đủ cho toàn bộ mô phỏng OB1 / Timer / Clock Memory; nâng lên `µs` chỉ khi mô phỏng ngắt tốc độ cao OB40/PTO. |
+| `DEV-03` | Độ phân giải đồng hồ ảo của `PlcScanScheduler` là `1 ms` (`long VirtualTimeMs`), không mô phỏng độ trễ micro-giây của bus phần cứng (chốt tại `[VERIFY-07]` A + G3). | Khớp kiểu `Time` IEC 61131-3 (32-bit signed ms) và toàn bộ 126 lời gọi trong 10 tệp test nền hiện hành; loại trừ sai số tích lũy `double`. | Đủ cho toàn bộ mô phỏng OB1 / Timer / Clock Memory; nâng lên `µs` chỉ khi mô phỏng ngắt tốc độ cao OB40/PTO. |
 | `DEV-04` | Lỗi truy cập DB / chia `0` / tràn số chỉ đặt `ENO = false` và ghi `LastErrorCode`, chưa kích hoạt khối ngắt lỗi `OB121`/`OB122`. | `OB121`/`OB122` nằm ngoài phạm vi P0 (§2 Out of Scope); tránh làm CPU dừng bất ngờ khi học viên thử nghiệm mạch. | Bổ sung trong đặc tả P1+ về hệ thống OB mở rộng. |
 | `DEV-05` | Chưa có giao diện UI quản lý `DataBlocks` và nút chuyển đổi `Optimized / Non-optimized` trong `FEAT-001`. | Tách biệt rõ ràng tầng Core (`FEAT-001`) và tầng UI để tuân thủ quy tắc Single-Active-FEAT & giảm rủi ro hồi quy. | Mở đặc tả riêng `FEAT-002` (UI Data Block Editor cho cả WPF & Avalonia) sau khi `FEAT-001` hoàn tất. |
 | `DEV-06` | Nhánh đồng bộ trường `String` / `DTL` của Optimized Global DB vào `_optimizedDbSlots` (`API-F1` trong `PlcRuntimeEngine.Extended.cs`) lưu trực tiếp `PlcValue` (`string` tối đa 254 ký tự / `PlcDtlValue`) thay vì bố cục byte thô có 2 byte header `[MaxLen, CurLen]` như S7-1200 vật lý; không ảnh hưởng Zero-GC đường nóng của các kiểu giá trị nhưng thao tác chuỗi động có thể cấp phát `string` .NET. | Đảm bảo nhất quán giữa lệnh String/DTL (`ReadStringOperand`/`WriteStringOperand`/`TryReadDtlOperand`/`WriteDtlOperand`) với mảng slot `PlcValue[]` của Optimized Global DB mà không phá vỡ tương thích ngược `StringStore`/`DtlStore`. | Giữ nguyên ở P0 (đã được chủ dự án phê duyệt); xem xét bộ đệm `char[]` cố định nếu tối ưu Zero-GC cho lệnh String ở P1+. |
 | `DEV-07` | `PlcRuntimeEngine.ResetAllMemory()` (chốt tại `[VERIFY-11]` A) xóa sạch toàn bộ slot Optimized Global DB về `0`/`false`/`""` (bỏ qua cả `InitialValue` và `Retain`) kèm `Scheduler.Reset()`, khác với khởi động `STOP → RUN` (`ApplyStartupMemoryClear` khôi phục `InitialValue` cho `Retain = false` và giữ `Retain = true`). | Cung cấp thao tác xóa sạch trạng thái hoàn toàn (tương đương Memory Reset / MRES) xác định khi nạp chương trình mới hoặc đặt lại mô phỏng, tránh nhầm lẫn với chuyển chế độ `STOP → RUN`. | Giữ phân tách rõ hai đường `ResetAllMemory()` (MRES) và `NotifyStopToRunTransition()` (`STOP → RUN`). |
+| `DEV-08` | Các mã lỗi thực thi (`LastErrorCode`) `0x8201` (chia `0`), `0x8203` (tràn số / vượt biên kiểu), `0x8205` (lỗi truy cập DB) và `0x8206` (lỗi biểu thức `CALCULATE`) là **quy ước nội bộ của WiringSim**, không phải mã sự kiện chẩn đoán / `RET_VAL` phần cứng công bố của Siemens S7-1200 (vốn sử dụng nhóm `16#80xx`/`16#81xx`/`16#85xx` theo từng lệnh và `Event ID` trong Diagnostic Buffer). | Giữ bảng mã lỗi ngắn gọn, nhất quán với `LastErrorCode` hiện hữu của `PlcRuntimeEngine` để phục vụ hiển thị chẩn đoán và kiểm thử P0 mà không phá vỡ cấu trúc lõi. | Khi mở rộng Diagnostic Buffer / `OB121`/`OB122` ở P1+, ánh xạ sang bảng `Event ID` / `RET_VAL` chuẩn TIA Portal. |
 
 ### A.2. Changelog (`FEAT-001-S71200-Fidelity-P0.md`)
+
+- **`v1.3` (2026-12-06):** Bản vá ổn định `S30` Zero-GC, hiệu chỉnh audit cổng G3 §8.2 và bổ sung `DEV-08` *(trình chủ dự án xác nhận)*:
+  - **Chẩn đoán flake `S30` (`TotalAlloc = 1048 B`, 1/7 lượt chạy trên clone sạch):** Xác định nguyên nhân kép **`H2` (xác nhận về mặt kiến trúc) + `H1` (nhiễu runtime bổ trợ)**:
+    - `H2`: Bộ đếm tĩnh toàn tiến trình `PlcModelMutationCounter` (`PlcLadderModels.cs:13`) bị tăng khi mọi `PlcProgramModel` khác thay đổi (`PlcLadderModels.cs:37,50,63,658,696,702,708,714`; `PlcDataBlockModels.cs:27,33,39,45,51,57,89,95,101,107`), làm `PlcRuntimeEngine.EnsureOperandCacheValid` (`PlcCompilerAndRuntime.cs:1234-1248`) đánh rớt đường nóng của `LoadedProgram` vào `ComputeTagAndSysClkSignature()` khi chạy xUnit song song hoặc khi UI chỉnh sửa `DraftProgram`.
+    - `H1`: `S30` chỉ warm-up `10` scan (dưới ngưỡng 30 lượt kích hoạt Tiered JIT của .NET 8) trong khi chạy song song với 10 test collection khác; chạy 5 lượt tuần tự (`xUnit.ParallelizeTestCollections=false`) đạt `5/5` Passed (`122/122`).
+  - **Khắc phục triệt để (`API-F7`):** Xóa bỏ `PlcModelMutationCounter`, chuyển sang `internal int MutationVersion` cục bộ trên `PlcTagEntry`/`PlcDbField`/`PlcDataBlock` và `PlcProgramModel.ComputeLocalMutationStamp()` (0-alloc, dùng `RuntimeHelpers.GetHashCode`, **không** thêm back-reference `owner`, **không** đổi chữ ký `public`). Trong `S30`, giữ nguyên ngưỡng `Assert.Equal(0L, deltaBytes)`, nâng warm-up `10 → 50` scan, cô lập `[Collection("PlcFidelityZeroGcIsolated", DisableParallelization = true)]`, và chọn **PA-1a** (thêm bước sửa `DraftProgram` ngay trong `S30` ở vòng đo `i == 500`, giữ nguyên mốc nền `122/122` xUnit cases).
+  - **Kiểm chứng ổn định:** `dotnet build WiringSim.sln --no-restore -m:1 -v minimal` đạt **0 Error / 0 C# Warning** (cùng 2 cảnh báo đóng gói NuGet Android `XA0141` đã biết trên `SkiaSharp.NativeAssets.Android 2.88.9`); chạy **10/10 lượt liên tiếp** full-suite đạt **122/122 Passed**, `S30 TotalAlloc = 0 B` ở cả 10 lượt (`0.0101–0.0107 ms/scan`). Tái xác nhận P1: `AdvanceForScan` đúng **1 điểm gọi** (`PlcCompilerAndRuntime.cs:1400`), `_clockElapsedSeconds` = `0`, `PlcModelMutationCounter` = `0`.
+  - **Hiệu chỉnh tài liệu:** Cập nhật §8.2 từ `"9 tệp kiểm thử / 124 lời gọi"` thành **`10 tệp kiểm thử nền (87 Unit Tests) / 126 lời gọi`** (bổ sung `PlcBranchAndLayoutTests.cs` với `0` lời gọi và `2` lời gọi của `UiWavesVerificationTests.cs`; đồng bộ `DEV-03`); bổ sung **`DEV-08`** ghi rõ `0x8201`/`0x8203`/`0x8205`/`0x8206` là mã quy ước nội bộ của WiringSim.
 
 - **`v1.2` (2026-12-06):** Chuyển trạng thái sang **`IMPLEMENTED`** và hoàn tất ký xác nhận (§7.3) sau khi hoàn thành toàn bộ Đợt 1 (`B1`–`B3`) và Đợt 2 (`B4`–`B6`) trên đúng `10/10` tệp Allowlist §8.3:
   - Kết quả nghiệm thu: `dotnet build WiringSim.sln --no-restore -m:1 -v minimal` đạt **0 Error / 0 Warning** (5 project); `dotnet test WiringSim.Tests\WiringSim.Tests.csproj --no-build -v minimal` đạt **122 / 122 Passed** (`0 Failed`, `0 Skipped`), gồm **87/87 test nền cũ** (nguyên vẹn 100%) + **30 kịch bản S = 35 xUnit cases** (`29 [Fact]` + `S28 [Theory]` × 6 kiểu nguyên).

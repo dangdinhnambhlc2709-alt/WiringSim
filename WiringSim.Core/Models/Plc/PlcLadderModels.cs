@@ -1,21 +1,10 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using System.Threading;
 using WiringSim.Models.Enums;
 
 namespace WiringSim.Models.Plc;
-
-/// <summary>
-/// Bộ đếm phiên bản nhẹ (Zero-GC, 1 lệnh atomic) theo dõi đột biến trên Tags, DataBlocks và System/Clock
-/// để <see cref="PlcRuntimeEngine"/> không phải tính lại chữ ký hàm băm mỗi vòng quét ổn định.
-/// </summary>
-internal static class PlcModelMutationCounter
-{
-    private static int _version;
-    internal static int Current => Volatile.Read(ref _version);
-    internal static void Bump() => Interlocked.Increment(ref _version);
-}
 
 /// <summary>
 /// Ánh xạ ký hiệu biến PLC (PLC Tag Table chuẩn IEC 61131-3), ví dụ %I0.0 -> "START", %Q0.0 -> "LAMP1", %MW2 -> "SEQUENCE".
@@ -26,6 +15,8 @@ public sealed class PlcTagEntry
     private string _address = string.Empty;
     private string _dataType = "Bool";
 
+    internal int MutationVersion { get; private set; }
+
     public string Name
     {
         get => _name;
@@ -34,7 +25,7 @@ public sealed class PlcTagEntry
             if (!string.Equals(_name, value, StringComparison.Ordinal))
             {
                 _name = value;
-                PlcModelMutationCounter.Bump();
+                MutationVersion++;
             }
         }
     }
@@ -47,7 +38,7 @@ public sealed class PlcTagEntry
             if (!string.Equals(_address, value, StringComparison.Ordinal))
             {
                 _address = value;
-                PlcModelMutationCounter.Bump();
+                MutationVersion++;
             }
         }
     }
@@ -60,7 +51,7 @@ public sealed class PlcTagEntry
             if (!string.Equals(_dataType, value, StringComparison.Ordinal))
             {
                 _dataType = value;
-                PlcModelMutationCounter.Bump();
+                MutationVersion++;
             }
         }
     }
@@ -655,7 +646,7 @@ public sealed class PlcProgramModel
             OwnerBlockRef = ownerBlockRef
         };
         DataBlocks.Add(db);
-        PlcModelMutationCounter.Bump();
+        _localMutationVersion++;
         return db;
     }
 
@@ -685,6 +676,7 @@ public sealed class PlcProgramModel
     }
 
     // Cấu hình Vùng nhớ hệ thống, Xung nhịp vuông, Watchdog & Hành vi ngõ ra khi STOP
+    private int _localMutationVersion;
     private bool _enableSystemMemory = true;
     private int _systemMemoryByte = 1;
     private bool _enableClockMemory = true;
@@ -693,25 +685,25 @@ public sealed class PlcProgramModel
     public bool EnableSystemMemory
     {
         get => _enableSystemMemory;
-        set { if (_enableSystemMemory != value) { _enableSystemMemory = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_enableSystemMemory != value) { _enableSystemMemory = value; _localMutationVersion++; } }
     }
 
     public int SystemMemoryByte
     {
         get => _systemMemoryByte;
-        set { if (_systemMemoryByte != value) { _systemMemoryByte = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_systemMemoryByte != value) { _systemMemoryByte = value; _localMutationVersion++; } }
     } // Mặc định MB1 (%M1.0..%M1.3)
 
     public bool EnableClockMemory
     {
         get => _enableClockMemory;
-        set { if (_enableClockMemory != value) { _enableClockMemory = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_enableClockMemory != value) { _enableClockMemory = value; _localMutationVersion++; } }
     }
 
     public int ClockMemoryByte
     {
         get => _clockMemoryByte;
-        set { if (_clockMemoryByte != value) { _clockMemoryByte = value; PlcModelMutationCounter.Bump(); } }
+        set { if (_clockMemoryByte != value) { _clockMemoryByte = value; _localMutationVersion++; } }
     }  // Mặc định MB0 (%M0.0..%M0.7)
     public int MaxCycleTimeMs { get; set; } = 150; // Watchdog mặc định 150ms (1..6000ms)
     public PlcStopOutputMode StopOutputMode { get; set; } = PlcStopOutputMode.ResetToZero;
@@ -852,6 +844,41 @@ public sealed class PlcProgramModel
                 return sys[i];
         }
         return null;
+    }
+
+    /// <summary>
+    /// Dấu phiên bản cục bộ thuần số nguyên theo TỪNG <see cref="PlcProgramModel"/> (Zero-GC, không dùng counter static
+    /// toàn cục, không thêm back-reference owner vào object con): sửa <c>DraftProgram</c> tuyệt đối không làm đổi
+    /// dấu hoặc vô hiệu hóa cache của <c>LoadedProgram</c>.
+    /// </summary>
+    internal int ComputeLocalMutationStamp()
+    {
+        unchecked
+        {
+            int stamp = (_localMutationVersion * 397) ^ Tags.Count;
+            for (int i = 0; i < Tags.Count; i++)
+            {
+                var t = Tags[i];
+                stamp = (stamp * 31) ^ RuntimeHelpers.GetHashCode(t) ^ t.MutationVersion;
+            }
+
+            int dbCount = DataBlocks.Count;
+            stamp = (stamp * 31) ^ dbCount;
+            for (int i = 0; i < dbCount; i++)
+            {
+                var db = DataBlocks[i];
+                stamp = (stamp * 31) ^ RuntimeHelpers.GetHashCode(db) ^ db.MutationVersion;
+                int fldCount = db.Fields.Count;
+                stamp = (stamp * 31) ^ fldCount;
+                for (int f = 0; f < fldCount; f++)
+                {
+                    var fld = db.Fields[f];
+                    stamp = (stamp * 31) ^ RuntimeHelpers.GetHashCode(fld) ^ fld.MutationVersion;
+                }
+            }
+
+            return stamp;
+        }
     }
 
     /// <summary>

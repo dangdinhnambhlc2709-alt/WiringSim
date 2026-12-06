@@ -1040,10 +1040,7 @@ public sealed partial class PlcRuntimeEngine
     private readonly Dictionary<string, (bool Ok, double Seconds)> _timeSecondsCache = new(StringComparer.Ordinal);
     private PlcProgramModel? _cachedOperandProgram;
     private int _cachedOperandSig;
-    private int _cachedMutationVersion = -1;
-    private int _cachedTagsCount = -1;
-    private int _cachedDbsCount = -1;
-    private int _cachedDbFieldsCount = -1;
+    private int _cachedLocalMutationStamp;
     private readonly List<double> _scratchDoubles = new(8);
     private readonly List<uint> _scratchUints = new(8);
 
@@ -1107,10 +1104,7 @@ public sealed partial class PlcRuntimeEngine
         _timeSecondsCache.Clear();
         _cachedOperandProgram = null;
         _cachedOperandSig = 0;
-        _cachedMutationVersion = -1;
-        _cachedTagsCount = -1;
-        _cachedDbsCount = -1;
-        _cachedDbFieldsCount = -1;
+        _cachedLocalMutationStamp = 0;
         ResetExtendedState(clearDiagnostics: false);
         LastErrorCode = 0;
         _diagStatusChangedThisScan = false;
@@ -1233,32 +1227,19 @@ public sealed partial class PlcRuntimeEngine
 
     private void EnsureOperandCacheValid(PlcProgramModel? program)
     {
-        int mutVer = PlcModelMutationCounter.Current;
-        int tagsCnt = program?.Tags.Count ?? 0;
-        int dbsCnt = program?.DataBlocks.Count ?? 0;
-        int fieldsCnt = 0;
-        if (program is not null)
-        {
-            for (int i = 0; i < dbsCnt; i++)
-                fieldsCnt += program.DataBlocks[i].Fields.Count;
-        }
+        int localStamp = program?.ComputeLocalMutationStamp() ?? 0;
 
-        // Đường nóng ổn định (Zero-GC): chỉ kiểm tra tham chiếu + bộ đếm đột biến, KHÔNG gọi ComputeTagAndSysClkSignature mỗi scan
+        // Đường nóng ổn định (Zero-GC, cô lập theo từng model): chỉ đối chiếu tham chiếu & dấu cục bộ của CHÍNH model này,
+        // KHÔNG dùng counter static toàn cục và KHÔNG gọi ComputeTagAndSysClkSignature() mỗi scan khi model không đổi.
         if (ReferenceEquals(program, _cachedOperandProgram) &&
-            mutVer == _cachedMutationVersion &&
-            tagsCnt == _cachedTagsCount &&
-            dbsCnt == _cachedDbsCount &&
-            fieldsCnt == _cachedDbFieldsCount)
+            localStamp == _cachedLocalMutationStamp)
         {
             return;
         }
 
         int sig = program?.ComputeTagAndSysClkSignature() ?? 0;
         bool programChanged = !ReferenceEquals(program, _cachedOperandProgram);
-        _cachedMutationVersion = mutVer;
-        _cachedTagsCount = tagsCnt;
-        _cachedDbsCount = dbsCnt;
-        _cachedDbFieldsCount = fieldsCnt;
+        _cachedLocalMutationStamp = localStamp;
 
         if (programChanged || sig != _cachedOperandSig)
         {
