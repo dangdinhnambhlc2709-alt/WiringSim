@@ -1179,7 +1179,7 @@ public static partial class OperandResolver
         };
     }
 
-    private static void ComputeNonOptimizedFieldOffset(PlcDataBlock db, int targetIndex, out int byteOff, out int bitOff)
+    internal static void ComputeNonOptimizedFieldOffset(PlcDataBlock db, int targetIndex, out int byteOff, out int bitOff)
     {
         var target = db.Fields[targetIndex];
         if (target.ByteOffset.HasValue)

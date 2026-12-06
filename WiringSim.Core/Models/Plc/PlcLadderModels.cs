@@ -677,6 +677,7 @@ public sealed class PlcProgramModel
 
     // Cấu hình Vùng nhớ hệ thống, Xung nhịp vuông, Watchdog & Hành vi ngõ ra khi STOP
     private int _localMutationVersion;
+    internal void MarkLocalMutation() => _localMutationVersion++;
     private bool _enableSystemMemory = true;
     private int _systemMemoryByte = 1;
     private bool _enableClockMemory = true;
@@ -1242,12 +1243,59 @@ public sealed class PlcProgramModel
     }
 
     /// <summary>
-    /// Lấy danh sách tất cả Data Block đã tạo (từ bảng Tags và từ các khối Timer/Counter/R_TRIG/F_TRIG trên Networks).
+    /// Lấy danh sách tất cả Data Block đã tạo (hợp nhất từ <see cref="DataBlocks"/>, bảng Tags và các khối
+    /// Timer/Counter/R_TRIG/F_TRIG trên Networks; khử trùng theo %DBn, ưu tiên bản ghi trong <see cref="DataBlocks"/>).
+    /// Khi <see cref="DataBlocks"/> rỗng, hành vi và thứ tự trả về hoàn toàn giống phiên bản trước (byte-identical).
     /// </summary>
     public List<PlcTagEntry> GetAllDataBlocks()
     {
         var result = new List<PlcTagEntry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (DataBlocks.Count > 0)
+        {
+            for (int i = 0; i < DataBlocks.Count; i++)
+            {
+                var db = DataBlocks[i];
+                if (db.Number <= 0) continue;
+                string norm = $"%DB{db.Number}";
+                if (!seen.Add(norm)) continue;
+
+                if (db.Kind == PlcDataBlockKind.Global)
+                {
+                    result.Add(new PlcTagEntry
+                    {
+                        Address = norm,
+                        Name = db.Name,
+                        DataType = "DB",
+                        Comment = "Global DB",
+                        IsSystemGenerated = false
+                    });
+                }
+                else
+                {
+                    string? tagType = null;
+                    for (int t = 0; t < Tags.Count; t++)
+                    {
+                        if (NormalizeAddress(Tags[t].Address).Equals(norm, StringComparison.OrdinalIgnoreCase))
+                        {
+                            tagType = Tags[t].DataType;
+                            break;
+                        }
+                    }
+                    result.Add(new PlcTagEntry
+                    {
+                        Address = norm,
+                        Name = db.Name,
+                        DataType = !string.IsNullOrWhiteSpace(tagType)
+                            ? tagType
+                            : (!string.IsNullOrWhiteSpace(db.OwnerBlockRef) ? db.OwnerBlockRef : "IEC_Timer"),
+                        Comment = "Instance DB",
+                        IsSystemGenerated = false
+                    });
+                }
+            }
+        }
 
         foreach (var tag in Tags)
         {
@@ -1388,13 +1436,17 @@ public sealed class PlcProgramModel
     {
         string prefix = isTrig ? "IEC_Trig_" : (isTimer ? "IEC_Timer_" : "IEC_Counter_");
         var existingNames = new HashSet<string>(
-            Tags.Select(t => t.Name).Concat(GetAllDataBlocks().Select(d => d.Name)),
+            Tags.Select(t => t.Name)
+                .Concat(GetAllDataBlocks().Select(d => d.Name))
+                .Concat(DataBlocks.Select(d => d.Name)),
             StringComparer.OrdinalIgnoreCase);
 
         int idx = 0;
         while (existingNames.Contains($"{prefix}{idx}_DB")) idx++;
         return $"{prefix}{idx}_DB";
     }
+
+    public string SuggestNextGlobalDbName() => PlcDataBlockEditorService.SuggestNextGlobalDbName(this);
 
     public void EnsureTagExists(string address, string defaultName, string dataType, bool overwriteDataType = false)
     {

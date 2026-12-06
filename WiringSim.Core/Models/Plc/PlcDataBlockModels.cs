@@ -22,6 +22,7 @@ public sealed class PlcDbField
     private int? _bitOffset;
 
     internal int MutationVersion { get; private set; }
+    internal void MarkMutated() => MutationVersion++;
 
     public string Name
     {
@@ -86,6 +87,7 @@ public sealed class PlcDataBlock
     private bool _isOptimized = true;
 
     internal int MutationVersion { get; private set; }
+    internal void MarkMutated() => MutationVersion++;
 
     public int Number
     {
