@@ -1,18 +1,70 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Threading;
 using WiringSim.Models.Enums;
 
 namespace WiringSim.Models.Plc;
+
+/// <summary>
+/// Bộ đếm phiên bản nhẹ (Zero-GC, 1 lệnh atomic) theo dõi đột biến trên Tags, DataBlocks và System/Clock
+/// để <see cref="PlcRuntimeEngine"/> không phải tính lại chữ ký hàm băm mỗi vòng quét ổn định.
+/// </summary>
+internal static class PlcModelMutationCounter
+{
+    private static int _version;
+    internal static int Current => Volatile.Read(ref _version);
+    internal static void Bump() => Interlocked.Increment(ref _version);
+}
 
 /// <summary>
 /// Ánh xạ ký hiệu biến PLC (PLC Tag Table chuẩn IEC 61131-3), ví dụ %I0.0 -> "START", %Q0.0 -> "LAMP1", %MW2 -> "SEQUENCE".
 /// </summary>
 public sealed class PlcTagEntry
 {
-    public string Name { get; set; } = string.Empty;
-    public string Address { get; set; } = string.Empty;
-    public string DataType { get; set; } = "Bool";
+    private string _name = string.Empty;
+    private string _address = string.Empty;
+    private string _dataType = "Bool";
+
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (!string.Equals(_name, value, StringComparison.Ordinal))
+            {
+                _name = value;
+                PlcModelMutationCounter.Bump();
+            }
+        }
+    }
+
+    public string Address
+    {
+        get => _address;
+        set
+        {
+            if (!string.Equals(_address, value, StringComparison.Ordinal))
+            {
+                _address = value;
+                PlcModelMutationCounter.Bump();
+            }
+        }
+    }
+
+    public string DataType
+    {
+        get => _dataType;
+        set
+        {
+            if (!string.Equals(_dataType, value, StringComparison.Ordinal))
+            {
+                _dataType = value;
+                PlcModelMutationCounter.Bump();
+            }
+        }
+    }
+
     public bool Retain { get; set; }
     public bool Accessible { get; set; } = true;
     public bool Writable { get; set; } = true;
@@ -57,7 +109,7 @@ public static partial class PlcAddressHelper
     [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<byte>\d+)\.(?<bit>[0-7])(?<imm>:P)?$", RegexOptions.IgnoreCase)]
     private static partial Regex BitPattern();
 
-    [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<size>B|W|D)(?<offset>\d+)(?<imm>:P)?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<size>B|W|D)(?<offset>\d+)(?<imm>:P)?(?:\.%?(?<slice>[XBW])(?<sidx>\d+))?$", RegexOptions.IgnoreCase)]
     private static partial Regex SizedPattern();
 
     [GeneratedRegex(@"^%?DB(?<num>\d+)(?:\.(?<field>[A-Z0-9_.]+))?$", RegexOptions.IgnoreCase)]
@@ -581,11 +633,86 @@ public sealed class PlcProgramModel
     /// <summary>Các khối chương trình bổ sung (OB100 Startup, FC1..FCn, FB1..FBn); OB1 chính nằm trong Networks.</summary>
     public List<PlcCodeBlock> AdditionalBlocks { get; set; } = new();
 
+    /// <summary>Danh sách Data Block khai báo tường minh (mặc định Optimized DB = true cho DB tạo mới, FEAT-001).</summary>
+    public List<PlcDataBlock> DataBlocks { get; set; } = new();
+
+    /// <summary>
+    /// Tạo và đăng ký một Data Block mới (mặc định <paramref name="isOptimized"/> = <c>true</c> theo chuẩn S7-1200).
+    /// </summary>
+    public PlcDataBlock CreateDataBlock(
+        int dbNumber,
+        string name,
+        PlcDataBlockKind kind = PlcDataBlockKind.Global,
+        bool isOptimized = true,
+        string? ownerBlockRef = null)
+    {
+        var db = new PlcDataBlock
+        {
+            Number = dbNumber,
+            Name = string.IsNullOrWhiteSpace(name) ? $"DB{dbNumber}" : PlcAddressHelper.StripQuotes(name),
+            Kind = kind,
+            IsOptimized = isOptimized,
+            OwnerBlockRef = ownerBlockRef
+        };
+        DataBlocks.Add(db);
+        PlcModelMutationCounter.Bump();
+        return db;
+    }
+
+    /// <summary>Tra cứu nhanh Data Block theo số hiệu %DBn (Zero-GC).</summary>
+    public PlcDataBlock? FindDataBlock(int dbNumber)
+    {
+        for (int i = 0; i < DataBlocks.Count; i++)
+        {
+            if (DataBlocks[i].Number == dbNumber)
+                return DataBlocks[i];
+        }
+        return null;
+    }
+
+    /// <summary>Tra cứu nhanh Data Block theo tên biểu tượng (Zero-GC).</summary>
+    public PlcDataBlock? FindDataBlockByName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+        string clean = PlcAddressHelper.StripQuotes(name);
+        for (int i = 0; i < DataBlocks.Count; i++)
+        {
+            if (DataBlocks[i].Name.Equals(clean, StringComparison.OrdinalIgnoreCase))
+                return DataBlocks[i];
+        }
+        return null;
+    }
+
     // Cấu hình Vùng nhớ hệ thống, Xung nhịp vuông, Watchdog & Hành vi ngõ ra khi STOP
-    public bool EnableSystemMemory { get; set; } = true;
-    public int SystemMemoryByte { get; set; } = 1; // Mặc định MB1 (%M1.0..%M1.3)
-    public bool EnableClockMemory { get; set; } = true;
-    public int ClockMemoryByte { get; set; } = 0;  // Mặc định MB0 (%M0.0..%M0.7)
+    private bool _enableSystemMemory = true;
+    private int _systemMemoryByte = 1;
+    private bool _enableClockMemory = true;
+    private int _clockMemoryByte;
+
+    public bool EnableSystemMemory
+    {
+        get => _enableSystemMemory;
+        set { if (_enableSystemMemory != value) { _enableSystemMemory = value; PlcModelMutationCounter.Bump(); } }
+    }
+
+    public int SystemMemoryByte
+    {
+        get => _systemMemoryByte;
+        set { if (_systemMemoryByte != value) { _systemMemoryByte = value; PlcModelMutationCounter.Bump(); } }
+    } // Mặc định MB1 (%M1.0..%M1.3)
+
+    public bool EnableClockMemory
+    {
+        get => _enableClockMemory;
+        set { if (_enableClockMemory != value) { _enableClockMemory = value; PlcModelMutationCounter.Bump(); } }
+    }
+
+    public int ClockMemoryByte
+    {
+        get => _clockMemoryByte;
+        set { if (_clockMemoryByte != value) { _clockMemoryByte = value; PlcModelMutationCounter.Bump(); } }
+    }  // Mặc định MB0 (%M0.0..%M0.7)
     public int MaxCycleTimeMs { get; set; } = 150; // Watchdog mặc định 150ms (1..6000ms)
     public PlcStopOutputMode StopOutputMode { get; set; } = PlcStopOutputMode.ResetToZero;
 
@@ -744,6 +871,26 @@ public sealed class PlcProgramModel
             hc.Add(t.Name, StringComparer.OrdinalIgnoreCase);
             hc.Add(t.Address, StringComparer.OrdinalIgnoreCase);
             hc.Add(t.DataType, StringComparer.OrdinalIgnoreCase);
+        }
+        hc.Add(DataBlocks.Count);
+        for (int i = 0; i < DataBlocks.Count; i++)
+        {
+            var db = DataBlocks[i];
+            hc.Add(db.Number);
+            hc.Add(db.Name, StringComparer.OrdinalIgnoreCase);
+            hc.Add(db.Kind);
+            hc.Add(db.IsOptimized);
+            hc.Add(db.Fields.Count);
+            for (int f = 0; f < db.Fields.Count; f++)
+            {
+                var fld = db.Fields[f];
+                hc.Add(fld.Name, StringComparer.OrdinalIgnoreCase);
+                hc.Add(fld.DataType, StringComparer.OrdinalIgnoreCase);
+                hc.Add(fld.Retain);
+                hc.Add(fld.InitialValue, StringComparer.Ordinal);
+                hc.Add(fld.ByteOffset);
+                hc.Add(fld.BitOffset);
+            }
         }
         return hc.ToHashCode();
     }
@@ -1197,6 +1344,11 @@ public sealed class PlcProgramModel
             if (a.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && int.TryParse(a[3..], out int num))
                 used.Add(num);
         }
+        for (int i = 0; i < DataBlocks.Count; i++)
+        {
+            if (DataBlocks[i].Number > 0)
+                used.Add(DataBlocks[i].Number);
+        }
 
         int next = 1;
         while (used.Contains(next)) next++;
@@ -1244,6 +1396,7 @@ public sealed class PlcProgramModel
         Tags = Tags.Select(t => t.Clone()).ToList(),
         Networks = Networks.Select(n => n.Clone()).ToList(),
         AdditionalBlocks = AdditionalBlocks.Select(b => b.Clone()).ToList(),
+        DataBlocks = DataBlocks.Select(d => d.Clone()).ToList(),
         EnableSystemMemory = EnableSystemMemory,
         SystemMemoryByte = SystemMemoryByte,
         EnableClockMemory = EnableClockMemory,
@@ -1258,11 +1411,24 @@ public sealed class PlcProgramModel
     public static string NormalizeAddress(string? raw) => PlcAddressHelper.NormalizeAddress(raw);
 }
 
+/// <summary>
+/// Mã chẩn đoán biên dịch chuẩn hóa S7-1200 (FEAT-001).
+/// </summary>
+public static class PlcDiagnosticCodes
+{
+    public const string DbOptimizedAbsoluteAccess = "E-DB-001";
+    public const string DbMemberOrBlockNotFound = "E-DB-002";
+    public const string DbNumberConflictOrInvalid = "E-DB-003";
+    public const string CpuConfigurationInvalid = "E-CPU-001";
+    public const string OperandInvalidOrAccess = "E-OP-001";
+}
+
 public sealed record PlcDiagnostic(
     bool IsError,
     int NetworkNumber,
     string? NodeId,
-    string Message);
+    string Message,
+    string? Code = null);
 
 public sealed class PlcCompileResult
 {

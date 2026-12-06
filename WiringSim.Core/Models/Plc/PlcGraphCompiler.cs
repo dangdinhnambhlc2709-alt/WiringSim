@@ -15,11 +15,7 @@ public static partial class PlcProgramCompiler
     {
         var result = new PlcCompileResult();
 
-        if (program.EnableSystemMemory && program.EnableClockMemory && program.SystemMemoryByte == program.ClockMemoryByte)
-        {
-            result.Diagnostics.Add(new PlcDiagnostic(true, 0, null,
-                LocalizationManager.Format("Str.Plc.ErrSysClkOverlap", program.SystemMemoryByte)));
-        }
+        ValidateCpuAndDataBlockConfiguration(program, result);
 
         if (program.Networks.Count == 0)
         {
@@ -122,11 +118,11 @@ public static partial class PlcProgramCompiler
         Dictionary<string, int> seenCoils,
         PlcCompileResult result)
     {
-        void AddErr(string? nodeId, string msg) =>
-            result.Diagnostics.Add(new PlcDiagnostic(true, netNum, nodeId, $"{blockPrefix}{msg}"));
+        void AddErr(string? nodeId, string msg, string? code = null) =>
+            result.Diagnostics.Add(new PlcDiagnostic(true, netNum, nodeId, $"{blockPrefix}{msg}", code));
 
-        void AddWarn(string? nodeId, string msg) =>
-            result.Diagnostics.Add(new PlcDiagnostic(false, netNum, nodeId, $"{blockPrefix}{msg}"));
+        void AddWarn(string? nodeId, string msg, string? code = null) =>
+            result.Diagnostics.Add(new PlcDiagnostic(false, netNum, nodeId, $"{blockPrefix}{msg}", code));
 
         // 0. Kiểm tra Id rỗng / trùng Id trước khi sắp xếp Topo
         var seenNodeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -271,8 +267,8 @@ public static partial class PlcProgramCompiler
                 if (!wired && bound && pinDef.AllowDirectOperand)
                 {
                     string rawExpr = node.GetPinExpression(pinDef.Name);
-                    if (!IsValidBitAddress(rawExpr, allowInputsAndDb: true, out string bitErr, program))
-                        AddErr(node.Id, $"NW{netNum} ({pinDef.Name}): {bitErr}");
+                    if (!IsValidBitAddress(rawExpr, allowInputsAndDb: true, out string bitErr, out string? bitCode, program))
+                        AddErr(node.Id, $"NW{netNum} ({pinDef.Name}): {bitErr}", bitCode);
                 }
             }
 
@@ -333,7 +329,7 @@ public static partial class PlcProgramCompiler
             branchTerminatedByOutput[node.Id] = isOutOrLbl;
 
             // Kiểm tra chi tiết toán hạng & từng chân ValueParameter
-            ValidateGraphNodeOperands(program, node, netNum, condBefore, seenDbs, definedLabels, msg => AddErr(node.Id, msg));
+            ValidateGraphNodeOperands(program, node, netNum, condBefore, seenDbs, definedLabels, (msg, code) => AddErr(node.Id, msg, code));
         }
 
         // 4. Kiểm tra các nhánh kết thúc hở (Sink node không phải Output/Action/Label)
@@ -398,16 +394,17 @@ public static partial class PlcProgramCompiler
         bool hasConditionBefore,
         Dictionary<string, int> seenDbs,
         Dictionary<string, int> definedLabels,
-        Action<string> err)
+        Action<string, string?> errWithCode)
     {
+        void err(string msg) => errWithCode(msg, null);
         string Pin(string name) => node.GetPinExpression(name);
 
         switch (node.Kind)
         {
             case LadderElementKind.ContactNO:
             case LadderElementKind.ContactNC:
-                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: true, out string cErr, program))
-                    err($"NW{netNum}: {cErr}");
+                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: true, out string cErr, out string? cCode, program))
+                    errWithCode($"NW{netNum}: {cErr}", cCode);
                 break;
 
             case LadderElementKind.InvertRLO:
@@ -422,8 +419,8 @@ public static partial class PlcProgramCompiler
             case LadderElementKind.CoilReset:
             case LadderElementKind.PTrig:
             case LadderElementKind.NTrig:
-                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string qErr, program))
-                    err($"NW{netNum}: {qErr}");
+                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string qErr, out string? qCode, program))
+                    errWithCode($"NW{netNum}: {qErr}", qCode);
                 break;
 
             case LadderElementKind.EdgePositive:
@@ -433,30 +430,30 @@ public static partial class PlcProgramCompiler
             {
                 string mBit = Pin(PlcPinNames.MBit);
                 bool allowReadOnlyAddr = node.Kind is LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative && !string.IsNullOrWhiteSpace(mBit);
-                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: allowReadOnlyAddr, out string eErr, program))
-                    err($"NW{netNum}: {eErr}");
-                if (!string.IsNullOrWhiteSpace(mBit) && !IsValidBitAddress(mBit, allowInputsAndDb: false, out string mErr, program))
-                    err($"NW{netNum} (M-Bit): {mErr}");
+                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: allowReadOnlyAddr, out string eErr, out string? eCode, program))
+                    errWithCode($"NW{netNum}: {eErr}", eCode);
+                if (!string.IsNullOrWhiteSpace(mBit) && !IsValidBitAddress(mBit, allowInputsAndDb: false, out string mErr, out string? mCode, program))
+                    errWithCode($"NW{netNum} (M-Bit): {mErr}", mCode);
                 break;
             }
 
             case LadderElementKind.SetBitField:
             case LadderElementKind.ResetBitField:
-                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string bfErr, program))
-                    err($"NW{netNum}: {bfErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.N), false, out string nErr, program))
-                    err($"NW{netNum} (N): {nErr}");
+                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string bfErr, out string? bfCode, program))
+                    errWithCode($"NW{netNum}: {bfErr}", bfCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.N), false, out string nErr, out string? nCode, program))
+                    errWithCode($"NW{netNum} (N): {nErr}", nCode);
                 break;
 
             case LadderElementKind.FlipFlopSR:
             case LadderElementKind.FlipFlopRS:
-                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string ffErr, program))
-                    err($"NW{netNum} (Q): {ffErr}");
+                if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string ffErr, out string? ffCode, program))
+                    errWithCode($"NW{netNum} (Q): {ffErr}", ffCode);
                 break;
 
             case LadderElementKind.RTrig:
             case LadderElementKind.FTrig:
-                CheckDbUnique(program, node.Operand, netNum, seenDbs, err);
+                CheckDbUnique(program, node.Operand, netNum, seenDbs, errWithCode);
                 break;
 
             case LadderElementKind.TimerTP:
@@ -468,43 +465,43 @@ public static partial class PlcProgramCompiler
             case LadderElementKind.CoilTOF:
             case LadderElementKind.CoilTONR:
             {
-                CheckDbUnique(program, node.Operand, netNum, seenDbs, err);
+                CheckDbUnique(program, node.Operand, netNum, seenDbs, errWithCode);
                 string pt = Pin(PlcPinNames.Pt);
-                if (!IsValidTimeOperand(pt, out _, program))
-                    err(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, pt));
+                if (!IsValidTimeOperand(pt, out _, out string? ptCode, program))
+                    errWithCode(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, pt), ptCode);
                 string et = Pin(PlcPinNames.Et);
-                if (!string.IsNullOrWhiteSpace(et) && !IsValidNumericOrAddress(et, true, out string etErr, program))
-                    err($"NW{netNum} (ET): {etErr}");
+                if (!string.IsNullOrWhiteSpace(et) && !IsValidNumericOrAddress(et, true, out string etErr, out string? etCode, program))
+                    errWithCode($"NW{netNum} (ET): {etErr}", etCode);
                 break;
             }
 
             case LadderElementKind.CoilRT:
-                if (!IsValidDbInstanceAddress(node.Operand, out string rtDbNorm, out string rtErr, program))
-                    err($"NW{netNum}: {rtErr}");
+                if (!IsValidDbInstanceAddress(node.Operand, out string rtDbNorm, out string rtErr, out string? rtCode, program))
+                    errWithCode($"NW{netNum}: {rtErr}", rtCode);
                 else
-                    CheckTimerDbType(program, rtDbNorm, "RT", netNum, err);
+                    CheckTimerDbType(program, rtDbNorm, "RT", netNum, msg => errWithCode(msg, PlcDiagnosticCodes.OperandInvalidOrAccess));
                 break;
 
             case LadderElementKind.CoilPT:
-                if (!IsValidDbInstanceAddress(node.Operand, out string ptDbNorm, out string ptDbErr, program))
-                    err($"NW{netNum}: {ptDbErr}");
+                if (!IsValidDbInstanceAddress(node.Operand, out string ptDbNorm, out string ptDbErr, out string? ptDbCode, program))
+                    errWithCode($"NW{netNum}: {ptDbErr}", ptDbCode);
                 else
-                    CheckTimerDbType(program, ptDbNorm, "PT", netNum, err);
-                if (!IsValidTimeOperand(Pin(PlcPinNames.Pt), out _, program))
-                    err(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, Pin(PlcPinNames.Pt)));
+                    CheckTimerDbType(program, ptDbNorm, "PT", netNum, msg => errWithCode(msg, PlcDiagnosticCodes.OperandInvalidOrAccess));
+                if (!IsValidTimeOperand(Pin(PlcPinNames.Pt), out _, out string? coilPtCode, program))
+                    errWithCode(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, Pin(PlcPinNames.Pt)), coilPtCode);
                 break;
 
             case LadderElementKind.CounterCTU:
             case LadderElementKind.CounterCTD:
             case LadderElementKind.CounterCTUD:
             {
-                CheckDbUnique(program, node.Operand, netNum, seenDbs, err);
+                CheckDbUnique(program, node.Operand, netNum, seenDbs, errWithCode);
                 string pv = Pin(PlcPinNames.Pv);
-                if (!IsValidNumericOrAddress(pv, false, out _, program))
-                    err(LocalizationManager.Format("Str.Plc.ErrInvalidPv", netNum, pv));
+                if (!IsValidNumericOrAddress(pv, false, out _, out string? pvCode, program))
+                    errWithCode(LocalizationManager.Format("Str.Plc.ErrInvalidPv", netNum, pv), pvCode);
                 string cv = Pin(PlcPinNames.Cv);
-                if (!string.IsNullOrWhiteSpace(cv) && !IsValidNumericOrAddress(cv, true, out string cvErr, program))
-                    err($"NW{netNum} (CV): {cvErr}");
+                if (!string.IsNullOrWhiteSpace(cv) && !IsValidNumericOrAddress(cv, true, out string cvErr, out string? cvCode, program))
+                    errWithCode($"NW{netNum} (CV): {cvErr}", cvCode);
                 break;
             }
 
@@ -514,93 +511,101 @@ public static partial class PlcProgramCompiler
             case LadderElementKind.CmpLessOrEqual:
             case LadderElementKind.CmpGreater:
             case LadderElementKind.CmpLess:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string c1Err, program)) err($"NW{netNum} (IN1): {c1Err}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In2), false, out string c2Err, program)) err($"NW{netNum} (IN2): {c2Err}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string c1Err, out string? c1Code, program)) errWithCode($"NW{netNum} (IN1): {c1Err}", c1Code);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In2), false, out string c2Err, out string? c2Code, program)) errWithCode($"NW{netNum} (IN2): {c2Err}", c2Code);
                 break;
 
             case LadderElementKind.InRange:
             case LadderElementKind.OutRange:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Val), false, out string vErr, program)) err($"NW{netNum} (VAL): {vErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Min), false, out string mnErr, program)) err($"NW{netNum} (MIN): {mnErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Max), false, out string mxErr, program)) err($"NW{netNum} (MAX): {mxErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Val), false, out string vErr, out string? vCode, program)) errWithCode($"NW{netNum} (VAL): {vErr}", vCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Min), false, out string mnErr, out string? mnCode, program)) errWithCode($"NW{netNum} (MIN): {mnErr}", mnCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Max), false, out string mxErr, out string? mxCode, program)) errWithCode($"NW{netNum} (MAX): {mxErr}", mxCode);
                 break;
 
             case LadderElementKind.CheckOk:
             case LadderElementKind.CheckNotOk:
-                if (!IsValidNumericOrAddress(node.Operand, false, out string okErr, program)) err($"NW{netNum}: {okErr}");
+                if (!IsValidNumericOrAddress(node.Operand, false, out string okErr, out string? okCode, program)) errWithCode($"NW{netNum}: {okErr}", okCode);
                 break;
 
             case LadderElementKind.VarEqType:
             case LadderElementKind.VarNeType:
             case LadderElementKind.VarEqElemType:
             case LadderElementKind.VarNeElemType:
-                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Src1))) err($"NW{netNum} (SRC1): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}");
-                else if (!OperandResolver.Resolve(Pin(PlcPinNames.Src1), program).IsValid) err($"NW{netNum} (SRC1): {OperandResolver.Resolve(Pin(PlcPinNames.Src1), program).ErrorMessage}");
-                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Src2))) err($"NW{netNum} (SRC2): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}");
-                else if (!OperandResolver.Resolve(Pin(PlcPinNames.Src2), program).IsValid) err($"NW{netNum} (SRC2): {OperandResolver.Resolve(Pin(PlcPinNames.Src2), program).ErrorMessage}");
+                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Src1))) errWithCode($"NW{netNum} (SRC1): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}", PlcDiagnosticCodes.OperandInvalidOrAccess);
+                else
+                {
+                    var s1Op = OperandResolver.Resolve(Pin(PlcPinNames.Src1), program);
+                    if (!s1Op.IsValid) errWithCode($"NW{netNum} (SRC1): {s1Op.ErrorMessage}", s1Op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess);
+                }
+                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Src2))) errWithCode($"NW{netNum} (SRC2): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}", PlcDiagnosticCodes.OperandInvalidOrAccess);
+                else
+                {
+                    var s2Op = OperandResolver.Resolve(Pin(PlcPinNames.Src2), program);
+                    if (!s2Op.IsValid) errWithCode($"NW{netNum} (SRC2): {s2Op.ErrorMessage}", s2Op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess);
+                }
                 break;
 
             case LadderElementKind.VarIsNull:
             case LadderElementKind.VarNotNull:
             case LadderElementKind.VarIsArray:
-                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.In))) err($"NW{netNum} (IN): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}");
+                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.In))) errWithCode($"NW{netNum} (IN): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}", PlcDiagnosticCodes.OperandInvalidOrAccess);
                 break;
 
             case LadderElementKind.VarEqTypeOfDb:
             case LadderElementKind.VarNeTypeOfDb:
-                if (!IsValidDbInstanceAddress(Pin(PlcPinNames.Db), out _, out string vdbErr, program)) err($"NW{netNum} (DB): {vdbErr}");
-                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Type))) err($"NW{netNum} (TYPE): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}");
+                if (!IsValidDbInstanceAddress(Pin(PlcPinNames.Db), out _, out string vdbErr, out string? vdbCode, program)) errWithCode($"NW{netNum} (DB): {vdbErr}", vdbCode);
+                if (string.IsNullOrWhiteSpace(Pin(PlcPinNames.Type))) errWithCode($"NW{netNum} (TYPE): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}", PlcDiagnosticCodes.OperandInvalidOrAccess);
                 break;
 
             case LadderElementKind.Calculate:
                 if (!PlcExpressionEvaluator.TryValidate(node.Expression, out int reqInputs, out string calcErr))
-                    err($"NW{netNum} (CALCULATE): {calcErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string ci1Err, program)) err($"NW{netNum} (IN1): {ci1Err}");
-                if (reqInputs >= 2 && !IsValidNumericOrAddress(Pin(PlcPinNames.In2), false, out string ci2Err, program)) err($"NW{netNum} (IN2): {ci2Err}");
+                    errWithCode($"NW{netNum} (CALCULATE): {calcErr}", PlcDiagnosticCodes.OperandInvalidOrAccess);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string ci1Err, out string? ci1Code, program)) errWithCode($"NW{netNum} (IN1): {ci1Err}", ci1Code);
+                if (reqInputs >= 2 && !IsValidNumericOrAddress(Pin(PlcPinNames.In2), false, out string ci2Err, out string? ci2Code, program)) errWithCode($"NW{netNum} (IN2): {ci2Err}", ci2Code);
                 for (int k = 3; k <= reqInputs; k++)
                 {
-                    if (!IsValidNumericOrAddress(Pin($"IN{k}"), false, out string exErr, program))
-                        err($"NW{netNum} (IN{k}): {exErr}");
+                    if (!IsValidNumericOrAddress(Pin($"IN{k}"), false, out string exErr, out string? exCode, program))
+                        errWithCode($"NW{netNum} (IN{k}): {exErr}", exCode);
                 }
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string coErr, program)) err($"NW{netNum} (OUT): {coErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string coErr, out string? coCode, program)) errWithCode($"NW{netNum} (OUT): {coErr}", coCode);
                 break;
 
             case LadderElementKind.MathLimit:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string limInErr, program)) err($"NW{netNum} (IN): {limInErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mn), false, out string limMnErr, program)) err($"NW{netNum} (MN): {limMnErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mx), false, out string limMxErr, program)) err($"NW{netNum} (MX): {limMxErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string limOErr, program)) err($"NW{netNum} (OUT): {limOErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string limInErr, out string? limInCode, program)) errWithCode($"NW{netNum} (IN): {limInErr}", limInCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mn), false, out string limMnErr, out string? limMnCode, program)) errWithCode($"NW{netNum} (MN): {limMnErr}", limMnCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mx), false, out string limMxErr, out string? limMxCode, program)) errWithCode($"NW{netNum} (MX): {limMxErr}", limMxCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string limOErr, out string? limOCode, program)) errWithCode($"NW{netNum} (OUT): {limOErr}", limOCode);
                 break;
 
             case LadderElementKind.Move:
             {
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string mvInErr, program)) err($"NW{netNum} (IN): {mvInErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string mvInErr, out string? mvInCode, program)) errWithCode($"NW{netNum} (IN): {mvInErr}", mvInCode);
                 string out1 = !string.IsNullOrWhiteSpace(Pin(PlcPinNames.Out1)) ? Pin(PlcPinNames.Out1) : Pin(PlcPinNames.Out);
-                if (!IsValidNumericOrAddress(out1, true, out string mvO1Err, program)) err($"NW{netNum} (OUT1): {mvO1Err}");
+                if (!IsValidNumericOrAddress(out1, true, out string mvO1Err, out string? mvO1Code, program)) errWithCode($"NW{netNum} (OUT1): {mvO1Err}", mvO1Code);
                 foreach (var kv in node.GetOrderedExtraPins("OUT", 2))
                 {
-                    if (!IsValidNumericOrAddress(kv.Value.Expression, true, out string mvOkErr, program))
-                        err($"NW{netNum} ({kv.Key}): {mvOkErr}");
+                    if (!IsValidNumericOrAddress(kv.Value.Expression, true, out string mvOkErr, out string? mvOkCode, program))
+                        errWithCode($"NW{netNum} ({kv.Key}): {mvOkErr}", mvOkCode);
                 }
                 break;
             }
 
             case LadderElementKind.MathInc:
             case LadderElementKind.MathDec:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.InOut), true, out string incErr, program)) err($"NW{netNum} (IN/OUT): {incErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.InOut), true, out string incErr, out string? incCode, program)) errWithCode($"NW{netNum} (IN/OUT): {incErr}", incCode);
                 break;
 
             case LadderElementKind.RuntimeMeasure:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mem), true, out string rtMemErr, program)) err($"NW{netNum} (MEM): {rtMemErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string rtOutErr, program)) err($"NW{netNum} (OUT): {rtOutErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Mem), true, out string rtMemErr, out string? rtMemCode, program)) errWithCode($"NW{netNum} (MEM): {rtMemErr}", rtMemCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string rtOutErr, out string? rtOutCode, program)) errWithCode($"NW{netNum} (OUT): {rtOutErr}", rtOutCode);
                 break;
 
             case LadderElementKind.NormX:
             case LadderElementKind.ScaleX:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Value), false, out string nxvErr, program)) err($"NW{netNum} (VALUE): {nxvErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Min), false, out string nxmnErr, program)) err($"NW{netNum} (MIN): {nxmnErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Max), false, out string nxmxErr, program)) err($"NW{netNum} (MAX): {nxmxErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string nxoErr, program)) err($"NW{netNum} (OUT): {nxoErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Value), false, out string nxvErr, out string? nxvCode, program)) errWithCode($"NW{netNum} (VALUE): {nxvErr}", nxvCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Min), false, out string nxmnErr, out string? nxmnCode, program)) errWithCode($"NW{netNum} (MIN): {nxmnErr}", nxmnCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Max), false, out string nxmxErr, out string? nxmxCode, program)) errWithCode($"NW{netNum} (MAX): {nxmxErr}", nxmxCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string nxoErr, out string? nxoCode, program)) errWithCode($"NW{netNum} (OUT): {nxoErr}", nxoCode);
                 break;
 
             case LadderElementKind.Label:
@@ -621,44 +626,44 @@ public static partial class PlcProgramCompiler
                     err(LocalizationManager.Format("Str.Plc.ErrEmptyLabel", netNum));
                 else
                     ValidateJumpTargets(lbls, netNum, isUnconditional: false, definedLabels, err);
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string kErr, program)) err($"NW{netNum} (K): {kErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string kErr, out string? kCode, program)) errWithCode($"NW{netNum} (K): {kErr}", kCode);
                 break;
             }
 
             case LadderElementKind.Scatter:
             case LadderElementKind.ScatterBlk:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string scInErr, program)) err($"NW{netNum} (IN): {scInErr}");
-                if (!IsValidBitAddress(Pin(PlcPinNames.Out), false, out string scOutErr, program)) err($"NW{netNum} (OUT): {scOutErr}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string scInErr, out string? scInCode, program)) errWithCode($"NW{netNum} (IN): {scInErr}", scInCode);
+                if (!IsValidBitAddress(Pin(PlcPinNames.Out), false, out string scOutErr, out string? scOutCode, program)) errWithCode($"NW{netNum} (OUT): {scOutErr}", scOutCode);
                 break;
 
             case LadderElementKind.Gather:
             case LadderElementKind.GatherBlk:
-                if (!IsValidBitAddress(Pin(PlcPinNames.In), true, out string gaInErr, program)) err($"NW{netNum} (IN): {gaInErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string gaOutErr, program)) err($"NW{netNum} (OUT): {gaOutErr}");
+                if (!IsValidBitAddress(Pin(PlcPinNames.In), true, out string gaInErr, out string? gaInCode, program)) errWithCode($"NW{netNum} (IN): {gaInErr}", gaInCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string gaOutErr, out string? gaOutCode, program)) errWithCode($"NW{netNum} (OUT): {gaOutErr}", gaOutCode);
                 break;
 
             case LadderElementKind.WordMux:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string muxKErr, program)) err($"NW{netNum} (K): {muxKErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In0), false, out string mux0Err, program)) err($"NW{netNum} (IN0): {mux0Err}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string mux1Err, program)) err($"NW{netNum} (IN1): {mux1Err}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string muxKErr, out string? muxKCode, program)) errWithCode($"NW{netNum} (K): {muxKErr}", muxKCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In0), false, out string mux0Err, out string? mux0Code, program)) errWithCode($"NW{netNum} (IN0): {mux0Err}", mux0Code);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In1), false, out string mux1Err, out string? mux1Code, program)) errWithCode($"NW{netNum} (IN1): {mux1Err}", mux1Code);
                 foreach (var kv in node.GetOrderedExtraPins("IN", 2))
                 {
-                    if (!IsValidNumericOrAddress(kv.Value.Expression, false, out string meErr, program))
-                        err($"NW{netNum} ({kv.Key}): {meErr}");
+                    if (!IsValidNumericOrAddress(kv.Value.Expression, false, out string meErr, out string? meCode, program))
+                        errWithCode($"NW{netNum} ({kv.Key}): {meErr}", meCode);
                 }
-                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Else)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Else), false, out string muxElseErr, program))
-                    err($"NW{netNum} (ELSE): {muxElseErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string muxOErr, program)) err($"NW{netNum} (OUT): {muxOErr}");
+                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Else)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Else), false, out string muxElseErr, out string? muxElseCode, program))
+                    errWithCode($"NW{netNum} (ELSE): {muxElseErr}", muxElseCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out), true, out string muxOErr, out string? muxOCode, program)) errWithCode($"NW{netNum} (OUT): {muxOErr}", muxOCode);
                 break;
 
             case LadderElementKind.WordDemux:
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string dmKErr, program)) err($"NW{netNum} (K): {dmKErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string dmInErr, program)) err($"NW{netNum} (IN): {dmInErr}");
-                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out0), true, out string dmO0Err, program)) err($"NW{netNum} (OUT0): {dmO0Err}");
-                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Out1)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Out1), true, out string dmO1Err, program))
-                    err($"NW{netNum} (OUT1): {dmO1Err}");
-                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Out2)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Out2), true, out string dmO2Err, program))
-                    err($"NW{netNum} (OUT2): {dmO2Err}");
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.K), false, out string dmKErr, out string? dmKCode, program)) errWithCode($"NW{netNum} (K): {dmKErr}", dmKCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.In), false, out string dmInErr, out string? dmInCode, program)) errWithCode($"NW{netNum} (IN): {dmInErr}", dmInCode);
+                if (!IsValidNumericOrAddress(Pin(PlcPinNames.Out0), true, out string dmO0Err, out string? dmO0Code, program)) errWithCode($"NW{netNum} (OUT0): {dmO0Err}", dmO0Code);
+                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Out1)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Out1), true, out string dmO1Err, out string? dmO1Code, program))
+                    errWithCode($"NW{netNum} (OUT1): {dmO1Err}", dmO1Code);
+                if (!string.IsNullOrWhiteSpace(Pin(PlcPinNames.Out2)) && !IsValidNumericOrAddress(Pin(PlcPinNames.Out2), true, out string dmO2Err, out string? dmO2Code, program))
+                    errWithCode($"NW{netNum} (OUT2): {dmO2Err}", dmO2Code);
                 break;
 
             case LadderElementKind.CallBlock:
@@ -667,7 +672,7 @@ public static partial class PlcProgramCompiler
                 if (targetBlk is null || targetBlk.Kind is PlcBlockKind.OB1_Main or PlcBlockKind.OB100_Startup)
                     err(LocalizationManager.Format("Str.Plc.ErrMissingBlock", netNum, node.Operand));
                 else if (targetBlk.Kind == PlcBlockKind.FB && !string.IsNullOrWhiteSpace(Pin(PlcPinNames.Db)))
-                    CheckDbUnique(program, Pin(PlcPinNames.Db), netNum, seenDbs, err);
+                    CheckDbUnique(program, Pin(PlcPinNames.Db), netNum, seenDbs, errWithCode);
                 break;
             }
 
@@ -677,18 +682,18 @@ public static partial class PlcProgramCompiler
             case LadderElementKind.ModbusCommLoad:
             case LadderElementKind.ModbusMaster:
             case LadderElementKind.ModbusTcpClient:
-                CheckDbUnique(program, node.Operand, netNum, seenDbs, err);
-                ValidateValuePinsBySchema(program, node, netNum, err);
+                CheckDbUnique(program, node.Operand, netNum, seenDbs, errWithCode);
+                ValidateValuePinsBySchema(program, node, netNum, errWithCode);
                 break;
 
             default:
-                ValidateValuePinsBySchema(program, node, netNum, err);
+                ValidateValuePinsBySchema(program, node, netNum, errWithCode);
                 if (PlcInstructionCatalog.SupportsMultiInput(node.Kind))
                 {
                     foreach (var kv in node.GetOrderedExtraPins("IN", 3))
                     {
-                        if (!IsValidNumericOrAddress(kv.Value.Expression, false, out string exErr, program))
-                            err($"NW{netNum} ({kv.Key}): {exErr}");
+                        if (!IsValidNumericOrAddress(kv.Value.Expression, false, out string exErr, out string? exCode, program))
+                            errWithCode($"NW{netNum} ({kv.Key}): {exErr}", exCode);
                     }
                 }
                 break;
@@ -699,7 +704,7 @@ public static partial class PlcProgramCompiler
         PlcProgramModel program,
         LadderGraphNode node,
         int netNum,
-        Action<string> err)
+        Action<string, string?> errWithCode)
     {
         foreach (var pinDef in PlcPinSchema.GetValueParameterPins(node.Kind))
         {
@@ -707,7 +712,7 @@ public static partial class PlcProgramCompiler
             if (string.IsNullOrWhiteSpace(val))
             {
                 if (pinDef.IsRequired)
-                    err($"NW{netNum} ({pinDef.Name}): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}");
+                    errWithCode($"NW{netNum} ({pinDef.Name}): {LocalizationManager.Get("Str.Plc.ErrMissingOperand")}", PlcDiagnosticCodes.OperandInvalidOrAccess);
                 continue;
             }
 
@@ -715,8 +720,8 @@ public static partial class PlcProgramCompiler
             if (pinDef.Name is PlcPinNames.AddrLen or PlcPinNames.DirRv or PlcPinNames.Gains or PlcPinNames.LP or PlcPinNames.Match)
                 continue;
 
-            if (!IsValidNumericOrAddress(val, pinDef.MustBeWritable, out string pinErr, program))
-                err($"NW{netNum} ({pinDef.Name}): {pinErr}");
+            if (!IsValidNumericOrAddress(val, pinDef.MustBeWritable, out string pinErr, out string? pinCode, program))
+                errWithCode($"NW{netNum} ({pinDef.Name}): {pinErr}", pinCode);
         }
     }
 }

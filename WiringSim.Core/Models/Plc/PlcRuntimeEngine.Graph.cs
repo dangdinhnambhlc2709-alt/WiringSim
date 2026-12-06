@@ -266,10 +266,30 @@ public sealed partial class PlcRuntimeEngine
         {
             bool en = EvalCompiledBoolPin(compiled, cn, cn.IdxEn);
             if (collect) LiveNodePowerIn[cn.NodeId] = en;
+            if (!en)
+            {
+                if (collect) LiveNodePowerOut[cn.NodeId] = false;
+                SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
+                return;
+            }
+
+            string in1Expr = node.GetPinExpression(PlcPinNames.In1);
+            string in2Expr = node.GetPinExpression(PlcPinNames.In2);
+            if (HasOperandDbError(in1Expr) || HasOperandDbError(in2Expr))
+            {
+                SetRuntimeError(0x8205);
+                if (collect)
+                {
+                    LiveNodeStatusText[cn.NodeId] = "DB ERR (ENO=0)";
+                    LiveNodePowerOut[cn.NodeId] = false;
+                }
+                SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
+                return;
+            }
 
             PlcDataType? cmpDt = PlcDataTypeHelper.TryParse(node.DataType, out var parsedCmpDt) ? parsedCmpDt : null;
-            var v1 = ReadTypedValue(node.GetPinExpression(PlcPinNames.In1), cmpDt);
-            var v2 = ReadTypedValue(node.GetPinExpression(PlcPinNames.In2), cmpDt);
+            var v1 = ReadTypedValue(in1Expr, cmpDt);
+            var v2 = ReadTypedValue(in2Expr, cmpDt);
             bool isReal = cmpDt == PlcDataType.Real || v1.DataType == PlcDataType.Real || v2.DataType == PlcDataType.Real;
 
             double a = isReal ? v1.AsReal : v1.AsDouble;
@@ -306,11 +326,32 @@ public sealed partial class PlcRuntimeEngine
         {
             bool en = EvalCompiledBoolPin(compiled, cn, cn.IdxEn);
             if (collect) LiveNodePowerIn[cn.NodeId] = en;
+            if (!en)
+            {
+                if (collect) LiveNodePowerOut[cn.NodeId] = false;
+                SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
+                return;
+            }
+
+            string valExpr = node.GetPinExpression(PlcPinNames.Val);
+            string minExpr = node.GetPinExpression(PlcPinNames.Min);
+            string maxExpr = node.GetPinExpression(PlcPinNames.Max);
+            if (HasOperandDbError(valExpr) || HasOperandDbError(minExpr) || HasOperandDbError(maxExpr))
+            {
+                SetRuntimeError(0x8205);
+                if (collect)
+                {
+                    LiveNodeStatusText[cn.NodeId] = "DB ERR (ENO=0)";
+                    LiveNodePowerOut[cn.NodeId] = false;
+                }
+                SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
+                return;
+            }
 
             PlcDataType? rngDt = PlcDataTypeHelper.TryParse(node.DataType, out var parsedRngDt) ? parsedRngDt : null;
-            var vVal = ReadTypedValue(node.GetPinExpression(PlcPinNames.Val), rngDt);
-            var vMin = ReadTypedValue(node.GetPinExpression(PlcPinNames.Min), rngDt);
-            var vMax = ReadTypedValue(node.GetPinExpression(PlcPinNames.Max), rngDt);
+            var vVal = ReadTypedValue(valExpr, rngDt);
+            var vMin = ReadTypedValue(minExpr, rngDt);
+            var vMax = ReadTypedValue(maxExpr, rngDt);
             bool isReal = rngDt == PlcDataType.Real || vVal.DataType == PlcDataType.Real || vMin.DataType == PlcDataType.Real || vMax.DataType == PlcDataType.Real;
 
             double val = isReal ? vVal.AsReal : vVal.AsDouble;
@@ -349,9 +390,22 @@ public sealed partial class PlcRuntimeEngine
                 SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
                 return;
             }
+            string chosenExpr = g ? node.GetPinExpression(PlcPinNames.In1) : node.GetPinExpression(PlcPinNames.In0);
+            string outExpr = node.GetPinExpression(PlcPinNames.Out);
+            if (HasOperandDbError(chosenExpr) || HasOperandDbError(outExpr))
+            {
+                SetRuntimeError(0x8205);
+                if (collect)
+                {
+                    LiveNodeStatusText[cn.NodeId] = "DB ERR (ENO=0)";
+                    LiveNodePowerOut[cn.NodeId] = false;
+                }
+                SetCompiledBoolOut(compiled, cn.OutSlotPrimary, cn.OutPinKeyPrimary, false);
+                return;
+            }
             PlcDataType targetDt = ResolveGraphBoxTargetType(node, PlcPinNames.Out, PlcPinNames.In0);
-            var chosen = ReadTypedValue(g ? node.GetPinExpression(PlcPinNames.In1) : node.GetPinExpression(PlcPinNames.In0), targetDt);
-            WriteTypedValue(node.GetPinExpression(PlcPinNames.Out), chosen);
+            var chosen = ReadTypedValue(chosenExpr, targetDt);
+            WriteTypedValue(outExpr, chosen);
             if (collect)
             {
                 LiveNodeStatusText[cn.NodeId] = $"= {chosen.Format(PlcWatchFormat.Auto)}";
@@ -422,125 +476,9 @@ public sealed partial class PlcRuntimeEngine
         // Đọc động giá trị đặt PT từ hằng số (T#...) hoặc biến nhớ (VD: %MD12)
         TryReadTimeSeconds(node.GetPinExpression(PlcPinNames.Pt), out double ptSec);
         if (ptSec < 0.0 || double.IsNaN(ptSec) || double.IsInfinity(ptSec)) ptSec = 0.0;
+        long ptMs = (long)Math.Round(ptSec * 1000.0);
 
-        st.In = inSig;
-        st.PresetSeconds = ptSec;
-
-        switch (cn.Kind)
-        {
-            case LadderElementKind.TimerTON:
-            case LadderElementKind.CoilTON:
-                st.LatchedPresetSeconds = ptSec;
-                if (inSig)
-                {
-                    if (!st.PrevIn)
-                        st.ElapsedSeconds = Math.Min(ptSec, dt);
-                    else
-                        st.ElapsedSeconds = Math.Min(ptSec, st.ElapsedSeconds + dt);
-
-                    st.Q = st.ElapsedSeconds >= ptSec - 1e-9;
-                }
-                else
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = false;
-                }
-                break;
-
-            case LadderElementKind.TimerTOF:
-            case LadderElementKind.CoilTOF:
-                st.LatchedPresetSeconds = ptSec;
-                if (inSig)
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = true;
-                    st.TimingActive = false;
-                }
-                else
-                {
-                    if (st.PrevIn)
-                    {
-                        if (ptSec <= 0.0)
-                        {
-                            st.ElapsedSeconds = 0.0;
-                            st.Q = false;
-                            st.TimingActive = false;
-                        }
-                        else
-                        {
-                            st.ElapsedSeconds = 0.0;
-                            st.Q = true;
-                            st.TimingActive = true;
-                        }
-                    }
-                    else if (st.TimingActive)
-                    {
-                        st.ElapsedSeconds = Math.Min(ptSec, st.ElapsedSeconds + dt);
-                        if (st.ElapsedSeconds >= ptSec - 1e-9)
-                        {
-                            st.Q = false;
-                            st.TimingActive = false;
-                        }
-                    }
-                }
-                break;
-
-            case LadderElementKind.TimerTP:
-            case LadderElementKind.CoilTP:
-                if (inSig && !st.PrevIn && !st.PulseActive)
-                {
-                    st.LatchedPresetSeconds = ptSec;
-                    if (st.LatchedPresetSeconds > 0.0)
-                    {
-                        st.ElapsedSeconds = 0.0;
-                        st.PulseActive = true;
-                        st.Q = true;
-                    }
-                    else
-                    {
-                        st.ElapsedSeconds = 0.0;
-                        st.PulseActive = false;
-                        st.Q = false;
-                    }
-                }
-                else if (st.PulseActive)
-                {
-                    double effPt = st.LatchedPresetSeconds;
-                    st.ElapsedSeconds = Math.Min(effPt, st.ElapsedSeconds + dt);
-                    if (st.ElapsedSeconds >= effPt - 1e-9)
-                    {
-                        st.Q = false;
-                        st.PulseActive = false;
-                    }
-                }
-                else if (!inSig)
-                {
-                    st.ElapsedSeconds = 0.0;
-                }
-                break;
-
-            case LadderElementKind.TimerTONR:
-            case LadderElementKind.CoilTONR:
-                st.LatchedPresetSeconds = ptSec;
-                if (resetSig)
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = false;
-                }
-                else if (inSig)
-                {
-                    st.ElapsedSeconds = Math.Min(ptSec, st.ElapsedSeconds + dt);
-                    st.Q = st.ElapsedSeconds >= ptSec - 1e-9;
-                }
-                else
-                {
-                    st.ElapsedSeconds = Math.Min(st.ElapsedSeconds, ptSec);
-                    st.Q = st.ElapsedSeconds >= ptSec - 1e-9;
-                }
-                break;
-        }
-
-        st.PrevIn = inSig;
+        EvaluateTimerCore(cn.Kind, st, inSig, resetSig, ptMs);
 
         // Xuất thời gian đã trôi qua ET (ms, kiểu Time) ra chân ET nếu người dùng có gán địa chỉ Tag (VD: %MD16)
         string etTarget = node.GetPinExpression(PlcPinNames.Et);
@@ -587,7 +525,9 @@ public sealed partial class PlcRuntimeEngine
         long minBound = (long)minD;
         long maxBound = (long)maxD;
 
-        long pv = Math.Clamp((long)Math.Round(ReadNumber(node.GetPinExpression(PlcPinNames.Pv), counterDt)), minBound, maxBound);
+        double pvRaw = ReadNumber(node.GetPinExpression(PlcPinNames.Pv), counterDt);
+        if (double.IsNaN(pvRaw) || double.IsInfinity(pvRaw)) pvRaw = 0.0;
+        long pv = (long)Math.Clamp(Math.Round(pvRaw), minD, maxD);
         st.Pv = pv;
         st.Cv = Math.Clamp(st.Cv, minBound, maxBound);
 

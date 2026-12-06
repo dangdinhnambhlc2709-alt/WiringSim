@@ -16,8 +16,8 @@ public sealed class PlcControllerComponent : ElectricalComponent
     public override string TypeKey => TypeId;
     public override ComponentCategory Category => ComponentCategory.ProgrammableControl;
 
-    public PlcProgramModel DraftProgram { get; set; } = CreateDefaultProgram();
-    public PlcProgramModel LoadedProgram { get; private set; } = CreateDefaultProgram();
+    public PlcProgramModel DraftProgram { get; set; }
+    public PlcProgramModel LoadedProgram { get; private set; }
     public PlcRuntimeEngine Runtime { get; } = new();
 
     public PlcCpuState CpuState { get; set; } = PlcCpuState.Run;
@@ -53,6 +53,8 @@ public sealed class PlcControllerComponent : ElectricalComponent
 
     public PlcControllerComponent() : base("PLC1", 420, 200)
     {
+        DraftProgram = CreateDefaultProgram();
+        LoadedProgram = DraftProgram.Clone();
         SupplyLPlus = AddTerminal("L+", "L+", 20, 0, TerminalSide.Top, "Nguồn cấp PLC +24VDC (L+)");
         SupplyM = AddTerminal("M", "M", 40, 0, TerminalSide.Top, "Nguồn cấp PLC 0VDC (M)");
         SupplyPe = AddTerminal("PE", "PE", 60, 0, TerminalSide.Top, "Tiếp địa bảo vệ (PE)");
@@ -88,6 +90,7 @@ public sealed class PlcControllerComponent : ElectricalComponent
         nw1.MainBranch.Nodes.Add(new LadderNode { Kind = LadderElementKind.ContactNO, Address = "%I0.0" });
         nw1.MainBranch.Nodes.Add(new LadderNode { Kind = LadderElementKind.CoilOut, Address = "%Q0.0" });
         prog.Networks.Add(nw1);
+        LadderGraphMigration.MigrateProgramToGraph(prog, overwriteExistingGraphs: false);
         return prog;
     }
 
@@ -213,10 +216,10 @@ public sealed class PlcControllerComponent : ElectricalComponent
         Runtime.Ai[0] = k0 == CurrentKind.DC ? ConvertOnboardAiVoltage(vAi0) : 0;
         Runtime.Ai[1] = k1 == CurrentKind.DC ? ConvertOnboardAiVoltage(vAi1) : 0;
 
-        // 3. Nếu CPU đang ở chế độ RUN (và không đang nạp/lỗi), thực thi vòng quét Ladder OB1!
+        // 3. Nếu CPU đang ở chế độ RUN (và không đang nạp/lỗi), thực thi vòng quét Ladder OB1 qua đồng hồ một điểm tăng (P1)!
         if (CpuState == PlcCpuState.Run && !IsDownloading && !HasOutputShortFault)
         {
-            // Kẹp/chia nhỏ bước thời gian thực theo MaxCycleTimeMs của chương trình (giữ ExecuteScanCycle linh hoạt cho Unit Tests)
+            // Chia bước theo MaxCycleTimeMs và ủy quyền sang ExecuteScanCycle (điểm tăng duy nhất của Runtime.Scheduler)
             double maxCycleSec = Math.Clamp(LoadedProgram.MaxCycleTimeMs, 1, 6000) / 1000.0;
             double remaining = Math.Max(0.0, deltaSeconds);
             if (remaining <= maxCycleSec)

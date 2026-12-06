@@ -248,6 +248,9 @@ public sealed partial class PlcRuntimeEngine
                 EvaluateCompiledNetwork(compiled, dt);
             }
 
+            if (_callDepth == 0)
+                OnAfterNetworkExecuted?.Invoke(pc);
+
             if (CpuStopRequested || _returnRequested)
                 break;
 
@@ -326,6 +329,16 @@ public sealed partial class PlcRuntimeEngine
         if (!op.IsValid) return string.Empty;
         if (op.IsLiteral && op.LiteralValue.HasValue)
             return op.LiteralValue.Value.AsString;
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                return optSlots[op.OptimizedFieldIndex].AsString;
+            }
+            SetRuntimeError(0x8205);
+            return string.Empty;
+        }
         if (StringStore.TryGetValue(op.NormalizedText, out var s))
             return s;
         // Fallback: chuyển số/char thành chuỗi nếu chưa khởi tạo trong StringStore
@@ -339,6 +352,17 @@ public sealed partial class PlcRuntimeEngine
         var op = ResolveOp(raw);
         if (!op.IsValid || !op.IsWritable) return;
         string safe = value.Length > 254 ? value[..254] : value;
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                optSlots[op.OptimizedFieldIndex] = PlcValue.FromString(safe);
+                return;
+            }
+            SetRuntimeError(0x8205);
+            return;
+        }
         StringStore[op.NormalizedText] = safe;
     }
 
@@ -352,6 +376,17 @@ public sealed partial class PlcRuntimeEngine
             dtl = lit.AsDtl;
             return true;
         }
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                dtl = optSlots[op.OptimizedFieldIndex].AsDtl;
+                return true;
+            }
+            SetRuntimeError(0x8205);
+            return false;
+        }
         if (DtlStore.TryGetValue(op.NormalizedText, out dtl))
             return true;
         dtl = PlcDtlValue.FromDateTime(DateTime.Now);
@@ -362,6 +397,17 @@ public sealed partial class PlcRuntimeEngine
     {
         var op = ResolveOp(raw);
         if (!op.IsValid || !op.IsWritable) return;
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                optSlots[op.OptimizedFieldIndex] = PlcValue.FromDtl(dtl);
+                return;
+            }
+            SetRuntimeError(0x8205);
+            return;
+        }
         DtlStore[op.NormalizedText] = dtl;
     }
 

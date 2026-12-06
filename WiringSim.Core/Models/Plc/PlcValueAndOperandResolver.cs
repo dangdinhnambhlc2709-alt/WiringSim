@@ -462,11 +462,18 @@ public sealed class ResolvedOperand
     public bool IsSystemOrClockBit { get; init; }
     public string SystemClockKey { get; init; } = string.Empty;
 
-    public static ResolvedOperand Invalid(string raw, string error) => new()
+    /// <summary>Chỉ số slot trường trong Optimized Global DB (-1 nếu không phải Optimized DB field, Hợp đồng P1b).</summary>
+    public int OptimizedFieldIndex { get; init; } = -1;
+
+    /// <summary>Mã chẩn đoán chuẩn hóa S7-1200 (VD: E-DB-001, E-DB-002, E-OP-001) khi phân giải thất bại.</summary>
+    public string? DiagnosticCode { get; init; }
+
+    public static ResolvedOperand Invalid(string raw, string error, string? diagnosticCode = null) => new()
     {
         IsValid = false,
         RawText = raw ?? string.Empty,
-        ErrorMessage = error
+        ErrorMessage = error,
+        DiagnosticCode = diagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess
     };
 }
 
@@ -496,7 +503,7 @@ public static partial class OperandResolver
     [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<byte>\d+)\.(?<bit>[0-7])(?<imm>:P)?$", RegexOptions.IgnoreCase)]
     private static partial Regex BitAddrRegex();
 
-    [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<size>B|W|D)(?<offset>\d+)(?<imm>:P)?(?:\.(?<slice>[XBW])(?<sidx>\d+))?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^%?(?<area>I|Q|M)(?<size>B|W|D)(?<offset>\d+)(?<imm>:P)?(?:\.%?(?<slice>[XBW])(?<sidx>\d+))?$", RegexOptions.IgnoreCase)]
     private static partial Regex SizedAddrRegex();
 
     [GeneratedRegex(@"^%?DB(?<num>\d+)\.DB(?<size>X|B|W|D)(?<offset>\d+)(?:\.(?<bit>[0-7]))?$", RegexOptions.IgnoreCase)]
@@ -505,7 +512,7 @@ public static partial class OperandResolver
     [GeneratedRegex(@"^%?DB(?<num>\d+)(?:\.(?<field>IN|Q|CLK|PT|ET|CU|CD|R|LD|QU|QD|PV|CV))?$", RegexOptions.IgnoreCase)]
     private static partial Regex DbMemberRegex();
 
-    [GeneratedRegex(@"^(?<slice>[XBW])(?<idx>\d+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^%?(?<slice>[XBW])(?<idx>\d+)$", RegexOptions.IgnoreCase)]
     private static partial Regex SliceSuffixRegex();
 
     /// <summary>
@@ -737,6 +744,30 @@ public static partial class OperandResolver
         {
             if (absResult.IsValid && program is not null)
             {
+                // Chặn truy cập offset tuyệt đối (%DBn.DBX/DBB/DBW/DBD) vào Optimized DB (E-DB-001)
+                if (absResult.Area == PlcMemoryArea.DB && !absResult.IsDbInstance &&
+                    program.FindDataBlock(absResult.DbNumber) is { IsOptimized: true } optDb)
+                {
+                    return ResolvedOperand.Invalid(
+                        trimmed,
+                        $"Absolute offset access '{trimmed}' is forbidden on Optimized DB '{optDb.Name}' (%DB{optDb.Number}).",
+                        PlcDiagnosticCodes.DbOptimizedAbsoluteAccess);
+                }
+
+                // Nếu %DBn đã khai báo là Global DB (VD: %DB10.Q / %DB10.R khớp DbMemberRegex), ưu tiên ánh xạ sang trường của Global DB
+                if (absResult.Area == PlcMemoryArea.DbMember &&
+                    program.FindDataBlock(absResult.DbNumber) is { Kind: PlcDataBlockKind.Global } globalDbAbs)
+                {
+                    var matchedFld = globalDbAbs.FindFieldFast(absResult.DbMember, out int fldIdx);
+                    if (matchedFld is not null)
+                        return BuildGlobalDbFieldOperand(trimmed, globalDbAbs, matchedFld, fldIdx);
+
+                    return ResolvedOperand.Invalid(
+                        trimmed,
+                        $"Field '{absResult.DbMember}' not found in Data Block '{globalDbAbs.Name}' (%DB{globalDbAbs.Number}).",
+                        PlcDiagnosticCodes.DbMemberOrBlockNotFound);
+                }
+
                 if (program.IsAddressInSystemOrClockMemory(absResult.Area, absResult.ByteOffset, absResult.BitOffset, absResult.AccessSizeBytes))
                 {
                     string sysName = program.ResolveTagName(absResult.NormalizedText);
@@ -836,20 +867,76 @@ public static partial class OperandResolver
                 var baseTag = FindTagByName(program, leftRaw);
                 if (baseTag is not null)
                 {
-                    return BuildSlicedOperand(trimmed, baseTag, sliceChar, sliceIdx, symbolicImm);
+                    return BuildSlicedOperand(trimmed, baseTag, sliceChar, sliceIdx, symbolicImm, program);
                 }
             }
 
-            // 4B. Kiểm tra truy xuất thành viên Data Block ("T1".Q, "T1".ET, "C1".CV...)
+            // 4B. Kiểm tra truy xuất thành viên Data Block ("T1".Q, "T1".ET, "C1".CV... hoặc Global DB đã khai báo)
             if (program is not null)
             {
+                var declaredDb = program.FindDataBlockByName(leftRaw);
+                if (declaredDb is null && leftRaw.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && int.TryParse(leftRaw[3..], out int parsedDbNum))
+                    declaredDb = program.FindDataBlock(parsedDbNum);
+                else if (declaredDb is null && leftRaw.StartsWith("DB", StringComparison.OrdinalIgnoreCase) && int.TryParse(leftRaw[2..], out int parsedDbNum2))
+                    declaredDb = program.FindDataBlock(parsedDbNum2);
+
+                if (declaredDb is not null)
+                {
+                    if (symbolicImm)
+                    {
+                        return ResolvedOperand.Invalid(
+                            trimmed,
+                            LocalizationManager.Format("Str.Plc.ErrImmediateOnlyIO", trimmed),
+                            PlcDiagnosticCodes.OperandInvalidOrAccess);
+                    }
+
+                    if (declaredDb.Kind == PlcDataBlockKind.Global)
+                    {
+                        var matchedField = declaredDb.FindFieldFast(rightRaw, out int fieldIdx);
+                        if (matchedField is null)
+                        {
+                            return ResolvedOperand.Invalid(
+                                trimmed,
+                                $"Field '{rightRaw}' not found in Data Block '{declaredDb.Name}' (%DB{declaredDb.Number}).",
+                                PlcDiagnosticCodes.DbMemberOrBlockNotFound);
+                        }
+
+                        return BuildGlobalDbFieldOperand(trimmed, declaredDb, matchedField, fieldIdx);
+                    }
+
+                    // Instance DB đã khai báo trong DataBlocks: hỗ trợ thành viên chuẩn (IN/PT/Q/ET/CU/CD/R/LD/PV/QU/QD/CV/CLK)
+                    string instMember = rightRaw.ToUpperInvariant();
+                    string instAbs = $"%DB{declaredDb.Number}.{instMember}";
+                    if (TryResolveAbsolute(instAbs, out var instMemberRes) && instMemberRes.IsValid)
+                    {
+                        return new ResolvedOperand
+                        {
+                            IsValid = true,
+                            RawText = trimmed,
+                            NormalizedText = instMemberRes.NormalizedText,
+                            Area = instMemberRes.Area,
+                            DbNumber = instMemberRes.DbNumber,
+                            DbMember = instMemberRes.DbMember,
+                            InferredType = instMemberRes.InferredType,
+                            IsReadable = instMemberRes.IsReadable,
+                            IsWritable = instMemberRes.IsWritable,
+                            ResolvedTagName = $"\"{declaredDb.Name}\".{instMember}"
+                        };
+                    }
+
+                    return ResolvedOperand.Invalid(
+                        trimmed,
+                        $"Field '{rightRaw}' not found in Data Block '{declaredDb.Name}' (%DB{declaredDb.Number}).",
+                        PlcDiagnosticCodes.DbMemberOrBlockNotFound);
+                }
+
                 var db = program.GetAllDataBlocks().FirstOrDefault(d =>
                     d.Name.Equals(leftRaw, StringComparison.OrdinalIgnoreCase));
                 if (db is not null)
                 {
                     string member = rightRaw.ToUpperInvariant();
                     string dbAbs = $"{PlcProgramModel.NormalizeAddress(db.Address)}.{member}";
-                    if (TryResolveAbsolute(dbAbs, out var dbMemberRes))
+                    if (TryResolveAbsolute(dbAbs, out var dbMemberRes) && dbMemberRes.IsValid)
                     {
                         return new ResolvedOperand
                         {
@@ -866,6 +953,23 @@ public static partial class OperandResolver
                             ResolvedTagName = $"\"{db.Name}\".{member}"
                         };
                     }
+
+                    return ResolvedOperand.Invalid(
+                        trimmed,
+                        LocalizationManager.Format("Str.Plc.ErrInvalidAddr", trimmed),
+                        PlcDiagnosticCodes.DbMemberOrBlockNotFound);
+                }
+
+                // Tên symbolic dạng "UnknownDB".Field không khớp DB hoặc Tag nào -> E-DB-002 (giữ nguyên chuỗi ErrInvalidAddr cũ)
+                if (!leftRaw.StartsWith('%') &&
+                    leftRaw.Length > 0 && (char.IsLetter(leftRaw[0]) || leftRaw[0] == '_') &&
+                    rightRaw.Length > 0 && (char.IsLetter(rightRaw[0]) || rightRaw[0] == '_') &&
+                    FindTagByName(program, leftRaw) is null)
+                {
+                    return ResolvedOperand.Invalid(
+                        trimmed,
+                        LocalizationManager.Format("Str.Plc.ErrInvalidAddr", trimmed),
+                        PlcDiagnosticCodes.DbMemberOrBlockNotFound);
                 }
             }
         }
@@ -919,6 +1023,15 @@ public static partial class OperandResolver
                 string targetAddr = symbolicImm ? tag.Address.Trim() + ":P" : tag.Address.Trim();
                 if (TryResolveAbsolute(targetAddr, out var tagAbs))
                 {
+                    if (tagAbs.IsValid && tagAbs.Area == PlcMemoryArea.DB && !tagAbs.IsDbInstance &&
+                        program.FindDataBlock(tagAbs.DbNumber) is { IsOptimized: true } tagOptDb)
+                    {
+                        return ResolvedOperand.Invalid(
+                            trimmed,
+                            $"Absolute offset access '{trimmed}' is forbidden on Optimized DB '{tagOptDb.Name}' (%DB{tagOptDb.Number}).",
+                            PlcDiagnosticCodes.DbOptimizedAbsoluteAccess);
+                    }
+
                     PlcDataType declaredDt = PlcDataTypeHelper.TryParse(tag.DataType, out var parsedDt)
                         ? parsedDt
                         : tagAbs.InferredType;
@@ -934,6 +1047,7 @@ public static partial class OperandResolver
                     {
                         IsValid = tagAbs.IsValid,
                         ErrorMessage = tagAbs.ErrorMessage,
+                        DiagnosticCode = tagAbs.DiagnosticCode,
                         RawText = trimmed,
                         NormalizedText = tagAbs.NormalizedText,
                         Area = tagAbs.Area,
@@ -953,7 +1067,26 @@ public static partial class OperandResolver
                 }
             }
 
-            // 5C. Tên Data Block không có dấu chấm ("TIMER1")
+            // 5C. Tên Data Block không có dấu chấm ("TIMER1" hoặc DB đã khai báo trong DataBlocks)
+            var declaredDbOnly = program.FindDataBlockByName(cleanName);
+            if (declaredDbOnly is not null && declaredDbOnly.Number >= 1 && declaredDbOnly.Number <= MaxDbCount)
+            {
+                return new ResolvedOperand
+                {
+                    IsValid = true,
+                    RawText = trimmed,
+                    NormalizedText = $"%DB{declaredDbOnly.Number}",
+                    Area = PlcMemoryArea.DB,
+                    DbNumber = declaredDbOnly.Number,
+                    IsDbInstance = true,
+                    AccessSizeBytes = 0,
+                    InferredType = PlcDataType.DInt,
+                    IsReadable = true,
+                    IsWritable = false,
+                    ResolvedTagName = declaredDbOnly.Name
+                };
+            }
+
             var dbOnly = program.GetAllDataBlocks().FirstOrDefault(d =>
                 d.Name.Equals(cleanName, StringComparison.OrdinalIgnoreCase));
             if (dbOnly is not null && TryResolveAbsolute(dbOnly.Address, out var dbOnlyRes))
@@ -976,6 +1109,143 @@ public static partial class OperandResolver
         }
 
         return ResolvedOperand.Invalid(trimmed, LocalizationManager.Format("Str.Plc.ErrInvalidAddr", trimmed));
+    }
+
+    private static ResolvedOperand BuildGlobalDbFieldOperand(
+        string rawText,
+        PlcDataBlock db,
+        PlcDbField field,
+        int fieldIndex)
+    {
+        PlcDataType fieldDt = PlcDataTypeHelper.ParseOrDefault(field.DataType, PlcDataType.Int);
+        int byteSize = fieldDt == PlcDataType.Bool ? 0 : PlcDataTypeHelper.ByteSize(fieldDt);
+
+        if (db.IsOptimized)
+        {
+            // Hợp đồng P1b: Optimized Global DB lưu theo chỉ số nguyên OptimizedFieldIndex (0-alloc tại runtime)
+            return new ResolvedOperand
+            {
+                IsValid = true,
+                RawText = rawText,
+                NormalizedText = $"%DB{db.Number}.{field.Name}",
+                Area = PlcMemoryArea.DB,
+                DbNumber = db.Number,
+                DbMember = field.Name,
+                OptimizedFieldIndex = fieldIndex,
+                AccessSizeBytes = byteSize,
+                InferredType = fieldDt,
+                IsReadable = true,
+                IsWritable = true,
+                ResolvedTagName = $"\"{db.Name}\".{field.Name}"
+            };
+        }
+
+        // Non-optimized Global DB truy cập theo tên trường -> ánh xạ sang ByteOffset/BitOffset trong _rawDbs
+        ComputeNonOptimizedFieldOffset(db, fieldIndex, out int byteOff, out int bitOff);
+        int checkSize = byteSize > 0 ? byteSize : 1;
+        if (byteOff < 0 || byteOff + checkSize > MaxDbBytes)
+        {
+            return ResolvedOperand.Invalid(
+                rawText,
+                LocalizationManager.Format("Str.Plc.ErrAddrOutOfRange", rawText, $"%DB{db.Number}.DBB0–{MaxDbBytes - 1}"),
+                PlcDiagnosticCodes.DbMemberOrBlockNotFound);
+        }
+
+        string norm = fieldDt == PlcDataType.Bool
+            ? $"%DB{db.Number}.DBX{byteOff}.{bitOff}"
+            : byteSize switch
+            {
+                1 => $"%DB{db.Number}.DBB{byteOff}",
+                2 => $"%DB{db.Number}.DBW{byteOff}",
+                _ => $"%DB{db.Number}.DBD{byteOff}"
+            };
+
+        return new ResolvedOperand
+        {
+            IsValid = true,
+            RawText = rawText,
+            NormalizedText = norm,
+            Area = PlcMemoryArea.DB,
+            DbNumber = db.Number,
+            DbMember = field.Name,
+            ByteOffset = byteOff,
+            BitOffset = bitOff,
+            AccessSizeBytes = byteSize,
+            OptimizedFieldIndex = -1,
+            InferredType = fieldDt,
+            IsReadable = true,
+            IsWritable = true,
+            ResolvedTagName = $"\"{db.Name}\".{field.Name}"
+        };
+    }
+
+    private static void ComputeNonOptimizedFieldOffset(PlcDataBlock db, int targetIndex, out int byteOff, out int bitOff)
+    {
+        var target = db.Fields[targetIndex];
+        if (target.ByteOffset.HasValue)
+        {
+            byteOff = target.ByteOffset.Value;
+            bitOff = Math.Clamp(target.BitOffset ?? 0, 0, 7);
+            return;
+        }
+
+        int curByte = 0;
+        int curBit = 0;
+        for (int i = 0; i <= targetIndex; i++)
+        {
+            var f = db.Fields[i];
+            PlcDataType dt = PlcDataTypeHelper.ParseOrDefault(f.DataType, PlcDataType.Int);
+            if (f.ByteOffset.HasValue)
+            {
+                curByte = f.ByteOffset.Value;
+                curBit = Math.Clamp(f.BitOffset ?? 0, 0, 7);
+                if (i == targetIndex)
+                {
+                    byteOff = curByte;
+                    bitOff = curBit;
+                    return;
+                }
+                if (dt == PlcDataType.Bool)
+                {
+                    curBit++;
+                    if (curBit >= 8) { curBit = 0; curByte++; }
+                }
+                else
+                {
+                    curByte += Math.Max(1, PlcDataTypeHelper.ByteSize(dt));
+                    curBit = 0;
+                }
+                continue;
+            }
+
+            if (dt == PlcDataType.Bool)
+            {
+                if (i == targetIndex)
+                {
+                    byteOff = curByte;
+                    bitOff = curBit;
+                    return;
+                }
+                curBit++;
+                if (curBit >= 8) { curBit = 0; curByte++; }
+            }
+            else
+            {
+                if (curBit > 0) { curByte++; curBit = 0; }
+                int sz = Math.Max(1, PlcDataTypeHelper.ByteSize(dt));
+                if (sz >= 2 && (curByte & 1) != 0) curByte++;
+                if (i == targetIndex)
+                {
+                    byteOff = curByte;
+                    bitOff = 0;
+                    return;
+                }
+                curByte += sz;
+            }
+        }
+
+        byteOff = curByte;
+        bitOff = curBit;
     }
 
     private static PlcTagEntry? FindTagByName(PlcProgramModel program, string name) =>
@@ -1025,10 +1295,20 @@ public static partial class OperandResolver
         PlcTagEntry baseTag,
         char sliceChar,
         int sliceIdx,
-        bool isImmediate)
+        bool isImmediate,
+        PlcProgramModel? program = null)
     {
         if (!TryResolveAbsolute(baseTag.Address, out var baseAbs) || !baseAbs.IsValid)
             return ResolvedOperand.Invalid(rawText, LocalizationManager.Format("Str.Plc.ErrInvalidAddr", rawText));
+
+        if (program is not null && baseAbs.Area == PlcMemoryArea.DB && !baseAbs.IsDbInstance &&
+            program.FindDataBlock(baseAbs.DbNumber) is { IsOptimized: true } sliceOptDb)
+        {
+            return ResolvedOperand.Invalid(
+                rawText,
+                $"Absolute offset access '{rawText}' is forbidden on Optimized DB '{sliceOptDb.Name}' (%DB{sliceOptDb.Number}).",
+                PlcDiagnosticCodes.DbOptimizedAbsoluteAccess);
+        }
 
         PlcDataType baseDt = PlcDataTypeHelper.TryParse(baseTag.DataType, out var dt) ? dt : baseAbs.InferredType;
         if (!PlcDataTypeHelper.CanSlice(baseDt) || baseAbs.AccessSizeBytes <= 0)
@@ -1064,14 +1344,18 @@ public static partial class OperandResolver
                 return ResolvedOperand.Invalid(rawText, LocalizationManager.Format("Str.Plc.ErrInvalidAddr", rawText));
         }
 
-        string normSlice = $"{baseAbs.NormalizedText}.{char.ToLowerInvariant(sliceChar)}{sliceIdx}";
+        bool effImm = isImmediate || baseAbs.IsImmediate;
+        if (effImm && baseAbs.Area == PlcMemoryArea.M)
+            return ResolvedOperand.Invalid(rawText, LocalizationManager.Format("Str.Plc.ErrImmediateOnlyIO", rawText), PlcDiagnosticCodes.OperandInvalidOrAccess);
+
+        string normSlice = $"{baseAbs.NormalizedText}{(isImmediate && !baseAbs.IsImmediate ? ":P" : "")}.{char.ToLowerInvariant(sliceChar)}{sliceIdx}";
         return new ResolvedOperand
         {
             IsValid = true,
             RawText = rawText,
             NormalizedText = normSlice,
             Area = baseAbs.Area,
-            IsImmediate = isImmediate || baseAbs.IsImmediate,
+            IsImmediate = effImm,
             ByteOffset = baseAbs.ByteOffset,
             BitOffset = baseAbs.BitOffset,
             AccessSizeBytes = baseAbs.AccessSizeBytes,
@@ -1079,7 +1363,7 @@ public static partial class OperandResolver
             SliceKind = sk,
             SliceIndex = sliceIdx,
             InferredType = sliceDt,
-            IsReadable = baseAbs.IsReadable,
+            IsReadable = !(baseAbs.Area == PlcMemoryArea.Q && effImm) && baseAbs.IsReadable,
             IsWritable = baseAbs.IsWritable,
             ResolvedTagName = $"\"{baseTag.Name}\".{char.ToLowerInvariant(sliceChar)}{sliceIdx}"
         };

@@ -1,0 +1,101 @@
+# 00 — Quy Tắc Bất Biến Của Dự Án WiringSim (Project Invariants)
+
+- **Phiên bản (Version):** `v1.1`
+- **Ngày cập nhật:** `2026-12-05`
+- **Phạm vi áp dụng:** Toàn bộ đặc tả `specs/FEAT-*.md` và mọi lượt triển khai trong quy trình **Spec-Driven Development (SDD)** của **WiringSim**.
+
+> Tài liệu này là **hiến pháp kỹ thuật (Project Invariants)** của WiringSim. Mọi thay đổi mã nguồn không được phép vi phạm bất kỳ quy tắc nào dưới đây trừ khi được ghi nhận tường minh vào **Sổ lệch chuẩn (`DEV-xx`)** của đặc tả tính năng và có phê duyệt từ chủ dự án.
+
+---
+
+## 1. Kiến trúc 4 tầng bắt buộc
+
+Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng:
+
+| Tầng | Project | Target Framework | Vai trò & Ràng buộc |
+|---|---|---|---|
+| **Tầng 1 — Core** | `WiringSim.Core` | `net8.0` | Toàn bộ mô hình mạch điện, mô phỏng dòng điện, bộ biên dịch/thực thi PLC (`PlcProgramCompiler`, `PlcRuntimeEngine`, `LadderGraphEditorService`, `LadderGraphLayoutEngine`, `LadderBranchCloseService` *(đã tồn tại từ PLC Branch Đợt 1, commit `c9413bb`)*, `OperandResolver`), tuần tự hóa JSON (`PlcProgramSerializer`, `CircuitSerializer`). **Tuyệt đối không tham chiếu** `System.Windows.*`, `Avalonia.*`, `Android.*` hay bất kỳ thư viện UI nào. |
+| **Tầng 2 — Windows Desktop** | `WiringSim` | `net8.0-windows` | Giao diện Windows WPF (canvas đi dây, trình soạn thảo Ladder chuẩn TIA Portal, bảng Watch/Force/Tags/Diagnostics). Chỉ phụ thuộc `WiringSim.Core`, không tự định nghĩa lại thuật toán mô phỏng hay biên dịch PLC. |
+| **Tầng 3 — Cross-Platform UI** | `WiringSim.Avalonia` | `net8.0` | Giao diện dùng chung Avalonia (tối ưu cảm ứng cho Mobile/Tablet và chạy được trên Desktop). Dùng chung 100% dịch vụ lõi từ `WiringSim.Core`. |
+| **Tầng 4 — Android App** | `WiringSim.Android` | `net10.0-android` | Vỏ đóng gói Android APK, vòng đời Activity, Safe Area và cấu hình phần cứng; ủy quyền toàn bộ giao diện cho `WiringSim.Avalonia` và logic cho `WiringSim.Core`. |
+
+- **Kiểm thử độc lập**: `WiringSim.Tests` (`net8.0`, xUnit) tham chiếu `WiringSim.Core` và kiểm chứng cả logic lõi lẫn quy tắc đồng bộ cross-platform.
+- **Trạng thái các thành phần PLC Branch đã tồn tại trong mã nguồn hiện hành (từ commit `c9413bb`):**
+  - `LadderElementKind.OpenBranchStub = 213` *(đã tồn tại — `WiringSim.Core/Models/Enums/ElectricalEnums.cs`)*
+  - `CloseTargetKind` (`InputPin`, `AfterOutputPin`, `WireSplit`) *(đã tồn tại — `WiringSim.Core/Models/Plc/LadderBranchCloseService.cs`)*
+  - `LadderBranchCloseService` *(đã tồn tại — `WiringSim.Core/Models/Plc/LadderBranchCloseService.cs`, đã nối UI WPF & Avalonia ở PLC Branch Đợt 2)*
+  - Các nâng cấp nhánh nâng cao tiếp theo (nếu có trong tương lai) sẽ được mở đặc tả riêng dưới dạng `FEAT-002+`.
+
+---
+
+## 2. Quy tắc tương thích ngược (Backward Compatibility)
+
+1. **Enum chỉ mở rộng ở cuối (Append-Only Enums):**
+   - Mọi giá trị mới bổ sung vào các enum đã có (`LadderElementKind`, `PlcDataType`, `PlcMemoryArea`, `PlcCpuState`, `PlcBlockKind`, `PlcStopOutputMode`, `PlcDiagSeverity`, `CloseTargetKind`...) **chỉ được thêm ở vị trí cuối cùng** với giá trị số tường minh không trùng lặp.
+   - **Cấm** đổi tên, xóa hoặc đánh lại số các thành viên enum hiện có để bảo toàn khả năng đọc các tệp `.json` cũ (cả dạng số v1 và dạng chuỗi v2).
+2. **Bảo toàn chữ ký API công khai (API Compatibility Wrappers):**
+   - Không phá vỡ chữ ký của các phương thức/thuộc tính `public` đang được `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android` hoặc `WiringSim.Tests` sử dụng (`PlcRuntimeEngine.ExecuteScanCycle(PlcProgramModel, double)`, `PlcProgramCompiler.Compile(PlcProgramModel)`, `LadderGraphEditorService.*`, `PlcDiagnostic(...)`).
+   - Khi mở rộng tham số hoặc hành vi mới, phải giữ overload, tham số mặc định ở cuối hoặc lớp wrapper tương thích ngược.
+3. **Bảo toàn định dạng tệp lưu `.json` & Snapshot Undo/Redo:**
+   - `PlcProgramSerializer` (Schema v2.0) phải đọc được trơn tru cả tệp Schema v1 (có `MainBranch`/`ParallelBlock`, enum số) lẫn Schema v2.0 hiện hành; mọi thuộc tính mới trên `PlcProgramModel`, `LadderGraphNode`, `PlcTagEntry`, `PlcCodeBlock` phải có giá trị mặc định an toàn khi trường JSON bị thiếu.
+   - Mọi `Clone()` phục vụ Undo/Redo (`PlcProgramModel.Clone()`, `LadderNetwork.Clone()`, `CircuitHistoryManager`) phải sao chép đầy đủ cả các trường dữ liệu mới và không tạo bản ghi Undo giả khi dữ liệu không thay đổi.
+
+---
+
+## 3. Quy tắc đồng nhất đa nền tảng (Windows ↔ Mobile/Android Parity)
+
+- Mọi hành vi lập trình PLC (tạo phần tử, cấp phát `%DB`, mở/đóng nhánh song song, chèn lệnh vào `OpenBranchStub`, gán chân Pin, biên dịch, nạp chương trình, chạy Online Monitoring, Watch/Force), đi dây mạch điện và mô phỏng vật lý phải **đồng nhất kết quả bit-exact** giữa Windows WPF và Mobile/Android Avalonia.
+- Mọi logic nghiệp vụ mới phải đặt tại `WiringSim.Core` trước; hai tầng giao diện WPF và Avalonia chỉ thực hiện kết xuất (render), bắt cử chỉ người dùng (chuột/phím vs cảm ứng) và gọi chung API từ `WiringSim.Core`.
+- Bất kỳ đặc tả nào có thay đổi UI phải nêu rõ cả hai nhánh Windows (WPF) và Mobile/Android (Avalonia) hoặc ghi tường minh trong mục **Out of Scope** nếu giai đoạn hiện tại chỉ tác động tầng Core.
+
+---
+
+## 4. Quy tắc hiệu năng (60–120 FPS & Zero-GC)
+
+- **Mục tiêu tốc độ khung hình**: Duy trì **60–120 FPS** mượt mà khi pan/zoom, kéo dây, kéo thả đóng nhánh `»` và chạy Online Monitoring.
+- **Zero-GC trong đường nóng (Hot Path):**
+  - Trong vòng quét PLC (`PlcRuntimeEngine.ExecuteScanCycle` và các đường thực thi `EvaluateCompiledNetwork` / `EvaluateCompiledNode` / `EvaluateCompiledTimer` / `EvaluateCompiledCounter` khi `CollectLiveOverlay = false`): **không** cấp phát LINQ, không tạo `List`/`Dictionary`/`string` trung gian theo từng vòng quét; tái sử dụng bộ đệm (`_operandCache`, `_timeSecondsCache`, `CompiledNetwork.PinSignals`, `_scratchDoubles`, `_scratchUints`, `PlcDbKeyTable`, mảng slot Optimized DB).
+  - Trong vòng vẽ Canvas / Renderer & thao tác kéo thả trực tiếp (`WiringCanvasControl`, `AvaloniaWiringCanvas`, `PlcLadderEditorControl.GraphCanvas`, `PlcLadderView`): **không** dựng lại toàn bộ Visual Tree (`RenderNetworks()` / `RebuildNetworksUi()`) trong sự kiện `MouseMove` / `PointerMoved` hoặc chu kỳ cập nhật live 10 Hz; cập nhật tại chỗ trên lớp phủ hoặc danh sách updater đã đăng ký.
+  - Luôn tăng `LadderNetworkGraph.StructureVersion` khi có thay đổi cấu trúc đồ thị để bộ nhớ đệm layout (`_graphLayoutCache` / `_layoutCache`) vô hiệu hóa chính xác.
+
+---
+
+## 5. Quy tắc kiểm thử & Kỷ luật SDD (Spec-Driven Development)
+
+1. **Bảo toàn tuyệt đối bộ kiểm thử hiện có & Quy trình nâng mốc nền sau mỗi merge:**
+   - **Cấm** sửa đổi, vô hiệu hóa (`Skip`) hoặc xóa bất kỳ Unit Test hiện có nào để ép kết quả xanh.
+   - **Mốc nền kiểm thử hiện hành (Current Test Baseline):** **87/87 Unit Tests Passed** (`WiringSim.Tests`, 0 Failed, 0 Skipped), biên dịch toàn Solution **0 Error, 0 C# Warning** (`WiringSim.Core`, `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android`, `WiringSim.Tests`).
+   - **Quy trình nâng mốc nền (Baseline Ratchet Protocol):**
+     1. Mỗi đặc tả `FEAT-xxx` bắt buộc bổ sung bộ kiểm thử mới tương ứng với Ma trận kiểm thử trong đặc tả (ví dụ `FEAT-001` thêm 30 kịch bản `S01`..`S30`).
+     2. Ngay sau khi `FEAT-xxx` hoàn tất triển khai, vượt qua 100% test và được merge/commit vào nhánh chính, **bắt buộc cập nhật mốc nền tại mục này** theo công thức `Baseline_mới = Baseline_cũ + Số_test_FEAT` (dự kiến sau `FEAT-001`: **`87 → 117`** Unit Tests Passed).
+     3. Mốc nền chỉ được phép **tăng đơn điệu**, không bao giờ hạ xuống.
+2. **Kỷ luật Spec trước — Code sau (Spec-First Discipline) & Khóa Allowlist:**
+   - Không viết hoặc sửa mã nguồn `.cs` trước khi đặc tả `specs/FEAT-xxx-*.md` hoàn tất đầy đủ 4 cổng kiểm duyệt (`G1` chốt `[VERIFY]`, `G2` kiểm chứng mã nguồn & Allowlist, `G3` kiểm chứng test hồi quy, `G4` ký chốt `APPROVED`).
+   - Trong quá trình triển khai, **chỉ được phép chỉnh sửa hoặc tạo mới các tệp nằm trong `File Allowlist` chính thức** của đặc tả đó. Nếu phát sinh nhu cầu chạm tới tệp ngoài danh sách, phải dừng lại, cập nhật đặc tả và xin phê duyệt trước.
+3. **Quy tắc tuần tự trên vùng `File Allowlist` chồng lấn (Single-Active-FEAT Rule):**
+   - Tại một thời điểm, **chỉ được phép chạy duy nhất MỘT đặc tả `FEAT-xxx`** nếu hai đặc tả có bất kỳ tệp nào giao nhau trong `File Allowlist` (ví dụ `PlcCompilerAndRuntime.cs`, `PlcRuntimeEngine.Graph.cs`, `PlcLadderModels.cs`).
+   - Đặc tả tiếp theo có Allowlist chồng lấn chỉ được chuyển sang trạng thái triển khai sau khi đặc tả trước đó đã chuyển sang `IMPLEMENTED`, xanh 100% test và nâng mốc nền xong.
+4. **Minh bạch điểm chưa chắc chắn (`[VERIFY]`) & Sổ lệch chuẩn (`DEV-xx`):**
+   - Mọi hành vi biên hoặc lựa chọn thiết kế có nhiều cách hiểu phải gắn nhãn `[VERIFY]` và chốt phương án trước khi code.
+   - Mọi sai khác có chủ đích giữa hành vi WiringSim với phần cứng Siemens S7-1200 thực tế (ví dụ do tương thích ngược test cũ hoặc giới hạn môi trường mô phỏng) phải ghi nhận vào **Sổ lệch chuẩn (`DEV-xx`)** của đặc tả.
+
+---
+
+## 6. Quản trị Artifact SDD (SDD Artifact Governance)
+
+1. **Vị trí & Phạm vi lưu trữ:**
+   - Toàn bộ tài liệu đặc tả chính thức nằm trong `specs/` tại thư mục gốc Git (`00_PROJECT_INVARIANTS.md`, `TEMPLATE_FEATURE_SPEC.md`, `FEAT-xxx-*.md`) và được quản lý phiên bản cùng mã nguồn.
+   - Các tệp báo cáo kiểm toán, biên bản review hoặc nhật ký kiểm thử xuất ngoài thư mục dự án (`D:\APPS\*.txt`) là artifact vận hành độc lập — **tuyệt đối không** đưa vào commit mã nguồn Git.
+2. **Vòng đời trạng thái đặc tả (`Status Lifecycle`):**
+   - `DRAFT` → soạn thảo ban đầu, chưa đối chiếu đầy đủ mã nguồn.
+   - `IN_REVIEW` → đã hoàn thiện cấu trúc, đang chờ chốt các mục `[VERIFY]` (`G1`) và hoàn tất kiểm chứng cổng `G2`/`G3`.
+   - `APPROVED` → đã vượt qua đủ 4 cổng `G1..G4`, `File Allowlist` đã khóa, được phép triển khai mã nguồn `.cs`.
+   - `IMPLEMENTED` → đã hoàn tất code, 100% build 0 Error / 0 C# Warning, 100% test xanh, đã cập nhật mốc nền tại §5.
+3. **Kỷ luật thay đổi đặc tả sau khi `APPROVED`:**
+   - Mọi điều chỉnh phát sinh sau khi đặc tả đã `APPROVED` (thêm tệp vào Allowlist, đổi phương án `[VERIFY]`, bổ sung `DEV-xx`) phải nâng số phiên bản đặc tả (VD: `v1.1 → v1.2`), ghi rõ lý do trong mục **Changelog**, và nhận xác nhận lại của chủ dự án trước khi áp dụng vào code.
+
+---
+
+### Changelog (`00_PROJECT_INVARIANTS.md`)
+- **`v1.1` (2026-12-05):** Ghi rõ trạng thái đã tồn tại của `LadderBranchCloseService` / `CloseTargetKind` / `OpenBranchStub` từ PLC Branch Đợt 1–2 (`c9413bb`); bổ sung Quy trình nâng mốc nền kiểm thử (`87 → 117` sau `FEAT-001`), Quy tắc chỉ chạy một FEAT trên vùng `File Allowlist` chồng lấn, và Mục 6 Quản trị artifact SDD.
+- **`v1.0` (2026-12-05):** Khởi tạo bộ quy tắc bất biến SDD ban đầu cho WiringSim.

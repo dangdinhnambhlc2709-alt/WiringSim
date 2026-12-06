@@ -15,6 +15,12 @@ public sealed class PlcTimerDbState
     public bool PrevIn { get; set; }
     public bool PulseActive { get; set; }
     public bool TimingActive { get; set; }
+
+    // FEAT-001 (REQ-03): Trạng thái thời gian ảo cho thực thi IEC Timer kiểu on-call
+    public long StartVirtualTimeMs { get; set; }
+    public long AccumulatedMs { get; set; }
+    public long LastEvaluatedTimeMs { get; set; }
+    public bool HasStarted { get; set; }
 }
 
 public sealed class PlcCounterDbState
@@ -43,12 +49,17 @@ public static partial class PlcProgramCompiler
     public static bool TryParseTimeSeconds(string? raw, out double seconds) =>
         OperandResolver.TryParseTimeSeconds(raw, out seconds);
 
-    public static bool IsValidBitAddress(string? raw, bool allowInputsAndDb, out string errorReason, PlcProgramModel? program = null)
+    public static bool IsValidBitAddress(string? raw, bool allowInputsAndDb, out string errorReason, PlcProgramModel? program = null) =>
+        IsValidBitAddress(raw, allowInputsAndDb, out errorReason, out _, program);
+
+    internal static bool IsValidBitAddress(string? raw, bool allowInputsAndDb, out string errorReason, out string? diagCode, PlcProgramModel? program = null)
     {
         errorReason = string.Empty;
+        diagCode = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
             errorReason = LocalizationManager.Get("Str.Plc.ErrEmptyAddr");
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -56,18 +67,21 @@ public static partial class PlcProgramCompiler
         if (!op.IsValid)
         {
             errorReason = op.ErrorMessage;
+            diagCode = op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
         if (op.IsDbInstance)
         {
             errorReason = LocalizationManager.Format("Str.Plc.ErrDbMemberRequired", raw);
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
         if (!op.IsBitAccess)
         {
             errorReason = LocalizationManager.Format("Str.Plc.ErrInvalidAddr", raw);
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -76,16 +90,19 @@ public static partial class PlcProgramCompiler
             if (op.Area == PlcMemoryArea.I)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrCannotWriteInput", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
             if (op.IsSystemOrClockBit)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrWriteSysClkBit", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
             if (!op.IsWritable)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrNotWritableBit", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
         }
@@ -94,6 +111,7 @@ public static partial class PlcProgramCompiler
             if (!op.IsReadable)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrCannotReadImmediateOut", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
         }
@@ -101,12 +119,17 @@ public static partial class PlcProgramCompiler
         return true;
     }
 
-    public static bool IsValidNumericOrAddress(string? raw, bool mustBeWritable, out string errorReason, PlcProgramModel? program = null)
+    public static bool IsValidNumericOrAddress(string? raw, bool mustBeWritable, out string errorReason, PlcProgramModel? program = null) =>
+        IsValidNumericOrAddress(raw, mustBeWritable, out errorReason, out _, program);
+
+    internal static bool IsValidNumericOrAddress(string? raw, bool mustBeWritable, out string errorReason, out string? diagCode, PlcProgramModel? program = null)
     {
         errorReason = string.Empty;
+        diagCode = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
             errorReason = LocalizationManager.Get("Str.Plc.ErrMissingOperand");
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -114,12 +137,14 @@ public static partial class PlcProgramCompiler
         if (!op.IsValid)
         {
             errorReason = op.ErrorMessage;
+            diagCode = op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
         if (op.IsBitAccess || op.IsDbInstance)
         {
             errorReason = LocalizationManager.Format("Str.Plc.ErrInvalidWordAddr", raw);
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -128,29 +153,37 @@ public static partial class PlcProgramCompiler
             if (op.IsSystemOrClockBit)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrWriteSysClkBit", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
             if (op.IsLiteral || !op.IsWritable)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrTargetMustBeWord", raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
         }
         else if (!op.IsReadable)
         {
             errorReason = LocalizationManager.Format("Str.Plc.ErrCannotReadImmediateOut", raw);
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
         return true;
     }
 
-    public static bool IsValidTimeOperand(string? raw, out string errorReason, PlcProgramModel? program = null)
+    public static bool IsValidTimeOperand(string? raw, out string errorReason, PlcProgramModel? program = null) =>
+        IsValidTimeOperand(raw, out errorReason, out _, program);
+
+    internal static bool IsValidTimeOperand(string? raw, out string errorReason, out string? diagCode, PlcProgramModel? program = null)
     {
         errorReason = string.Empty;
+        diagCode = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
             errorReason = LocalizationManager.Get("Str.Plc.ErrMissingOperand");
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -159,6 +192,7 @@ public static partial class PlcProgramCompiler
             if (ms < 0)
             {
                 errorReason = LocalizationManager.Format("Str.Plc.ErrInvalidPt", 0, raw);
+                diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
                 return false;
             }
             return true;
@@ -173,16 +207,22 @@ public static partial class PlcProgramCompiler
         }
 
         errorReason = LocalizationManager.Format("Str.Plc.ErrInvalidPt", 0, raw);
+        diagCode = !op.IsValid ? (op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess) : PlcDiagnosticCodes.OperandInvalidOrAccess;
         return false;
     }
 
-    public static bool IsValidDbInstanceAddress(string? raw, out string normalizedDb, out string errorReason, PlcProgramModel? program = null)
+    public static bool IsValidDbInstanceAddress(string? raw, out string normalizedDb, out string errorReason, PlcProgramModel? program = null) =>
+        IsValidDbInstanceAddress(raw, out normalizedDb, out errorReason, out _, program);
+
+    internal static bool IsValidDbInstanceAddress(string? raw, out string normalizedDb, out string errorReason, out string? diagCode, PlcProgramModel? program = null)
     {
         normalizedDb = string.Empty;
         errorReason = string.Empty;
+        diagCode = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
             errorReason = LocalizationManager.Get("Str.Plc.ErrMissingDb");
+            diagCode = PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
@@ -190,11 +230,78 @@ public static partial class PlcProgramCompiler
         if (!op.IsValid || op.Area != PlcMemoryArea.DB || op.DbNumber <= 0 || op.AccessSizeBytes > 0 || !string.IsNullOrEmpty(op.DbMember))
         {
             errorReason = op.IsValid ? LocalizationManager.Format("Str.Plc.ErrInvalidDb", raw) : op.ErrorMessage;
+            diagCode = !op.IsValid ? (op.DiagnosticCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess) : PlcDiagnosticCodes.OperandInvalidOrAccess;
             return false;
         }
 
         normalizedDb = $"%DB{op.DbNumber}";
         return true;
+    }
+
+    internal static void ValidateCpuAndDataBlockConfiguration(PlcProgramModel program, PlcCompileResult result)
+    {
+        // E-CPU-001: Trùng byte System/Clock khi cùng bật (giữ nguyên chuỗi Str.Plc.ErrSysClkOverlap)
+        if (program.EnableSystemMemory && program.EnableClockMemory && program.SystemMemoryByte == program.ClockMemoryByte)
+        {
+            result.Diagnostics.Add(new PlcDiagnostic(
+                true, 0, null,
+                LocalizationManager.Format("Str.Plc.ErrSysClkOverlap", program.SystemMemoryByte),
+                PlcDiagnosticCodes.CpuConfigurationInvalid));
+        }
+
+        if (program.EnableSystemMemory && (program.SystemMemoryByte < 0 || program.SystemMemoryByte >= OperandResolver.MaxMemoryBytes))
+        {
+            result.Diagnostics.Add(new PlcDiagnostic(
+                true, 0, null,
+                $"System Memory byte MB{program.SystemMemoryByte} is out of range [0..{OperandResolver.MaxMemoryBytes - 1}].",
+                PlcDiagnosticCodes.CpuConfigurationInvalid));
+        }
+
+        if (program.EnableClockMemory && (program.ClockMemoryByte < 0 || program.ClockMemoryByte >= OperandResolver.MaxMemoryBytes))
+        {
+            result.Diagnostics.Add(new PlcDiagnostic(
+                true, 0, null,
+                $"Clock Memory byte MB{program.ClockMemoryByte} is out of range [0..{OperandResolver.MaxMemoryBytes - 1}].",
+                PlcDiagnosticCodes.CpuConfigurationInvalid));
+        }
+
+        if (program.MaxCycleTimeMs < 1 || program.MaxCycleTimeMs > 6000)
+        {
+            result.Diagnostics.Add(new PlcDiagnostic(
+                true, 0, null,
+                $"MaxCycleTimeMs ({program.MaxCycleTimeMs} ms) is out of range [1..6000] ms.",
+                PlcDiagnosticCodes.CpuConfigurationInvalid));
+        }
+
+        // E-DB-003: Số hiệu DB không hợp lệ hoặc trùng số %DBn giữa hai PlcDataBlock
+        if (program.DataBlocks.Count > 0)
+        {
+            var seenDeclaredDbs = new Dictionary<int, PlcDataBlock>();
+            for (int i = 0; i < program.DataBlocks.Count; i++)
+            {
+                var db = program.DataBlocks[i];
+                if (db.Number < 1 || db.Number > OperandResolver.MaxDbCount)
+                {
+                    result.Diagnostics.Add(new PlcDiagnostic(
+                        true, 0, null,
+                        $"Data Block '{db.Name}' has invalid number %DB{db.Number} (valid range: 1..{OperandResolver.MaxDbCount}).",
+                        PlcDiagnosticCodes.DbNumberConflictOrInvalid));
+                    continue;
+                }
+
+                if (seenDeclaredDbs.TryGetValue(db.Number, out var existingDb))
+                {
+                    result.Diagnostics.Add(new PlcDiagnostic(
+                        true, 0, null,
+                        $"Duplicate Data Block number %DB{db.Number}: '{db.Name}' conflicts with '{existingDb.Name}'.",
+                        PlcDiagnosticCodes.DbNumberConflictOrInvalid));
+                }
+                else
+                {
+                    seenDeclaredDbs[db.Number] = db;
+                }
+            }
+        }
     }
 
     public static PlcCompileResult Compile(PlcProgramModel program) =>
@@ -204,12 +311,8 @@ public static partial class PlcProgramCompiler
     {
         var result = new PlcCompileResult();
 
-        // Kiểm tra trùng Byte giữa System Memory và Clock Memory
-        if (program.EnableSystemMemory && program.EnableClockMemory && program.SystemMemoryByte == program.ClockMemoryByte)
-        {
-            result.Diagnostics.Add(new PlcDiagnostic(true, 0, null,
-                LocalizationManager.Format("Str.Plc.ErrSysClkOverlap", program.SystemMemoryByte)));
-        }
+        // Kiểm tra cấu hình CPU (E-CPU-001) và số hiệu DataBlock (E-DB-003)
+        ValidateCpuAndDataBlockConfiguration(program, result);
 
         if (program.Networks.Count == 0)
         {
@@ -798,24 +901,36 @@ public static partial class PlcProgramCompiler
         }
     }
 
-    private static void CheckDbUnique(PlcProgramModel program, string? rawDb, int netNum, Dictionary<string, int> seenDbs, Action<string> onError)
+    private static void CheckDbUnique(PlcProgramModel program, string? rawDb, int netNum, Dictionary<string, int> seenDbs, Action<string> onError) =>
+        CheckDbUnique(program, rawDb, netNum, seenDbs, (msg, _) => onError(msg));
+
+    private static void CheckDbUnique(PlcProgramModel program, string? rawDb, int netNum, Dictionary<string, int> seenDbs, Action<string, string?> onErrorWithCode)
     {
         if (string.Equals(rawDb?.Trim(), "<???>", StringComparison.Ordinal))
         {
-            onError(LocalizationManager.Format("Str.Plc.ErrUnassignedDb", netNum));
+            onErrorWithCode(LocalizationManager.Format("Str.Plc.ErrUnassignedDb", netNum), PlcDiagnosticCodes.OperandInvalidOrAccess);
             return;
         }
 
-        if (!IsValidDbInstanceAddress(rawDb, out string dbNorm, out string dbErr, program))
+        if (!IsValidDbInstanceAddress(rawDb, out string dbNorm, out string dbErr, out string? dbCode, program))
         {
-            onError($"NW{netNum}: {dbErr}");
+            onErrorWithCode($"NW{netNum}: {dbErr}", dbCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess);
         }
         else if (seenDbs.TryGetValue(dbNorm, out int prevNw))
         {
-            onError(LocalizationManager.Format("Str.Plc.ErrDuplicateDb", netNum, dbNorm, prevNw));
+            onErrorWithCode(LocalizationManager.Format("Str.Plc.ErrDuplicateDb", netNum, dbNorm, prevNw), PlcDiagnosticCodes.DbNumberConflictOrInvalid);
         }
         else
         {
+            if (dbNorm.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(dbNorm[3..], out int dbNum) &&
+                program.FindDataBlock(dbNum) is { Kind: PlcDataBlockKind.Global } globalConflict)
+            {
+                onErrorWithCode(
+                    $"NW{netNum}: Instance DB {dbNorm} conflicts with Global DB '{globalConflict.Name}'.",
+                    PlcDiagnosticCodes.DbNumberConflictOrInvalid);
+                return;
+            }
             seenDbs[dbNorm] = netNum;
         }
     }
@@ -877,6 +992,21 @@ public sealed partial class PlcRuntimeEngine
     private readonly byte[] _memoryM = new byte[OperandResolver.MaxMemoryBytes]; // MB0..MB199
     private readonly Dictionary<int, byte[]> _rawDbs = new();
 
+    /// <summary>Bộ lập lịch thời gian ảo xác định — điểm tăng đồng hồ duy nhất (Hợp đồng P1).</summary>
+    public PlcScanScheduler Scheduler { get; } = new();
+
+    /// <summary>Thời gian ảo hiện hành (ms), đọc trực tiếp từ <see cref="Scheduler"/>.</summary>
+    public long VirtualTimeMs => Scheduler.VirtualTimeMs;
+
+    /// <summary>Ảnh quá trình đầu vào PII chỉ đọc (Zero-GC).</summary>
+    public ReadOnlySpan<byte> ProcessImageInputs => _imageI;
+
+    /// <summary>Ảnh quá trình đầu ra PIQ chỉ đọc (Zero-GC).</summary>
+    public ReadOnlySpan<byte> ProcessImageOutputs => _imageQ;
+
+    /// <summary>Hook tùy chọn (null mặc định, 0-alloc) gọi ngay sau mỗi Network OB1 trong Pha 2 (phục vụ kiểm thử giữa vòng quét).</summary>
+    public Action<int>? OnAfterNetworkExecuted { get; set; }
+
     // Ép giá trị trực tiếp từ Watch Table (Force I / AI / Q)
     private readonly Dictionary<int, bool> _watchInputBitOverrides = new();
     private readonly Dictionary<int, short> _watchAiOverrides = new();
@@ -885,6 +1015,10 @@ public sealed partial class PlcRuntimeEngine
     public Dictionary<string, PlcTimerDbState> TimerDbs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, PlcCounterDbState> CounterDbs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, bool> EdgeDbPrevState { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Hợp đồng P1b: Lưu trữ Optimized Global DB bằng mảng slot phẳng PlcValue[] Zero-GC (CHỈ cho IsOptimized && Kind == Global)
+    private readonly Dictionary<int, PlcValue[]> _optimizedDbSlots = new();
+    private readonly List<int> _staleOptimizedDbKeysScratch = new(4);
 
     public int LastErrorCode { get; private set; }
     public bool CpuStopRequested { get; private set; }
@@ -906,15 +1040,29 @@ public sealed partial class PlcRuntimeEngine
     private readonly Dictionary<string, (bool Ok, double Seconds)> _timeSecondsCache = new(StringComparer.Ordinal);
     private PlcProgramModel? _cachedOperandProgram;
     private int _cachedOperandSig;
+    private int _cachedMutationVersion = -1;
+    private int _cachedTagsCount = -1;
+    private int _cachedDbsCount = -1;
+    private int _cachedDbFieldsCount = -1;
     private readonly List<double> _scratchDoubles = new(8);
     private readonly List<uint> _scratchUints = new(8);
 
-    // Trạng thái System & Clock Memory + Startup (STOP→RUN) + DiagStatusUpdate 1-scan
+    // Trạng thái System & Clock Memory + Startup (STOP→RUN) + DiagStatusUpdate 1-scan (đọc thời gian từ Scheduler — P1)
     private bool _isFirstScanPending = true;
     private bool _needsStartupClear;
     private bool _diagStatusChangedThisScan;
-    private double _clockElapsedSeconds;
+    private long _clockOriginVirtualTimeMs;
+    private long _currentScanDeltaMs;
     private readonly Dictionary<string, double> _runtimeMeasureStamps = new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsDbAccessError(ResolvedOperand op) =>
+        !op.IsValid &&
+        (op.DiagnosticCode is PlcDiagnosticCodes.DbOptimizedAbsoluteAccess or PlcDiagnosticCodes.DbMemberOrBlockNotFound ||
+         op.RawText.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) ||
+         op.RawText.StartsWith("DB", StringComparison.OrdinalIgnoreCase));
+
+    private bool HasOperandDbError(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && IsDbAccessError(ResolveOp(raw));
 
     private void SetRuntimeError(int code, bool isSystemDiagnostic = false)
     {
@@ -930,7 +1078,7 @@ public sealed partial class PlcRuntimeEngine
     {
         _isFirstScanPending = true;
         _needsStartupClear = true;
-        _clockElapsedSeconds = 0.0;
+        _clockOriginVirtualTimeMs = Scheduler.VirtualTimeMs;
     }
 
     public void ResetAllMemory()
@@ -942,6 +1090,12 @@ public sealed partial class PlcRuntimeEngine
         Array.Clear(_imageQ);
         Array.Clear(_memoryM);
         _rawDbs.Clear();
+        // BH-28: ResetAllMemory xóa sạch toàn bộ slot Optimized DB về 0/false/"" (KHÔNG áp InitialValue)
+        foreach (var slots in _optimizedDbSlots.Values)
+        {
+            for (int i = 0; i < slots.Length; i++)
+                slots[i] = CreateZeroDbFieldValue(slots[i].DataType);
+        }
         _watchInputBitOverrides.Clear();
         _watchAiOverrides.Clear();
         _watchOutputBitOverrides.Clear();
@@ -953,13 +1107,19 @@ public sealed partial class PlcRuntimeEngine
         _timeSecondsCache.Clear();
         _cachedOperandProgram = null;
         _cachedOperandSig = 0;
+        _cachedMutationVersion = -1;
+        _cachedTagsCount = -1;
+        _cachedDbsCount = -1;
+        _cachedDbFieldsCount = -1;
         ResetExtendedState(clearDiagnostics: false);
         LastErrorCode = 0;
         _diagStatusChangedThisScan = false;
         CpuStopRequested = false;
         _isFirstScanPending = true;
         _needsStartupClear = false;
-        _clockElapsedSeconds = 0.0;
+        Scheduler.Reset();
+        _clockOriginVirtualTimeMs = 0;
+        _currentScanDeltaMs = 0;
         ClearLiveOverlay();
     }
 
@@ -1028,6 +1188,24 @@ public sealed partial class PlcRuntimeEngine
         foreach (string key in ModbusDbs.Keys.Where(k => !retainedDbs.Contains(k)).ToList())
             ModbusDbs.Remove(key);
 
+        // BH-28 / [VERIFY-10] A: STOP → RUN cho Optimized Global DB
+        // Retain = true giữ giá trị hiện tại; Retain = false khôi phục InitialValue hợp lệ (hoặc 0/false/"")
+        SyncOptimizedDbSlots(program);
+        for (int i = 0; i < program.DataBlocks.Count; i++)
+        {
+            var db = program.DataBlocks[i];
+            if (!db.IsOptimized || db.Kind != PlcDataBlockKind.Global)
+                continue;
+            if (!_optimizedDbSlots.TryGetValue(db.Number, out var slots))
+                continue;
+            int count = Math.Min(db.Fields.Count, slots.Length);
+            for (int f = 0; f < count; f++)
+            {
+                if (!db.Fields[f].Retain)
+                    slots[f] = CreateInitialDbFieldValue(db.Fields[f]);
+            }
+        }
+
         PwmChannels.Clear();
         HscChannels.Clear();
         _protectedPwmDqIndices.Clear();
@@ -1055,26 +1233,194 @@ public sealed partial class PlcRuntimeEngine
 
     private void EnsureOperandCacheValid(PlcProgramModel? program)
     {
+        int mutVer = PlcModelMutationCounter.Current;
+        int tagsCnt = program?.Tags.Count ?? 0;
+        int dbsCnt = program?.DataBlocks.Count ?? 0;
+        int fieldsCnt = 0;
+        if (program is not null)
+        {
+            for (int i = 0; i < dbsCnt; i++)
+                fieldsCnt += program.DataBlocks[i].Fields.Count;
+        }
+
+        // Đường nóng ổn định (Zero-GC): chỉ kiểm tra tham chiếu + bộ đếm đột biến, KHÔNG gọi ComputeTagAndSysClkSignature mỗi scan
+        if (ReferenceEquals(program, _cachedOperandProgram) &&
+            mutVer == _cachedMutationVersion &&
+            tagsCnt == _cachedTagsCount &&
+            dbsCnt == _cachedDbsCount &&
+            fieldsCnt == _cachedDbFieldsCount)
+        {
+            return;
+        }
+
         int sig = program?.ComputeTagAndSysClkSignature() ?? 0;
-        if (!ReferenceEquals(program, _cachedOperandProgram) || sig != _cachedOperandSig)
+        bool programChanged = !ReferenceEquals(program, _cachedOperandProgram);
+        _cachedMutationVersion = mutVer;
+        _cachedTagsCount = tagsCnt;
+        _cachedDbsCount = dbsCnt;
+        _cachedDbFieldsCount = fieldsCnt;
+
+        if (programChanged || sig != _cachedOperandSig)
         {
             _operandCache.Clear();
             _timeSecondsCache.Clear();
             _cachedOperandProgram = program;
             _cachedOperandSig = sig;
+            if (program is not null)
+                SyncOptimizedDbSlots(program);
         }
     }
 
+    private void SyncOptimizedDbSlots(PlcProgramModel program)
+    {
+        // Đồng bộ mảng slot phẳng PlcValue[] CHỈ cho PlcDataBlock có IsOptimized == true && Kind == Global (Hợp đồng P1b)
+        for (int i = 0; i < program.DataBlocks.Count; i++)
+        {
+            var db = program.DataBlocks[i];
+            if (!db.IsOptimized || db.Kind != PlcDataBlockKind.Global)
+            {
+                _optimizedDbSlots.Remove(db.Number);
+                continue;
+            }
+
+            int fieldCount = db.Fields.Count;
+            if (_optimizedDbSlots.TryGetValue(db.Number, out var existing) && existing.Length == fieldCount)
+            {
+                bool allTypesMatch = true;
+                for (int f = 0; f < fieldCount; f++)
+                {
+                    PlcDataType expectedDt = PlcDataTypeHelper.ParseOrDefault(db.Fields[f].DataType, PlcDataType.Int);
+                    if (existing[f].DataType != expectedDt)
+                    {
+                        allTypesMatch = false;
+                        break;
+                    }
+                }
+                if (allTypesMatch)
+                    continue;
+            }
+
+            var newSlots = new PlcValue[fieldCount];
+            for (int f = 0; f < fieldCount; f++)
+            {
+                PlcDataType fieldDt = PlcDataTypeHelper.ParseOrDefault(db.Fields[f].DataType, PlcDataType.Int);
+                if (existing is not null && f < existing.Length && existing[f].DataType == fieldDt)
+                    newSlots[f] = existing[f];
+                else
+                    newSlots[f] = CreateInitialDbFieldValue(db.Fields[f]);
+            }
+            _optimizedDbSlots[db.Number] = newSlots;
+        }
+
+        // Dọn các DB đã bị xóa hoặc chuyển sang Non-optimized / Instance
+        if (_optimizedDbSlots.Count > 0)
+        {
+            _staleOptimizedDbKeysScratch.Clear();
+            foreach (int dbNum in _optimizedDbSlots.Keys)
+            {
+                var found = program.FindDataBlock(dbNum);
+                if (found is null || !found.IsOptimized || found.Kind != PlcDataBlockKind.Global)
+                    _staleOptimizedDbKeysScratch.Add(dbNum);
+            }
+            for (int i = 0; i < _staleOptimizedDbKeysScratch.Count; i++)
+                _optimizedDbSlots.Remove(_staleOptimizedDbKeysScratch[i]);
+        }
+    }
+
+    private static PlcValue CreateZeroDbFieldValue(PlcDataType dt) => dt switch
+    {
+        PlcDataType.Bool => PlcValue.FromBool(false),
+        PlcDataType.Byte => PlcValue.FromByte(0),
+        PlcDataType.Char => PlcValue.FromChar('\0'),
+        PlcDataType.SInt => PlcValue.FromSInt(0),
+        PlcDataType.USInt => PlcValue.FromUSInt(0),
+        PlcDataType.Word or PlcDataType.Bcd16 => PlcValue.FromWord(0),
+        PlcDataType.Int => PlcValue.FromInt(0),
+        PlcDataType.UInt => PlcValue.FromUInt(0),
+        PlcDataType.DWord or PlcDataType.Bcd32 => PlcValue.FromDWord(0),
+        PlcDataType.DInt => PlcValue.FromDInt(0),
+        PlcDataType.UDInt => PlcValue.FromUDInt(0),
+        PlcDataType.Real => PlcValue.FromReal(0f),
+        PlcDataType.LReal => PlcValue.FromLReal(0.0),
+        PlcDataType.Time => PlcValue.FromTimeMs(0),
+        PlcDataType.String => PlcValue.FromString(string.Empty),
+        PlcDataType.DTL => PlcValue.FromDtl(default),
+        _ => PlcValue.FromInt(0)
+    };
+
+    private static PlcValue CreateInitialDbFieldValue(PlcDbField field)
+    {
+        PlcDataType dt = PlcDataTypeHelper.ParseOrDefault(field.DataType, PlcDataType.Int);
+        if (string.IsNullOrWhiteSpace(field.InitialValue))
+            return CreateZeroDbFieldValue(dt);
+
+        string raw = field.InitialValue.Trim();
+        if (dt == PlcDataType.String)
+        {
+            if (raw.Length >= 2 && ((raw[0] == '\'' && raw[^1] == '\'') || (raw[0] == '"' && raw[^1] == '"')))
+                raw = raw[1..^1];
+            return PlcValue.FromString(raw);
+        }
+
+        if (dt == PlcDataType.Bool)
+        {
+            if (raw.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || raw == "1")
+                return PlcValue.FromBool(true);
+            return PlcValue.FromBool(false);
+        }
+
+        if (dt == PlcDataType.Time)
+        {
+            if (OperandResolver.TryParseTimeMs(raw, out int ms))
+                return PlcValue.FromTimeMs(ms);
+            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rawMs))
+                return PlcValue.FromTimeMs(rawMs);
+            return PlcValue.FromTimeMs(0);
+        }
+
+        if (OperandResolver.TryParseLiteral(raw, out var lit))
+        {
+            if (lit.DataType == dt)
+                return lit;
+            if (lit.TryConvertTo(dt, out var converted))
+                return converted;
+        }
+
+        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double dVal) &&
+            PlcValue.TryFromDouble(dVal, dt, out var dblConverted))
+        {
+            return dblConverted;
+        }
+
+        return CreateZeroDbFieldValue(dt);
+    }
+
     /// <summary>
-    /// Thực thi chu trình vòng quét 4 pha chuẩn IEC 61131-3.
+    /// Wrapper tương thích ngược: kẹp <paramref name="deltaSeconds"/> vào [0, 60] s, làm tròn sang mili-giây
+    /// và ủy quyền sang <see cref="ExecuteScanCycle(PlcProgramModel, long)"/> (Hợp đồng đồng hồ một điểm tăng P1).
     /// </summary>
     public void ExecuteScanCycle(PlcProgramModel program, double deltaSeconds)
+    {
+        double clampedSec = Math.Clamp(deltaSeconds, 0.0, 60.0);
+        long deltaMs = (long)Math.Round(clampedSec * 1000.0, MidpointRounding.AwayFromZero);
+        ExecuteScanCycle(program, deltaMs);
+    }
+
+    /// <summary>
+    /// Thực thi chu trình vòng quét 4 pha chuẩn S7-1200 (P1: điểm tăng đồng hồ ảo duy nhất trước Pha 1).
+    /// </summary>
+    public void ExecuteScanCycle(PlcProgramModel program, long deltaMs)
     {
         _activeProgram = program;
         EnsureOperandCacheValid(program);
         ClearLiveOverlay();
-        double dt = Math.Clamp(deltaSeconds, 0.0, 60.0);
-        LastCycleSeconds = dt > 0 ? dt : 0.05;
+
+        // Điểm tăng DUY NHẤT của đồng hồ ảo VirtualTimeMs trong toàn hệ thống (Hợp đồng P1 / BH-25)
+        long appliedMs = Scheduler.AdvanceForScan(deltaMs);
+        _currentScanDeltaMs = appliedMs;
+        double dt = appliedMs / 1000.0;
+
+        LastCycleSeconds = dt > 0.0 ? dt : 0.05;
         CpuStopRequested = false;
         _returnRequested = false;
         _pendingJumpLabel = null;
@@ -1094,7 +1440,7 @@ public sealed partial class PlcRuntimeEngine
             // =========================================================================
             // PHA 1: ĐỌC NGÕ VÀO VẬT LÝ VÀO BẢNG ĐỆM I & CẬP NHẬT SYSTEM/CLOCK MEMORY
             // =========================================================================
-            Phase1_UpdateProcessImageInputsAndSystemMemory(program, dt);
+            Phase1_UpdateProcessImageInputsAndSystemMemory(program);
 
             // Chạy khối OB100 (Startup) đúng 1 lần khi chuyển STOP → RUN
             if (runStartup)
@@ -1139,7 +1485,7 @@ public sealed partial class PlcRuntimeEngine
         }
     }
 
-    private void Phase1_UpdateProcessImageInputsAndSystemMemory(PlcProgramModel program, double dt)
+    private void Phase1_UpdateProcessImageInputsAndSystemMemory(PlcProgramModel program)
     {
         // Sao chép 14 DI vật lý vào Image I (bytes 0..1)
         _imageI[0] = 0;
@@ -1173,12 +1519,13 @@ public sealed partial class PlcRuntimeEngine
             _memoryM[sb] = (byte)((_memoryM[sb] & 0xF0) | sysLow);
         }
 
-        // Cập nhật Clock Memory Byte (mặc định MB0: 10Hz..0.5Hz xung vuông 50% duty cycle)
+        // Cập nhật Clock Memory Byte (mặc định MB0: đọc trực tiếp từ đồng hồ ảo VirtualTimeMs — P1)
         if (program.EnableClockMemory)
         {
             int cb = Math.Clamp(program.ClockMemoryByte, 0, _memoryM.Length - 1);
             byte clkByte = 0;
-            double t = _clockElapsedSeconds + 1e-6;
+            long elapsedMs = Math.Max(0L, Scheduler.VirtualTimeMs - _clockOriginVirtualTimeMs - _currentScanDeltaMs);
+            double t = elapsedMs / 1000.0 + 1e-6;
             foreach (var (bit, _, freqHz) in PlcProgramModel.ClockMemoryDefs)
             {
                 long halfCycles = (long)Math.Floor(t * freqHz * 2.0);
@@ -1187,8 +1534,6 @@ public sealed partial class PlcRuntimeEngine
             }
             _memoryM[cb] = clkByte;
         }
-
-        _clockElapsedSeconds += dt;
     }
 
     private void Phase3_WriteProcessImageToPhysicalOutputs()
@@ -1452,6 +1797,8 @@ public sealed partial class PlcRuntimeEngine
                 if (powerIn && TimerDbs.TryGetValue(dbKey, out var st))
                 {
                     st.ElapsedSeconds = 0.0;
+                    st.AccumulatedMs = 0L;
+                    st.HasStarted = false;
                     st.Q = false;
                     st.PulseActive = false;
                     st.TimingActive = false;
@@ -1597,12 +1944,19 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
 
+                if (HasOperandDbError(node.Param1) || HasOperandDbError(node.Param2) || HasOperandDbError(node.OutputAddress))
+                {
+                    SetRuntimeError(0x8205);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                    return false;
+                }
+
                 var inputVals = CollectPositionalNumericInputs(node, targetDt);
                 bool intDiv = !PlcDataTypeHelper.IsFloatingPoint(targetDt);
                 if (!PlcExpressionEvaluator.TryEvaluate(node.ExtraParam, inputVals, out double calcRes, integerDivision: intDiv) ||
                     !PlcValue.TryFromDouble(calcRes, targetDt, out var typedRes))
                 {
-                    SetRuntimeError(0x8200);
+                    SetRuntimeError(0x8203);
                     if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
@@ -1624,6 +1978,13 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
 
+                if (HasOperandDbError(node.Param1) || HasOperandDbError(node.Param2) || HasOperandDbError(node.OutputAddress))
+                {
+                    SetRuntimeError(0x8205);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                    return false;
+                }
+
                 var vals = CollectAllNumericInputs(node, targetDt);
                 if (vals.Count == 0) return false;
 
@@ -1641,7 +2002,7 @@ public sealed partial class PlcRuntimeEngine
 
                 if (!PlcValue.TryFromDouble(acc, targetDt, out var typedRes))
                 {
-                    SetRuntimeError(0x8203); // Overflow
+                    SetRuntimeError(0x8203); // Overflow / NaN / Inf — giữ nguyên OUT cũ ([VERIFY-01] A)
                     if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
                     return false;
                 }
@@ -1663,16 +2024,21 @@ public sealed partial class PlcRuntimeEngine
                     return false;
                 }
 
+                if (HasOperandDbError(node.Param1) || HasOperandDbError(node.Param2) || HasOperandDbError(node.OutputAddress))
+                {
+                    SetRuntimeError(0x8205);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                    return false;
+                }
+
                 double a = ReadNumber(node.Param1, targetDt);
                 double b = ReadNumber(node.Param2, targetDt);
                 bool isDivZero = (node.Kind == LadderElementKind.MathDiv && b == 0.0) ||
                                  (node.Kind == LadderElementKind.MathMod && Math.Truncate(b) == 0.0);
                 if (isDivZero)
                 {
-                    // Chuẩn IEC Part 1: DIV (b == 0) / MOD (Truncate(b) == 0) -> OUT = 0, ENO = FALSE, mã lỗi 0x8201
-                    if (PlcValue.TryFromDouble(0.0, targetDt, out var zeroVal))
-                        WriteTypedValue(node.OutputAddress, zeroVal);
-                    SetRuntimeError(0x8201); // Division by zero (instruction ENO=0, không bật DiagStatusUpdate hệ thống)
+                    // Chuẩn S7-1200 FEAT-001 ([VERIFY-01] A): chia 0 -> ENO = FALSE, 0x8201, LUÔN giữ nguyên giá trị OUT cũ!
+                    SetRuntimeError(0x8201);
                     if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DIV0 (ENO=0)";
                     return false;
                 }
@@ -1688,7 +2054,7 @@ public sealed partial class PlcRuntimeEngine
 
                 if (!PlcValue.TryFromDouble(res, targetDt, out var typedRes))
                 {
-                    SetRuntimeError(0x8203);
+                    SetRuntimeError(0x8203); // Tràn số / NaN / Infinity — giữ nguyên OUT cũ ([VERIFY-01] A)
                     if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
@@ -1816,7 +2182,29 @@ public sealed partial class PlcRuntimeEngine
                     if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"→ {FormatAddressLiveShort(node.OutputAddress, targetDt)}";
                     return false;
                 }
-                var v = ReadTypedValue(node.Param1, targetDt);
+
+                var inOp = ResolveOp(node.Param1);
+                var outOp1 = ResolveOp(node.OutputAddress);
+                if (IsDbAccessError(inOp) || IsDbAccessError(outOp1))
+                {
+                    SetRuntimeError(0x8205);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                    return false;
+                }
+                if (node.Kind == LadderElementKind.Move && node.ExtraOutputs is not null)
+                {
+                    for (int i = 0; i < node.ExtraOutputs.Count; i++)
+                    {
+                        if (HasOperandDbError(node.ExtraOutputs[i]))
+                        {
+                            SetRuntimeError(0x8205);
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                            return false;
+                        }
+                    }
+                }
+
+                var v = ReadTypedValue(inOp, targetDt);
                 PlcValue MoveConvert(PlcValue src, PlcDataType dstType)
                 {
                     if (src.TryConvertTo(dstType, out var c)) return c;
@@ -1824,24 +2212,24 @@ public sealed partial class PlcRuntimeEngine
                     return PlcValue.FromRawBits(src.AsRawUInt32, dstType);
                 }
 
-                var outOp1 = ResolveOp(node.OutputAddress);
                 PlcDataType outDt1 = outOp1.IsValid && !outOp1.IsBitAccess ? outOp1.InferredType : targetDt;
                 var converted1 = MoveConvert(v, outDt1);
-                WriteTypedValue(node.OutputAddress, converted1);
+                WriteTypedValue(outOp1, converted1);
 
                 if (node.Kind == LadderElementKind.Move && node.ExtraOutputs is not null)
                 {
-                    foreach (string extraOut in node.ExtraOutputs)
+                    for (int i = 0; i < node.ExtraOutputs.Count; i++)
                     {
+                        string extraOut = node.ExtraOutputs[i];
                         if (string.IsNullOrWhiteSpace(extraOut)) continue;
                         var exOp = ResolveOp(extraOut);
                         PlcDataType exDt = exOp.IsValid && !exOp.IsBitAccess ? exOp.InferredType : targetDt;
-                        WriteTypedValue(extraOut, MoveConvert(v, exDt));
+                        WriteTypedValue(exOp, MoveConvert(v, exDt));
                     }
                 }
 
                 if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = $"{v.Format(PlcWatchFormat.Auto)} → {converted1.Format(PlcWatchFormat.Auto)}";
-                return true; // Chuẩn IEC: MOVE luôn xuất ENO = TRUE khi EN = TRUE
+                return true;
             }
 
             case LadderElementKind.MoveBlk:
@@ -2092,10 +2480,18 @@ public sealed partial class PlcRuntimeEngine
                     }
                 }
 
+                if (HasOperandDbError(node.Param1) || HasOperandDbError(node.OutputAddress))
+                {
+                    SetRuntimeError(0x8205);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "DB ERR (ENO=0)";
+                    return false;
+                }
+
                 double rawVal = ReadNumber(node.Param1);
                 if (double.IsNaN(rawVal) || double.IsInfinity(rawVal))
                 {
-                    SetRuntimeError(0x8207);
+                    SetRuntimeError(0x8203);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "ERR (ENO=0)";
                     return false;
                 }
                 double computed = node.Kind switch
@@ -2273,7 +2669,7 @@ public sealed partial class PlcRuntimeEngine
                 double prevStamp = _runtimeMeasureStamps.TryGetValue(memKey, out double cachedStamp)
                     ? cachedStamp
                     : ReadNumber(node.Param1, memOp.InferredType == PlcDataType.LReal ? PlcDataType.LReal : PlcDataType.Real);
-                double nowStamp = _clockElapsedSeconds;
+                double nowStamp = Scheduler.VirtualTimeSeconds;
                 double measured = prevStamp > 0.0 && nowStamp >= prevStamp ? (nowStamp - prevStamp) : LastCycleSeconds;
 
                 if (!string.IsNullOrWhiteSpace(memKey))
@@ -2467,6 +2863,210 @@ public sealed partial class PlcRuntimeEngine
         }
     }
 
+    /// <summary>
+    /// Lõi thực thi IEC Timer kiểu on-call chuẩn S7-1200 (TON/TOF/TP/TONR) dựa hoàn toàn trên
+    /// đồng hồ ảo đơn nguồn <see cref="PlcScanScheduler.VirtualTimeMs"/> (FEAT-001 BH-11..BH-15).
+    /// Gọi nhiều lần trong cùng một vòng quét (cùng VirtualTimeMs) không cộng dồn gấp đôi ET.
+    /// </summary>
+    private void EvaluateTimerCore(LadderElementKind kind, PlcTimerDbState st, bool inSig, bool resetSig, long ptMs)
+    {
+        if (ptMs < 0L) ptMs = 0L;
+        long nowMs = Scheduler.VirtualTimeMs;
+        long deltaMs = _currentScanDeltaMs;
+
+        st.In = inSig;
+        st.PresetSeconds = ptMs / 1000.0;
+
+        switch (kind)
+        {
+            case LadderElementKind.TimerTON:
+            case LadderElementKind.CoilTON:
+                st.LatchedPresetSeconds = ptMs / 1000.0;
+                if (inSig)
+                {
+                    if (!st.PrevIn || !st.HasStarted)
+                    {
+                        // [VERIFY-02] A: chốt mốc khởi đầu lùi đúng deltaMs ở vòng quét cạnh lên IN: 0 -> 1
+                        st.StartVirtualTimeMs = nowMs - deltaMs;
+                        st.HasStarted = true;
+                    }
+
+                    long rawElapsed = Math.Max(0L, nowMs - st.StartVirtualTimeMs);
+                    long clampedMs = Math.Min(ptMs, rawElapsed);
+                    st.AccumulatedMs = clampedMs;
+                    st.ElapsedSeconds = clampedMs / 1000.0;
+                    st.Q = rawElapsed >= ptMs;
+                }
+                else
+                {
+                    st.HasStarted = false;
+                    st.AccumulatedMs = 0L;
+                    st.ElapsedSeconds = 0.0;
+                    st.Q = false;
+                }
+                break;
+
+            case LadderElementKind.TimerTOF:
+            case LadderElementKind.CoilTOF:
+                st.LatchedPresetSeconds = ptMs / 1000.0;
+                if (inSig)
+                {
+                    st.HasStarted = false;
+                    st.TimingActive = false;
+                    st.AccumulatedMs = 0L;
+                    st.ElapsedSeconds = 0.0;
+                    st.Q = true;
+                }
+                else
+                {
+                    if (st.PrevIn)
+                    {
+                        if (ptMs <= 0L)
+                        {
+                            st.HasStarted = false;
+                            st.TimingActive = false;
+                            st.AccumulatedMs = 0L;
+                            st.ElapsedSeconds = 0.0;
+                            st.Q = false;
+                        }
+                        else
+                        {
+                            // [VERIFY-02] A: cạnh xuống IN: 1 -> 0 chốt StartVirtualTimeMs = nowMs (ET = 0 ở vòng kích hoạt đầu)
+                            st.StartVirtualTimeMs = nowMs;
+                            st.HasStarted = true;
+                            st.TimingActive = true;
+                            st.AccumulatedMs = 0L;
+                            st.ElapsedSeconds = 0.0;
+                            st.Q = true;
+                        }
+                    }
+                    else if (st.TimingActive)
+                    {
+                        long rawElapsed = Math.Max(0L, nowMs - st.StartVirtualTimeMs);
+                        long clampedMs = Math.Min(ptMs, rawElapsed);
+                        st.AccumulatedMs = clampedMs;
+                        st.ElapsedSeconds = clampedMs / 1000.0;
+                        if (rawElapsed >= ptMs)
+                        {
+                            st.Q = false;
+                            st.TimingActive = false;
+                            st.HasStarted = false;
+                        }
+                        else
+                        {
+                            st.Q = true;
+                        }
+                    }
+                }
+                break;
+
+            case LadderElementKind.TimerTP:
+            case LadderElementKind.CoilTP:
+                if (inSig && !st.PrevIn && !st.PulseActive)
+                {
+                    st.LatchedPresetSeconds = ptMs / 1000.0;
+                    if (ptMs > 0L)
+                    {
+                        // [VERIFY-02] A: cạnh lên TP chốt StartVirtualTimeMs = nowMs và chốt LatchedPresetSeconds
+                        st.StartVirtualTimeMs = nowMs;
+                        st.HasStarted = true;
+                        st.PulseActive = true;
+                        st.AccumulatedMs = 0L;
+                        st.ElapsedSeconds = 0.0;
+                        st.Q = true;
+                    }
+                    else
+                    {
+                        st.HasStarted = false;
+                        st.PulseActive = false;
+                        st.AccumulatedMs = 0L;
+                        st.ElapsedSeconds = 0.0;
+                        st.Q = false;
+                    }
+                }
+                else if (st.PulseActive)
+                {
+                    long effPtMs = Math.Max(0L, (long)Math.Round(st.LatchedPresetSeconds * 1000.0));
+                    long rawElapsed = Math.Max(0L, nowMs - st.StartVirtualTimeMs);
+                    if (rawElapsed >= effPtMs)
+                    {
+                        st.Q = false;
+                        st.PulseActive = false;
+                        st.HasStarted = false;
+                        // [VERIFY-03] A: đúng lượt hết xung, nếu IN = 0 lập tức reset ET = 0; nếu IN = 1 giữ ET = PT đến khi IN = 0
+                        if (!inSig)
+                        {
+                            st.AccumulatedMs = 0L;
+                            st.ElapsedSeconds = 0.0;
+                        }
+                        else
+                        {
+                            st.AccumulatedMs = effPtMs;
+                            st.ElapsedSeconds = effPtMs / 1000.0;
+                        }
+                    }
+                    else
+                    {
+                        st.AccumulatedMs = rawElapsed;
+                        st.ElapsedSeconds = rawElapsed / 1000.0;
+                        st.Q = true;
+                    }
+                }
+                else if (!inSig)
+                {
+                    st.AccumulatedMs = 0L;
+                    st.ElapsedSeconds = 0.0;
+                    st.Q = false;
+                }
+                break;
+
+            case LadderElementKind.TimerTONR:
+            case LadderElementKind.CoilTONR:
+                st.LatchedPresetSeconds = ptMs / 1000.0;
+                if (resetSig)
+                {
+                    // Chân R có ưu tiên tuyệt đối trên cả IN
+                    st.HasStarted = false;
+                    st.AccumulatedMs = 0L;
+                    st.ElapsedSeconds = 0.0;
+                    st.Q = false;
+                }
+                else if (inSig)
+                {
+                    if (!st.HasStarted)
+                    {
+                        st.StartVirtualTimeMs = nowMs - deltaMs;
+                        st.HasStarted = true;
+                    }
+
+                    long segElapsed = Math.Max(0L, nowMs - st.StartVirtualTimeMs);
+                    long totalMs = Math.Min(ptMs, st.AccumulatedMs + segElapsed);
+                    st.ElapsedSeconds = totalMs / 1000.0;
+                    st.Q = totalMs >= ptMs;
+                }
+                else
+                {
+                    if (st.HasStarted)
+                    {
+                        long segElapsed = Math.Max(0L, st.LastEvaluatedTimeMs - st.StartVirtualTimeMs);
+                        st.AccumulatedMs = Math.Min(ptMs, st.AccumulatedMs + segElapsed);
+                        st.HasStarted = false;
+                    }
+                    else
+                    {
+                        st.AccumulatedMs = Math.Min(st.AccumulatedMs, ptMs);
+                    }
+
+                    st.ElapsedSeconds = st.AccumulatedMs / 1000.0;
+                    st.Q = st.AccumulatedMs >= ptMs;
+                }
+                break;
+        }
+
+        st.LastEvaluatedTimeMs = nowMs;
+        st.PrevIn = inSig;
+    }
+
     private bool EvaluateTimer(LadderNode node, bool powerIn, double dt)
     {
         string rawDbKey = ResolveRuntimeAddress(node.Address);
@@ -2476,136 +3076,12 @@ public sealed partial class PlcRuntimeEngine
             TimerDbs[dbKey] = st = new PlcTimerDbState();
 
         TryReadTimeSeconds(node.Param1, out double ptSec);
-        if (ptSec < 0) ptSec = 0.0;
-        st.In = powerIn;
-        st.PresetSeconds = ptSec;
+        if (ptSec < 0.0 || double.IsNaN(ptSec) || double.IsInfinity(ptSec)) ptSec = 0.0;
+        long ptMs = (long)Math.Round(ptSec * 1000.0);
+        bool resetBit = (node.Kind is LadderElementKind.TimerTONR or LadderElementKind.CoilTONR) &&
+                        !string.IsNullOrWhiteSpace(node.Param2) && ReadBit(node.Param2);
 
-        switch (node.Kind)
-        {
-            case LadderElementKind.TimerTON:
-            case LadderElementKind.CoilTON:
-                if (powerIn)
-                {
-                    if (!st.PrevIn)
-                    {
-                        // Chuẩn IEC Part 1: chốt PT tại cạnh lên khởi kích; thay đổi PT khi đang chạy không tác động chu kỳ hiện tại
-                        st.LatchedPresetSeconds = ptSec;
-                        st.ElapsedSeconds = 0.0;
-                        st.Q = st.LatchedPresetSeconds <= 0.0;
-                    }
-                    else
-                    {
-                        double effPt = st.LatchedPresetSeconds;
-                        st.ElapsedSeconds = Math.Min(effPt, st.ElapsedSeconds + dt);
-                        st.Q = st.ElapsedSeconds >= effPt - 1e-9;
-                    }
-                }
-                else
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = false;
-                }
-                break;
-
-            case LadderElementKind.TimerTOF:
-            case LadderElementKind.CoilTOF:
-                if (powerIn)
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = true;
-                    st.TimingActive = false;
-                }
-                else
-                {
-                    if (st.PrevIn)
-                    {
-                        // Cạnh xuống IN (1→0): chốt PT và bắt đầu trễ ngắt
-                        st.LatchedPresetSeconds = ptSec;
-                        st.ElapsedSeconds = 0.0;
-                        if (st.LatchedPresetSeconds <= 0.0)
-                        {
-                            st.Q = false;
-                            st.TimingActive = false;
-                        }
-                        else
-                        {
-                            st.Q = true;
-                            st.TimingActive = true;
-                        }
-                    }
-                    else if (st.TimingActive)
-                    {
-                        double effPt = st.LatchedPresetSeconds;
-                        st.ElapsedSeconds = Math.Min(effPt, st.ElapsedSeconds + dt);
-                        if (st.ElapsedSeconds >= effPt - 1e-9)
-                        {
-                            st.Q = false;
-                            st.TimingActive = false;
-                        }
-                    }
-                }
-                break;
-
-            case LadderElementKind.TimerTP:
-            case LadderElementKind.CoilTP:
-                if (powerIn && !st.PrevIn && !st.PulseActive)
-                {
-                    st.LatchedPresetSeconds = ptSec;
-                    st.ElapsedSeconds = 0.0;
-                    if (st.LatchedPresetSeconds > 0.0)
-                    {
-                        st.PulseActive = true;
-                        st.Q = true;
-                    }
-                    else
-                    {
-                        st.PulseActive = false;
-                        st.Q = false;
-                    }
-                }
-                else if (st.PulseActive)
-                {
-                    double effPt = st.LatchedPresetSeconds;
-                    st.ElapsedSeconds = Math.Min(effPt, st.ElapsedSeconds + dt);
-                    if (st.ElapsedSeconds >= effPt - 1e-9)
-                    {
-                        st.Q = false;
-                        st.PulseActive = false;
-                    }
-                }
-                else if (!powerIn)
-                {
-                    st.ElapsedSeconds = 0.0;
-                }
-                break;
-
-            case LadderElementKind.TimerTONR:
-            case LadderElementKind.CoilTONR:
-            {
-                bool resetBit = !string.IsNullOrWhiteSpace(node.Param2) && ReadBit(node.Param2);
-                st.LatchedPresetSeconds = ptSec; // Chuẩn IEC Part 1: TONR áp dụng PT mới khi chạy/tiếp tục
-                if (resetBit)
-                {
-                    st.ElapsedSeconds = 0.0;
-                    st.Q = false;
-                }
-                else if (powerIn)
-                {
-                    if (st.PrevIn || st.ElapsedSeconds > 0.0)
-                        st.ElapsedSeconds = Math.Min(ptSec, st.ElapsedSeconds + dt);
-                    st.Q = st.ElapsedSeconds >= ptSec - 1e-9;
-                }
-                else
-                {
-                    // Đánh giá lại Q nếu PT bị thay đổi cao hơn ET trong lúc IN=0
-                    if (st.Q && st.ElapsedSeconds < ptSec - 1e-9)
-                        st.Q = false;
-                }
-                break;
-            }
-        }
-
-        st.PrevIn = powerIn;
+        EvaluateTimerCore(node.Kind, st, powerIn, resetBit, ptMs);
         if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = FormatElapsedTime(st.ElapsedSeconds);
         return st.Q;
     }
@@ -2628,7 +3104,9 @@ public sealed partial class PlcRuntimeEngine
         long minBound = (long)minD;
         long maxBound = (long)maxD;
 
-        long pv = Math.Clamp((long)Math.Round(ReadNumber(node.Param1, counterDt)), minBound, maxBound);
+        double pvRaw = ReadNumber(node.Param1, counterDt);
+        if (double.IsNaN(pvRaw) || double.IsInfinity(pvRaw)) pvRaw = 0.0;
+        long pv = (long)Math.Clamp(Math.Round(pvRaw), minD, maxD);
         st.Pv = pv;
         st.Cv = Math.Clamp(st.Cv, minBound, maxBound);
         st.Cu = powerIn;
@@ -2672,8 +3150,13 @@ public sealed partial class PlcRuntimeEngine
                 else if (ld) st.Cv = pv;
                 else
                 {
-                    if (powerIn && !st.PrevCu && st.Cv < maxBound) st.Cv++;
-                    if (cd && !st.PrevCd && st.Cv > minBound) st.Cv--;
+                    bool up = powerIn && !st.PrevCu;
+                    bool down = cd && !st.PrevCd;
+                    if (up != down)
+                    {
+                        if (up && st.Cv < maxBound) st.Cv++;
+                        else if (down && st.Cv > minBound) st.Cv--;
+                    }
                 }
                 st.PrevCu = powerIn;
                 st.PrevCd = cd;
@@ -2817,7 +3300,13 @@ public sealed partial class PlcRuntimeEngine
 
     private bool ReadBitOperand(ResolvedOperand op)
     {
-        if (!op.IsValid || !op.IsReadable) return false;
+        if (!op.IsValid)
+        {
+            if (op.RawText.Contains(":P", StringComparison.OrdinalIgnoreCase))
+                SetRuntimeError(0x8206);
+            return false;
+        }
+        if (!op.IsReadable) return false;
 
         if (op.IsLiteral)
             return op.LiteralValue?.AsBool ?? false;
@@ -2858,6 +3347,17 @@ public sealed partial class PlcRuntimeEngine
             return false;
         }
 
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                return optSlots[op.OptimizedFieldIndex].AsBool;
+            }
+            SetRuntimeError(0x8205);
+            return false;
+        }
+
         if (op.Area == PlcMemoryArea.DB && op.AccessSizeBytes == 0 && !op.IsDbInstance)
         {
             byte[] buf = GetOrCreateDbBuffer(op.DbNumber);
@@ -2872,7 +3372,13 @@ public sealed partial class PlcRuntimeEngine
 
     private void WriteBitOperand(ResolvedOperand op, bool value)
     {
-        if (!op.IsValid || !op.IsWritable) return;
+        if (!op.IsValid)
+        {
+            if (op.RawText.Contains(":P", StringComparison.OrdinalIgnoreCase))
+                SetRuntimeError(0x8206);
+            return;
+        }
+        if (!op.IsWritable) return;
 
         if (op.SliceKind == PlcSliceKind.Bit)
         {
@@ -2881,6 +3387,18 @@ public sealed partial class PlcRuntimeEngine
             if (value) raw |= (1u << op.SliceIndex);
             else raw &= ~(1u << op.SliceIndex);
             TryWriteRawBytes(op.Area, op.DbNumber, op.ByteOffset, op.AccessSizeBytes, op.IsImmediate, raw);
+            return;
+        }
+
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                optSlots[op.OptimizedFieldIndex] = PlcValue.FromBool(value);
+                return;
+            }
+            SetRuntimeError(0x8205);
             return;
         }
 
@@ -2904,9 +3422,14 @@ public sealed partial class PlcRuntimeEngine
             case PlcMemoryArea.I:
                 if (isImmediate)
                 {
+                    if (linearBit >= PhysicalDi.Length)
+                    {
+                        SetRuntimeError(0x8206);
+                        return false;
+                    }
                     if (_watchInputBitOverrides.TryGetValue(linearBit, out bool forcedDi))
                         return forcedDi;
-                    return linearBit < PhysicalDi.Length && PhysicalDi[linearBit];
+                    return PhysicalDi[linearBit];
                 }
                 int ib = linearBit / 8;
                 return ib < _imageI.Length && ((_imageI[ib] >> (linearBit % 8)) & 1) != 0;
@@ -2936,8 +3459,13 @@ public sealed partial class PlcRuntimeEngine
             else _imageQ[byteIdx] &= (byte)~(1 << bitIdx);
 
             // Ghi tức thời (:P): cập nhật ngay cả chân vật lý DQ trong cùng vòng quét (vẫn tôn trọng Force Q nếu có)!
-            if (isImmediate && linearBit < PhysicalDq.Length)
-                PhysicalDq[linearBit] = _watchOutputBitOverrides.TryGetValue(linearBit, out bool forcedQ) ? forcedQ : value;
+            if (isImmediate)
+            {
+                if (linearBit < PhysicalDq.Length)
+                    PhysicalDq[linearBit] = _watchOutputBitOverrides.TryGetValue(linearBit, out bool forcedQ) ? forcedQ : value;
+                else
+                    SetRuntimeError(0x8206);
+            }
         }
         else if (area == PlcMemoryArea.M && byteIdx < _memoryM.Length)
         {
@@ -2951,10 +3479,27 @@ public sealed partial class PlcRuntimeEngine
 
     private PlcValue ReadTypedValue(ResolvedOperand op, PlcDataType? overrideType = null)
     {
-        if (!op.IsValid || !op.IsReadable) return PlcValue.FromInt(0);
+        if (!op.IsValid)
+        {
+            if (op.RawText.Contains(":P", StringComparison.OrdinalIgnoreCase))
+                SetRuntimeError(0x8206);
+            return PlcValue.FromInt(0);
+        }
+        if (!op.IsReadable) return PlcValue.FromInt(0);
 
         if (op.IsLiteral && op.LiteralValue.HasValue)
             return op.LiteralValue.Value;
+
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                return optSlots[op.OptimizedFieldIndex];
+            }
+            SetRuntimeError(0x8205);
+            return PlcValue.FromInt(0);
+        }
 
         if (op.IsBitAccess)
             return PlcValue.FromBool(ReadBitOperand(op));
@@ -3010,7 +3555,31 @@ public sealed partial class PlcRuntimeEngine
 
     private void WriteTypedValue(ResolvedOperand op, PlcValue value)
     {
-        if (!op.IsValid || !op.IsWritable) return;
+        if (!op.IsValid)
+        {
+            if (op.RawText.Contains(":P", StringComparison.OrdinalIgnoreCase))
+                SetRuntimeError(0x8206);
+            return;
+        }
+        if (!op.IsWritable) return;
+
+        if (op.OptimizedFieldIndex >= 0)
+        {
+            if (_optimizedDbSlots.TryGetValue(op.DbNumber, out var optSlots) &&
+                (uint)op.OptimizedFieldIndex < (uint)optSlots.Length)
+            {
+                PlcDataType fieldDt = op.InferredType;
+                if (value.DataType == fieldDt)
+                    optSlots[op.OptimizedFieldIndex] = value;
+                else if (value.TryConvertTo(fieldDt, out var converted))
+                    optSlots[op.OptimizedFieldIndex] = converted;
+                else
+                    optSlots[op.OptimizedFieldIndex] = PlcValue.FromRawBits(value.AsRawUInt32, fieldDt);
+                return;
+            }
+            SetRuntimeError(0x8205);
+            return;
+        }
 
         if (op.IsBitAccess)
         {
@@ -3121,7 +3690,22 @@ public sealed partial class PlcRuntimeEngine
         if (area == PlcMemoryArea.I && isImmediate)
         {
             if (offset + sizeBytes > _imageI.Length || sizeBytes is not (1 or 2 or 4))
+            {
+                SetRuntimeError(0x8206);
                 return false;
+            }
+
+            // Kiểm tra mọi byte nằm trong dải ngoại vi phần cứng thực (DI: byte 0..1 hoặc AI: byte 64..67)
+            for (int i = 0; i < sizeBytes; i++)
+            {
+                int byteOff = offset + i;
+                bool isMappedHw = (byteOff >= 0 && byteOff <= 1) || (byteOff >= 64 && byteOff <= 67);
+                if (!isMappedHw)
+                {
+                    SetRuntimeError(0x8206);
+                    return false;
+                }
+            }
 
             byte ReadPhysicalInputByte(int byteOff)
             {
@@ -3261,6 +3845,7 @@ public sealed partial class PlcRuntimeEngine
         PlcWatchFormat format)
     {
         if (string.IsNullOrWhiteSpace(expression)) return ("—", false, "—");
+        EnsureOperandCacheValid(program);
 
         var op = OperandResolver.Resolve(expression, program);
         if (!op.IsValid) return ("ERR", false, "—");
@@ -3290,6 +3875,7 @@ public sealed partial class PlcRuntimeEngine
             error = LocalizationManager.Get("Str.Plc.ErrMissingOperand");
             return false;
         }
+        EnsureOperandCacheValid(program);
 
         var op = OperandResolver.Resolve(expression, program);
         if (!op.IsValid)
