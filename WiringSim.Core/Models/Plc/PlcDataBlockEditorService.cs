@@ -491,6 +491,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
 
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return 0;
+
         string cleanNew = PlcAddressHelper.StripQuotes(newName ?? string.Empty).Trim();
         if (string.Equals(db.Name, cleanNew, StringComparison.Ordinal))
             return 0;
@@ -543,6 +546,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
 
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return 0;
+
         if (db.Number == newNumber)
             return 0;
 
@@ -589,6 +595,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
 
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return false;
+
         if (db.IsOptimized == isOptimized)
             return false;
 
@@ -602,6 +611,9 @@ public static partial class PlcDataBlockEditorService
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
+
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return false;
 
         if (!program.DataBlocks.Remove(db))
             return false;
@@ -621,6 +633,9 @@ public static partial class PlcDataBlockEditorService
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
+
+        if (db.Kind == PlcDataBlockKind.Instance)
+            throw new ArgumentException("Instance DB is read-only and cannot be modified.", nameof(db));
 
         var check = ValidateField(db, name, dataType, initialValue);
         if (!check.IsValid)
@@ -646,6 +661,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(field);
+
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return 0;
 
         string cleanNew = (newName ?? string.Empty).Trim();
         if (string.Equals(field.Name, cleanNew, StringComparison.Ordinal))
@@ -708,6 +726,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(field);
 
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return false;
+
         string normType = NormalizeCanonicalDataTypeName(newDataType);
         string normInit = (newInitialValue ?? string.Empty).Trim();
         string normComment = newComment ?? string.Empty;
@@ -745,6 +766,9 @@ public static partial class PlcDataBlockEditorService
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(field);
+
+        if (db.Kind == PlcDataBlockKind.Instance)
+            return false;
 
         if (!db.Fields.Remove(field))
             return false;

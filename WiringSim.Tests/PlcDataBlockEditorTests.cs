@@ -601,4 +601,110 @@ public sealed class PlcDataBlockEditorTests
         rt.ExecuteScanCycle(prog, 20L);
         Assert.True(rt.ReadBit("%M5.0"));
     }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // S45: Guard Kind == Instance ở tầng Core trên đủ 8 hàm đột biến (BH-09)
+    // ───────────────────────────────────────────────────────────────────────────
+    [Fact]
+    public void S45_InstanceDbMutationGuards_AllEightMethodsRejectWithoutSideEffects()
+    {
+        var dbMutProp = typeof(PlcDataBlock).GetProperty("MutationVersion", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("MutationVersion not found on PlcDataBlock.");
+        var fldMutProp = typeof(PlcDbField).GetProperty("MutationVersion", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("MutationVersion not found on PlcDbField.");
+
+        var prog = CreateGraphNetworkWithMove(1, "\"InstDb\".Val", "%DB1.Val", out _, out var graph, out var moveNode);
+        var instDb = prog.CreateDataBlock(1, "InstDb", PlcDataBlockKind.Instance, isOptimized: false, ownerBlockRef: "TON");
+        var existingField = new PlcDbField
+        {
+            Name = "Val",
+            DataType = "Int",
+            InitialValue = "10",
+            Retain = false,
+            ByteOffset = 0,
+            BitOffset = null,
+            Comment = "orig"
+        };
+        instDb.Fields.Add(existingField);
+        prog.WatchEntries.Add(new PlcWatchEntry { Expression = "\"InstDb\".Val" });
+        prog.ForceEntries.Add(new PlcForceEntry { Address = "%DB1.Val" });
+        prog.Tags.Add(new PlcTagEntry { Name = "InstRef", Address = "%DB1.Val", DataType = "Int" });
+
+        int stampBefore = GetLocalMutationStamp(prog);
+        int dbMutBefore = (int)dbMutProp.GetValue(instDb)!;
+        int fldMutBefore = (int)fldMutProp.GetValue(existingField)!;
+        int structVerBefore = graph.StructureVersion;
+        string inPinBefore = moveNode.Pins[PlcPinNames.In].Expression;
+        string outPinBefore = moveNode.Pins[PlcPinNames.Out1].Expression;
+
+        // Gọi đủ 8 hàm đột biến trên Instance DB
+        Assert.Equal(0, PlcDataBlockEditorService.RenameDataBlock(prog, instDb, "RenamedInst"));
+        Assert.Equal(0, PlcDataBlockEditorService.RenumberDataBlock(prog, instDb, 5));
+        Assert.False(PlcDataBlockEditorService.SetOptimizedMode(prog, instDb, true));
+        Assert.False(PlcDataBlockEditorService.DeleteDataBlock(prog, instDb));
+        Assert.Throws<ArgumentException>(() => PlcDataBlockEditorService.AddField(prog, instDb, "NewFld", "Bool", "true"));
+        Assert.Equal(0, PlcDataBlockEditorService.RenameField(prog, instDb, existingField, "RenamedVal"));
+        Assert.False(PlcDataBlockEditorService.UpdateField(prog, instDb, existingField, "DInt", "99", true, 4, null, "changed"));
+        Assert.False(PlcDataBlockEditorService.DeleteField(prog, instDb, existingField));
+
+        // Model và tham chiếu giữ nguyên 100%
+        Assert.Single(prog.DataBlocks);
+        Assert.Same(instDb, prog.DataBlocks[0]);
+        Assert.Equal("InstDb", instDb.Name);
+        Assert.Equal(1, instDb.Number);
+        Assert.False(instDb.IsOptimized);
+        Assert.Single(instDb.Fields);
+        Assert.Same(existingField, instDb.Fields[0]);
+        Assert.Equal("Val", existingField.Name);
+        Assert.Equal("Int", existingField.DataType);
+        Assert.Equal("10", existingField.InitialValue);
+        Assert.False(existingField.Retain);
+        Assert.Equal(0, existingField.ByteOffset);
+        Assert.Null(existingField.BitOffset);
+        Assert.Equal("orig", existingField.Comment);
+
+        Assert.Equal(inPinBefore, moveNode.Pins[PlcPinNames.In].Expression);
+        Assert.Equal(outPinBefore, moveNode.Pins[PlcPinNames.Out1].Expression);
+        Assert.Equal("\"InstDb\".Val", prog.WatchEntries[0].Expression);
+        Assert.Equal("%DB1.Val", prog.ForceEntries[0].Address);
+        Assert.Equal("%DB1.Val", prog.Tags.First(t => t.Name == "InstRef").Address);
+
+        // Không bump MutationVersion / StructureVersion / stamp
+        Assert.Equal(stampBefore, GetLocalMutationStamp(prog));
+        Assert.Equal(dbMutBefore, (int)dbMutProp.GetValue(instDb)!);
+        Assert.Equal(fldMutBefore, (int)fldMutProp.GetValue(existingField)!);
+        Assert.Equal(structVerBefore, graph.StructureVersion);
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // S46: Instance DB khai báo trong program.DataBlocks chặn cấp phát/đổi số trùng %DBn (BH-02)
+    // ───────────────────────────────────────────────────────────────────────────
+    [Fact]
+    public void S46_InstanceDbInDataBlocks_BlocksAllocationValidationAndRenumber()
+    {
+        var prog = new PlcProgramModel();
+        // Chỉ khai báo Instance DB %DB1 trong program.DataBlocks (không thêm vào Tags/Networks)
+        // để kiểm chứng trực tiếp vòng lặp duyệt program.DataBlocks trong CollectUsedDbNumbers.
+        var instDb = prog.CreateDataBlock(1, "IEC_Timer_0_DB", PlcDataBlockKind.Instance, isOptimized: true, ownerBlockRef: "TON");
+        Assert.Equal(PlcDataBlockKind.Instance, instDb.Kind);
+
+        // 1. TryAllocateNextGlobalDbNumber phải bỏ qua %DB1, cấp %DB2
+        Assert.True(PlcDataBlockEditorService.TryAllocateNextGlobalDbNumber(prog, out int allocated));
+        Assert.Equal(2, allocated);
+
+        var globalDb = PlcDataBlockEditorService.AddGlobalDataBlock(prog, 2, "MotorData");
+
+        // 2. ValidateDataBlock từ chối tạo mới hoặc đổi Global DB sang %DB1
+        var vNew = PlcDataBlockEditorService.ValidateDataBlock(prog, 1, "OtherGlobal");
+        Assert.False(vNew.IsValid);
+        Assert.Equal("Str.Plc.DbErrNumberDuplicate", vNew.ErrorKey);
+
+        var vEdit = PlcDataBlockEditorService.ValidateDataBlock(prog, 1, globalDb.Name, editingDb: globalDb);
+        Assert.False(vEdit.IsValid);
+        Assert.Equal("Str.Plc.DbErrNumberDuplicate", vEdit.ErrorKey);
+
+        // 3. RenumberDataBlock từ chối đổi Global DB %DB2 sang %DB1
+        Assert.Throws<ArgumentException>(() => PlcDataBlockEditorService.RenumberDataBlock(prog, globalDb, 1));
+        Assert.Equal(2, globalDb.Number);
+    }
 }
