@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Xml.Linq;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
 using Xunit;
@@ -706,5 +707,186 @@ public sealed class PlcDataBlockEditorTests
         // 3. RenumberDataBlock từ chối đổi Global DB %DB2 sang %DB1
         Assert.Throws<ArgumentException>(() => PlcDataBlockEditorService.RenumberDataBlock(prog, globalDb, 1));
         Assert.Equal(2, globalDb.Number);
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // S40: Parity tĩnh WPF ↔ Avalonia — Tab, Safe Area 4 cạnh, Theme & Localization
+    // ───────────────────────────────────────────────────────────────────────────
+    [Fact]
+    public void S40_CrossPlatformParity_TabSafeAreaThemeAndLocalization()
+    {
+        string root = FindSolutionRoot();
+        XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        static HashSet<string> CollectElementNames(string xamlPath, XNamespace xamlNs)
+        {
+            var doc = XDocument.Parse(File.ReadAllText(xamlPath));
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var el in doc.Descendants())
+            {
+                string? xName = (string?)el.Attribute(xamlNs + "Name");
+                if (!string.IsNullOrWhiteSpace(xName)) names.Add(xName);
+                string? plainName = (string?)el.Attribute("Name");
+                if (!string.IsNullOrWhiteSpace(plainName)) names.Add(plainName);
+            }
+            return names;
+        }
+
+        // 1. Kiểm tra đủ control x:Name trên WPF & dialog PlcDataBlockDialog
+        string wpfXamlPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.xaml");
+        string wpfDlgXamlPath = Path.Combine(root, "WiringSim", "UI", "Dialogs", "PlcDataBlockDialog.xaml");
+        string wpfDlgCsPath = Path.Combine(root, "WiringSim", "UI", "Dialogs", "PlcDataBlockDialog.xaml.cs");
+        string wpfCsText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.xaml.cs"));
+        string wpfDbCsText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.DataBlocks.cs"));
+
+        var wpfNames = CollectElementNames(wpfXamlPath, xNs);
+        Assert.Contains("RbTabDataBlocks", wpfNames);
+        Assert.Contains("DataBlockTableContainer", wpfNames);
+        Assert.True(File.Exists(wpfDlgXamlPath));
+        Assert.True(File.Exists(wpfDlgCsPath));
+        Assert.Contains("class PlcDataBlockDialog", File.ReadAllText(wpfDlgCsPath));
+
+        // 2. Kiểm tra đủ control x:Name / Name trên Avalonia
+        string avAxamlPath = Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml");
+        string avCsText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"));
+        string avDbCsText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.DataBlocks.cs"));
+
+        var avNames = CollectElementNames(avAxamlPath, xNs);
+        Assert.Contains("BtnTabDataBlocks", avNames);
+        Assert.Contains("TabDataBlocksPanel", avNames);
+        Assert.Contains("DbEditorOverlay", avNames);
+        Assert.Contains("DbFieldEditorOverlay", avNames);
+
+        // 3. Kiểm tra ApplySafeAreaInsets phủ đủ 4 cạnh (Left, Top, Right, Bottom) cho panel & overlay DB
+        int safeIdx = avCsText.IndexOf("private void ApplySafeAreaInsets(", StringComparison.Ordinal);
+        Assert.True(safeIdx >= 0, "ApplySafeAreaInsets not found in PlcLadderView.axaml.cs");
+        int safeEnd = avCsText.IndexOf("\n    }", safeIdx, StringComparison.Ordinal);
+        string safeMethod = avCsText[safeIdx..(safeEnd > safeIdx ? safeEnd : avCsText.Length)];
+
+        foreach (string target in new[] { "TabDataBlocksPanel", "DbEditorOverlay", "DbFieldEditorOverlay" })
+        {
+            string? line = safeMethod
+                .Split('\n')
+                .FirstOrDefault(l => l.Contains(target, StringComparison.Ordinal));
+            Assert.NotNull(line);
+            Assert.Contains("insets.Left", line);
+            Assert.Contains("insets.Top", line);
+            Assert.Contains("insets.Right", line);
+            Assert.Contains("insets.Bottom", line);
+        }
+
+        // 4. Kiểm tra tồn tại OnThemeChanged & RefreshDbLiveValuesInPlace trên cả 2 nền tảng
+        string wpfCombined = wpfCsText + "\n" + wpfDbCsText;
+        string avCombined = avCsText + "\n" + avDbCsText;
+        Assert.Contains("OnThemeChanged(", wpfCombined);
+        Assert.Contains("RefreshDbLiveValuesInPlace(", wpfCombined);
+        Assert.Contains("OnThemeChanged(", avCombined);
+        Assert.Contains("RefreshDbLiveValuesInPlace(", avCombined);
+
+        // 5. Kiểm tra khóa Localization Str.Plc.TabDb & Str.Plc.Db* đối xứng vi ↔ en và Avalonia gọi LocalizationManager.Get
+        string viPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.vi.json");
+        string enPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.en.json");
+        var viMap = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(viPath))!;
+        var enMap = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(enPath))!;
+
+        var viKeys = viMap.Keys
+            .Where(k => k.StartsWith("Str.Plc.TabDb", StringComparison.Ordinal) || k.StartsWith("Str.Plc.Db", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+        var enKeys = enMap.Keys
+            .Where(k => k.StartsWith("Str.Plc.TabDb", StringComparison.Ordinal) || k.StartsWith("Str.Plc.Db", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.True(viKeys.Count > 0);
+        Assert.True(viKeys.SetEquals(enKeys));
+        Assert.Contains("LocalizationManager.Get(\"Str.Plc.TabDb\")", avCombined);
+        Assert.Contains("LocalizationManager.Get(\"Str.Plc.Db", avCombined);
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // S41: Parity tĩnh WPF ↔ Avalonia — Diagnostics [E-DB-xxx] & Tap-to-Jump (R3)
+    // ───────────────────────────────────────────────────────────────────────────
+    [Fact]
+    public void S41_CrossPlatformParity_DiagnosticsCodeAndTapToJump()
+    {
+        string root = FindSolutionRoot();
+
+        string wpfTablesText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.Tables.cs"));
+        string wpfDbText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.DataBlocks.cs"));
+        string avCsText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"));
+        string avDbText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.DataBlocks.cs"));
+
+        // 1. Cả 2 nền tảng đọc PlcDiagnostic.Code để hiển thị tiền tố [Code]
+        Assert.Contains("diag.Code", wpfTablesText);
+        Assert.Contains("[{diag.Code}]", wpfTablesText);
+        Assert.Contains("d.Code", avCsText);
+        Assert.Contains("[{d.Code}]", avCsText);
+
+        // 2. Cả 2 nền tảng gắn click/tap JumpToDiagnostic cho MỌI dòng chẩn đoán
+        Assert.Contains("dBtn.Click += (_, _) => JumpToDiagnostic(diag);", wpfTablesText);
+        Assert.Contains("diagBtn.Click += (_, _) => JumpToDiagnostic(capturedDiag);", avCsText);
+
+        // 3. Cả 2 nền tảng đều có nhánh E-DB-* (NetworkNumber <= 0) chuyển sang tab Data Blocks
+        Assert.Contains("\"E-DB-\"", wpfTablesText);
+        Assert.Contains("diag.NetworkNumber <= 0", wpfTablesText);
+        Assert.Contains("SelectDataBlockFromDiagnostic(diag)", wpfTablesText);
+        Assert.Contains("SelectDataBlockInTab(", wpfDbText);
+
+        Assert.Contains("\"E-DB-\"", avDbText);
+        Assert.Contains("diag.NetworkNumber <= 0", avDbText);
+        Assert.Contains("SelectDataBlockFromDiagnostic(diag)", avDbText);
+        Assert.Contains("SelectDataBlockInTab(", avDbText);
+    }
+
+    // ───────────────────────────────────────────────────────────────────────────
+    // S42: Parity tĩnh WPF ↔ Avalonia — Core-First Mutations & Suggestions (R4)
+    // ───────────────────────────────────────────────────────────────────────────
+    [Fact]
+    public void S42_CrossPlatformParity_CoreFirstMutationsAndSuggestions()
+    {
+        string root = FindSolutionRoot();
+
+        string wpfMainText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.xaml.cs"));
+        string wpfDbText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.DataBlocks.cs"));
+        string wpfDlgText = File.ReadAllText(Path.Combine(root, "WiringSim", "UI", "Dialogs", "PlcDataBlockDialog.xaml.cs"));
+        string avMainText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"));
+        string avDbText = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.DataBlocks.cs"));
+
+        // 1. Cả Autocomplete WPF lẫn BuildQuickTagAndConstChips Avalonia đều gọi EnumerateDbMemberSuggestions
+        Assert.Contains("PlcDataBlockEditorService.EnumerateDbMemberSuggestions(", wpfMainText);
+        Assert.Contains("PlcDataBlockEditorService.EnumerateDbMemberSuggestions(", avMainText);
+
+        // 2. Mọi đột biến DB / Field & kiểm tra trên cả 2 nền tảng đều đi qua PlcDataBlockEditorService
+        string wpfAllDb = wpfDbText + "\n" + wpfDlgText;
+        string[] requiredServiceCalls =
+        [
+            "PlcDataBlockEditorService.AddGlobalDataBlock(",
+            "PlcDataBlockEditorService.RenameDataBlock(",
+            "PlcDataBlockEditorService.RenumberDataBlock(",
+            "PlcDataBlockEditorService.SetOptimizedMode(",
+            "PlcDataBlockEditorService.DeleteDataBlock(",
+            "PlcDataBlockEditorService.AddField(",
+            "PlcDataBlockEditorService.RenameField(",
+            "PlcDataBlockEditorService.UpdateField(",
+            "PlcDataBlockEditorService.DeleteField(",
+            "PlcDataBlockEditorService.ComputeNonOptimizedLayout(",
+            "PlcDataBlockEditorService.GetReadOnlyInstanceDataBlocks(",
+            "PlcDataBlockEditorService.FindAbsoluteOffsetUsages(",
+            "PlcDataBlockEditorService.FindDataBlockUsages(",
+            "PlcDataBlockEditorService.FindFieldUsages(",
+            "PlcDataBlockEditorService.ValidateDataBlock(",
+            "PlcDataBlockEditorService.ValidateField("
+        ];
+
+        foreach (string call in requiredServiceCalls)
+        {
+            Assert.Contains(call, wpfAllDb);
+            Assert.Contains(call, avDbText);
+        }
+
+        // 3. Không có đột biến DataBlocks thô bỏ qua Core service trong các tệp UI DB Editor
+        Assert.DoesNotContain(".DataBlocks.Add(", wpfAllDb);
+        Assert.DoesNotContain(".DataBlocks.Remove(", wpfAllDb);
+        Assert.DoesNotContain(".DataBlocks.Add(", avDbText);
+        Assert.DoesNotContain(".DataBlocks.Remove(", avDbText);
     }
 }

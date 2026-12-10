@@ -1,7 +1,7 @@
 # 00 — Quy Tắc Bất Biến Của Dự Án WiringSim (Project Invariants)
 
-- **Phiên bản (Version):** `v1.2`
-- **Ngày cập nhật:** `2026-12-06`
+- **Phiên bản (Version):** `v1.3`
+- **Ngày cập nhật:** `2026-12-10`
 - **Phạm vi áp dụng:** Toàn bộ đặc tả `specs/FEAT-*.md` và mọi lượt triển khai trong quy trình **Spec-Driven Development (SDD)** của **WiringSim**.
 
 > Tài liệu này là **hiến pháp kỹ thuật (Project Invariants)** của WiringSim. Mọi thay đổi mã nguồn không được phép vi phạm bất kỳ quy tắc nào dưới đây trừ khi được ghi nhận tường minh vào **Sổ lệch chuẩn (`DEV-xx`)** của đặc tả tính năng và có phê duyệt từ chủ dự án.
@@ -64,11 +64,11 @@ Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng
 
 1. **Bảo toàn tuyệt đối bộ kiểm thử hiện có & Quy trình nâng mốc nền sau mỗi merge:**
    - **Cấm** sửa đổi, vô hiệu hóa (`Skip`) hoặc xóa bất kỳ Unit Test hiện có nào để ép kết quả xanh.
-   - **Mốc nền kiểm thử hiện hành (Current Test Baseline):** **122/122 Unit Tests Passed** (`WiringSim.Tests`, 0 Failed, 0 Skipped — gồm **87** xUnit cases nền cũ + **35** xUnit cases thực tế từ **30** kịch bản `S01..S30` của `FEAT-001`), biên dịch toàn Solution **0 Error, 0 C# Warning** (`WiringSim.Core`, `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android`, `WiringSim.Tests`).
+   - **Mốc nền kiểm thử hiện hành (Current Test Baseline):** **138/138 Unit Tests Passed** (`WiringSim.Tests`, 0 Failed, 0 Skipped — gồm **87** xUnit cases nền cũ + **35** xUnit cases thực tế từ **30** kịch bản `S01..S30` của `FEAT-001` + **16** xUnit cases thực tế từ **16** kịch bản `S31..S46` của `FEAT-002`), biên dịch toàn Solution **0 Error, 0 C# Warning** (`WiringSim.Core`, `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android`, `WiringSim.Tests`).
    - **Quy trình nâng mốc nền (Baseline Ratchet Protocol):**
      1. Mỗi đặc tả `FEAT-xxx` bắt buộc bổ sung bộ kiểm thử mới tương ứng với Ma trận kiểm thử trong đặc tả (ví dụ `FEAT-001` bổ sung `30` kịch bản `S01`..`S30`, tương ứng `35` xUnit cases thực tế do `S28` dùng `[Theory]` với 6 kiểu nguyên).
      2. **Quy tắc đếm chuẩn (Actual xUnit Case Count):** Mốc nền ratchet luôn đếm theo **tổng số xUnit case thực tế** mà trình chạy `dotnet test` báo cáo (mỗi `[Fact]` = 1 case; mỗi dòng `[InlineData]` / `[MemberData]` của `[Theory]` = 1 case), **KHÔNG** đếm theo số mã kịch bản `S`.
-     3. Ngay trong hoặc ngay sau khi commit/merge `FEAT-xxx` vào nhánh chính (`main`/`master`) với 100% test xanh, **bắt buộc cập nhật mốc nền tại mục này** theo công thức `Baseline_mới = Baseline_cũ + Số_xUnit_case_thực_tế_của_FEAT` (đã hoàn tất sau `FEAT-001`: **`87 + 35 = 122`** Unit Tests Passed).
+     3. Ngay trong hoặc ngay sau khi commit/merge `FEAT-xxx` vào nhánh chính (`main`/`master`) với 100% test xanh, **bắt buộc cập nhật mốc nền tại mục này** theo công thức `Baseline_mới = Baseline_cũ + Số_xUnit_case_thực_tế_của_FEAT` (đã hoàn tất sau `FEAT-001`: **`87 + 35 = 122`** và sau `FEAT-002`: **`122 + 16 = 138`** Unit Tests Passed).
      4. Mốc nền chỉ được phép **tăng đơn điệu**, không bao giờ hạ xuống.
 2. **Kỷ luật Spec trước — Code sau (Spec-First Discipline) & Khóa Allowlist:**
    - Không viết hoặc sửa mã nguồn `.cs` trước khi đặc tả `specs/FEAT-xxx-*.md` hoàn tất đầy đủ 4 cổng kiểm duyệt (`G1` chốt `[VERIFY]`, `G2` kiểm chứng mã nguồn & Allowlist, `G3` kiểm chứng test hồi quy, `G4` ký chốt `APPROVED`).
@@ -98,6 +98,7 @@ Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng
 ---
 
 ### Changelog (`00_PROJECT_INVARIANTS.md`)
+- **`v1.3` (2026-12-10):** Nâng mốc nền kiểm thử §5 từ **`122 → 138/138`** Unit Tests Passed sau khi hoàn tất toàn bộ `FEAT-002` (`v1.2 IMPLEMENTED` — Batch B1 Core + B1-Fix + Batch B2 UI parity WPF ↔ Avalonia + `S40..S42`: `87` nền cũ + `35` từ `FEAT-001` `S01..S30` + `16` từ `FEAT-002` `S31..S46`; `0 Error / 0 C# Warning`; `S30 TotalAlloc = 0 B`).
 - **`v1.2` (2026-12-06):** Nâng mốc nền kiểm thử §5 từ **`87 → 122/122`** Unit Tests Passed sau khi hoàn tất và commit `FEAT-001` (`v1.2`, commit `ed985e2`) vào nhánh `main` (`87` nền cũ + `35` xUnit cases thực tế từ `30` kịch bản `S01..S30`); chuẩn hóa quy tắc ratchet đếm theo **xUnit case thực tế** (không đếm theo số mã kịch bản); gỡ phụ thuộc vòng tròn giữa §5 và §6 bằng cách tách bước nâng mốc nền (ratchet) khỏi điều kiện tiên quyết của trạng thái `IMPLEMENTED`.
 - **`v1.1` (2026-12-05):** Ghi rõ trạng thái đã tồn tại của `LadderBranchCloseService` / `CloseTargetKind` / `OpenBranchStub` từ PLC Branch Đợt 1–2 (`c9413bb`); bổ sung Quy trình nâng mốc nền kiểm thử (`87 → 117` sau `FEAT-001`), Quy tắc chỉ chạy một FEAT trên vùng `File Allowlist` chồng lấn, và Mục 6 Quản trị artifact SDD.
 - **`v1.0` (2026-12-05):** Khởi tạo bộ quy tắc bất biến SDD ban đầu cho WiringSim.

@@ -1,11 +1,11 @@
 # FEAT-002 — Trình Soạn Thảo Data Block (UI Data Block Editor — Parity WPF ↔ Avalonia)
 
-- **Phiên bản đặc tả (Spec Version):** `v1.1` *(cập nhật B1-Fix ngày `2026-12-08` — Chờ Chủ dự án ký xác nhận `v1.1` tại §10.1)*
-- **Trạng thái (Status):** `APPROVED` *(G4 ký ngày `2026-12-06` bởi Chủ dự án; File Allowlist 18 tệp đã khóa chính thức)*
+- **Phiên bản đặc tả (Spec Version):** `v1.2` *(`v1.1` đã được Chủ dự án ký ngày `2026-12-10` tại §10.1; cập nhật Batch B2 ngày `2026-12-10` — Chờ Chủ dự án ký xác nhận `v1.2` tại §10.1)*
+- **Trạng thái (Status):** `IMPLEMENTED` *(hoàn tất Batch B1, B1-Fix & Batch B2 ngày `2026-12-10`; `138/138` xUnit cases Passed; `0 Error / 0 C# Warning`; `S30 TotalAlloc = 0 B`)*
 - **Ưu tiên (Priority):** `P1`
 - **Phạm vi nền tảng:** `WiringSim.Core`, `WiringSim (WPF)`, `WiringSim.Avalonia`, `WiringSim.Tests` *(xác nhận `0` tệp `WiringSim.Android`)*
-- **Tham chiếu bắt buộc:** [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.2`, mốc nền `122/122`), [FEAT-001-S71200-Fidelity-P0.md](./FEAT-001-S71200-Fidelity-P0.md) (`v1.3 IMPLEMENTED` @ `5d9d17b`)
-- **Ngày tạo / cập nhật:** `2026-12-06` / `2026-12-08`
+- **Tham chiếu bắt buộc:** [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.3`, mốc nền `138/138`), [FEAT-001-S71200-Fidelity-P0.md](./FEAT-001-S71200-Fidelity-P0.md) (`v1.3 IMPLEMENTED` @ `5d9d17b`)
+- **Ngày tạo / cập nhật:** `2026-12-06` / `2026-12-10`
 
 ---
 
@@ -367,6 +367,7 @@ Kế thừa đầy đủ `DEV-01`..`DEV-08` đã phê duyệt trong [FEAT-001-S7
 | `[VERIFY-09]` (`V-i`) | `A (Đã chốt)` | Chủ dự án | 2026-12-06 | Avalonia DB Editor dùng chung `LocalizationManager.Get("Str.Plc.Db*")` với WPF; chuỗi cũ ghi nhận tại `DEV-09` |
 | `[VERIFY-10]` (`V-j`) | `A (Đã chốt)` | Chủ dự án | 2026-12-06 | Cột `Monitor Value` Live cập nhật tại chỗ không rebuild Visual Tree (10 Hz WPF / 20 Hz Avalonia) |
 | `v1.1` *(B1-Fix)* | Da xac nhan v1.1 - Chu du an (2026-12-10); Lop 4 dong thuan: Gemini Web (2026-12-09), Qwen Web (2026-12-10) | Chu du an | 2026-12-10 | Guard tầng Core trên 8 hàm đột biến cho Instance DB (`BH-09`, `S45`), xác nhận thực nghiệm nhánh (a) chống trùng `%DBn` (`BH-02`, `S46`), nâng projection `122 + 16 = 138` |
+| `v1.2` *(Batch B2)* | `Chờ Chủ dự án ký xác nhận v1.2` | *(Chờ ký)* | *(Chờ ký)* | Hoàn tất 11 tệp UI WPF ↔ Avalonia (`BH-06`..`BH-16`), bổ sung 3 `[Fact]` parity tĩnh `S40..S42`, cổng xanh `138/138 Passed` (`S30 = 0 B`), chuyển trạng thái `IMPLEMENTED` & ratchet `00_PROJECT_INVARIANTS.md v1.3` |
 
 ### 10.2. Cổng kiểm duyệt bắt buộc trước khi lập trình (`G1..G4`)
 
@@ -383,7 +384,12 @@ Kế thừa đầy đủ `DEV-01`..`DEV-08` đã phê duyệt trong [FEAT-001-S7
 
 ### 10.3. Changelog (`FEAT-002-DataBlock-Editor-UI.md`)
 
-- **`v1.1` (`2026-12-08` — Chờ Chủ dự án ký xác nhận tại §10.1):** Bản vá `B1-Fix` theo kết quả 2 lượt audit độc lập Batch B1 (Lớp 3: Qwen 3.6-35B-A3B & Nemotron 3 Ultra; đồng thuận Lớp 1 Gemini Web + Qwen Web; kết luận Lớp 2 Nemotron 3.5 Super):
+- **`v1.2` (`2026-12-10` — Chờ Chủ dự án ký xác nhận tại §10.1):** Hoàn tất **Batch B2** và chuyển trạng thái đặc tả sang **`IMPLEMENTED`**:
+  - **11 tệp UI (parity WPF ↔ Avalonia, `0` tệp Core, `0` tệp Android):**
+    - **WPF (`7` tệp):** `SharedControls.xaml` (`Icon.DataBlocks`), `PlcLadderEditorControl.xaml` (`RbTabDataBlocks`, `DataBlockTableContainer`), `PlcLadderEditorControl.DataBlocks.cs` (master-detail, Instance DB read-only `BH-09`, cảnh báo `FindAbsoluteOffsetUsages`/`FindDataBlockUsages`/`FindFieldUsages` `BH-06`/`BH-07`, chỉnh tay `ByteOffset`/`BitOffset` khi Non-optimized & ẩn khi Optimized `BH-08`, Live Monitor 10 Hz `RefreshDbLiveValuesInPlace` `BH-12`, Undo/Redo dương không sinh bản ghi giả `BH-16`), `PlcDataBlockDialog.xaml/.xaml.cs`, `PlcLadderEditorControl.xaml.cs` (`OnThemeChanged`, `EnumerateDbMemberSuggestions` `R4`), `PlcLadderEditorControl.Tables.cs` (`[Code]` + `JumpToDiagnostic` `R3`).
+    - **Avalonia (`4` tệp):** `AppIcons.axaml` (`Icon.PlcDb`), `PlcLadderView.axaml` (`BtnTabDataBlocks`, `TabDataBlocksPanel`, `DbEditorOverlay`, `DbFieldEditorOverlay`, `DbConfirmOverlay`), `PlcLadderView.DataBlocks.cs` (parity đầy đủ `BH-04`..`BH-16`, Live Monitor 20 Hz `RefreshDbLiveValuesInPlace`, localization qua `LocalizationManager.Get("Str.Plc.TabDb"/"Str.Plc.Db*")`), `PlcLadderView.axaml.cs` (`ShowTab(3)`, `ApplySafeAreaInsets` đủ 4 cạnh, `OnThemeChanged`, `OnUndoClick`/`OnRedoClick`, `RenderDiagnostics` tap-to-jump mọi dòng `R3`, `BuildQuickTagAndConstChips` `R4`, giữ nguyên chuỗi cũ tại `:3253-3269` theo `DEV-09`).
+  - **Kiểm thử & Cổng nghiệm thu:** Bổ sung đúng **3 `[Fact]` parity tĩnh `S40..S42`** vào `WiringSim.Tests/PlcDataBlockEditorTests.cs` (đủ `16 [Fact]` cho `FEAT-002`); `dotnet build WiringSim.sln --no-restore -m:1 -v minimal` đạt **`0 Error / 0 C# Warning`** (+ 2 cảnh báo đóng gói Android `XA0141` của `SkiaSharp.NativeAssets.Android 2.88.9`); `dotnet test` đạt **`138/138 Passed`** (`0 Failed`, `0 Skipped`); **`S30 TotalAlloc = 0 B (0,000 B/scan) | 0,0157 ms/scan`**. Đã nâng mốc nền ratchet tại `specs/00_PROJECT_INVARIANTS.md` lên **`v1.3` (`138/138`)**.
+- **`v1.1` (`2026-12-08` — Đã được Chủ dự án ký xác nhận ngày `2026-12-10` tại §10.1):** Bản vá `B1-Fix` theo kết quả 2 lượt audit độc lập Batch B1 (Lớp 3: Qwen 3.6-35B-A3B & Nemotron 3 Ultra; đồng thuận Lớp 1 Gemini Web + Qwen Web; kết luận Lớp 2 Nemotron 3.5 Super):
   - **Chốt nhánh (a) cho `CollectUsedDbNumbers` (`PlcDataBlockEditorService.cs:104-109`):** Vòng lặp duyệt `program.DataBlocks` KHÔNG lọc `Kind` (thu đủ cả `Global` và `Instance` đúng theo `BH-02`). Kiểm chứng thực nghiệm bằng test mới `S46` chạy PASS ngay (`1/1 Passed`) trước khi chỉnh sửa mã nguồn Core → giữ nguyên `CollectUsedDbNumbers`, không áp dụng khuyến nghị lọc `Kind == Global` vì ngược `BH-02` và gây `E-DB-003`.
   - **Bổ sung guard cứng ở tầng Core khi `db.Kind == PlcDataBlockKind.Instance` trên đủ 8 hàm đột biến (`BH-09`, `S45`):** `RenameDataBlock` (`:489`, trả `0`), `RenumberDataBlock` (`:544`, trả `0`), `SetOptimizedMode` (`:593`, trả `false` — hàm thứ 8), `DeleteDataBlock` (`:610`, trả `false`), `AddField` (`:625`, ném `ArgumentException` theo đường thất bại sẵn có và giữ nguyên chữ ký `public static PlcDbField AddField(...)`), `RenameField` (`:659`, trả `0`), `UpdateField` (`:714`, trả `false`), `DeleteField` (`:764`, trả `false`). Guard trả sớm trước mọi validate/đột biến, không bump `MutationVersion`/`StructureVersion`/`_localMutationVersion`, không phát sinh lan truyền tham chiếu.
   - **Cập nhật Ma trận kiểm thử & Truy vết:** Đăng ký `S45` (`BH-09`), `S46` (`BH-02`) tại §5 và §7; cập nhật Baseline Projection sau merge từ `122 + 14 = 136` lên **`122 + 16 = 138` xUnit cases** (cổng B1-Fix đạt `135/135 Passed`, `0 Error / 0 C# Warning`, `S30 TotalAlloc = 0 B`). Giữ nguyên `Status: APPROVED` (Batch B2 chưa triển khai).
