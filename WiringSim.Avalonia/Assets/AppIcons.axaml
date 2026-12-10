@@ -47,6 +47,7 @@
     <StreamGeometry x:Key="Icon.Schematic">M2,12 H7 M17,12 H22 M7,12 L16,6 M7,10.5 A1.5,1.5 0 1 0 7,13.5 A1.5,1.5 0 1 0 7,10.5 M17,10.5 A1.5,1.5 0 1 0 17,13.5 A1.5,1.5 0 1 0 17,10.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.PlcLadder">M4,3 V21 M20,3 V21 M4,8 H9 M15,8 H20 M9,5.5 V10.5 M15,5.5 V10.5 M4,16 H9 M15,16 H20 M10,13.5 C8.5,15 8.5,17 10,18.5 M14,13.5 C15.5,15 15.5,17 14,18.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.PlcTags">M20.5,13.4 L13.4,20.5 A2,2 0 0 1 10.6,20.5 L3,13 V3 H13 L20.5,10.6 A2,2 0 0 1 20.5,13.4 Z M7.5,7.5 H7.51</StreamGeometry>
+    <StreamGeometry x:Key="Icon.PlcDb">M4,6 C4,4.3 7.6,3 12,3 C16.4,3 20,4.3 20,6 C20,7.7 16.4,9 12,9 C7.6,9 4,7.7 4,6 Z M4,6 L4,18 C4,19.7 7.6,21 12,21 C16.4,21 20,19.7 20,18 L20,6 M4,12 C4,13.7 7.6,15 12,15 C16.4,15 20,13.7 20,12</StreamGeometry>
     <StreamGeometry x:Key="Icon.PlcIo">M2,12 H6 L9,4 L15,20 L18,12 H22</StreamGeometry>
     <StreamGeometry x:Key="Icon.Compile">M8,7 L3,12 L8,17 M16,7 L21,12 L16,17 M14,4 L10,20</StreamGeometry>
     <StreamGeometry x:Key="Icon.Download">M12,3 V15 M7,10 L12,15 L17,10 M4,19 H20</StreamGeometry>

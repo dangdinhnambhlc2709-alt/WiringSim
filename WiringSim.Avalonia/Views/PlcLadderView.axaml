@@ -129,6 +129,12 @@
                             <TextBlock Text="PLC Tags" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="BtnTabDataBlocks" Classes="PlcBtn" Click="OnTabDataBlocksClick">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.PlcDb}" Width="15" Height="15" />
+                            <TextBlock x:Name="TxtTabDataBlocks" Text="Data Blocks" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="BtnTabIo" Classes="PlcBtn" Click="OnTabIoClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="16" Height="16" />
@@ -317,6 +323,55 @@
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
                     <StackPanel x:Name="TagsHost" Spacing="6" />
+                </ScrollViewer>
+            </Grid>
+
+            <!-- TAB 4: DATA BLOCKS (GLOBAL DB CRUD + INSTANCE DB READ-ONLY + LIVE MONITOR) -->
+            <Grid x:Name="TabDataBlocksPanel" IsVisible="False" RowDefinitions="Auto,Auto,*" Margin="12,10">
+                <!-- Thanh chọn DB & thao tác -->
+                <Border x:Name="DbToolbarCard" Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                    <StackPanel Spacing="8">
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button x:Name="BtnDbAdd" Classes="PlcBtn PlcBtnActive" Click="OnAddGlobalDbClick">
+                                    <TextBlock x:Name="TxtDbAddBtn" Text="+ Add DB" VerticalAlignment="Center" />
+                                </Button>
+                                <Button x:Name="BtnDbEdit" Classes="PlcBtn" Click="OnEditGlobalDbClick">
+                                    <TextBlock x:Name="TxtDbEditBtn" Text="DB Properties" VerticalAlignment="Center" />
+                                </Button>
+                                <Button x:Name="BtnDbAddField" Classes="PlcBtn PlcGreen" Click="OnAddDbFieldClick">
+                                    <TextBlock x:Name="TxtDbAddFieldBtn" Text="+ Add Field" VerticalAlignment="Center" />
+                                </Button>
+                                <Button x:Name="BtnDbDelete" Classes="PlcBtn PlcDanger" Click="OnDeleteGlobalDbClick">
+                                    <TextBlock x:Name="TxtDbDeleteBtn" Text="Delete DB" VerticalAlignment="Center" />
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="DbSelectorChipsHost" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+
+                <!-- Thanh thông tin DB đang chọn + Toggle Optimized / Read-Only Banner -->
+                <Border x:Name="DbSelectedInfoCard" Grid.Row="1" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="TxtDbSelectedTitle" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Border x:Name="DbSelectedBadge" Grid.Column="1" CornerRadius="5" Padding="7,2" Background="#0F766E" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtDbSelectedBadge" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                            </Border>
+                        </Grid>
+                        <CheckBox x:Name="ChkDbOptimized" FontSize="11.5" Foreground="#E2E8F0" Click="OnDbOptimizedToggleClick" />
+                        <Border x:Name="DbInstanceReadOnlyBanner" IsVisible="False" Background="#1E293B" BorderBrush="#D97706" BorderThickness="1" CornerRadius="6" Padding="8,5">
+                            <TextBlock x:Name="TxtDbInstanceReadOnlyNote" FontSize="11" Foreground="#FBBF24" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Danh sách card Fields -->
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+                    <StackPanel x:Name="DbFieldsHost" Spacing="6" />
                 </ScrollViewer>
             </Grid>
 
@@ -510,6 +565,171 @@
                                     <controls:AppIcon Data="{StaticResource Icon.Check}" Width="15" Height="15" />
                                     <TextBlock x:Name="TxtSaveNode" Text="Lưu" VerticalAlignment="Center" />
                                 </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Border>
+
+            <!-- MODAL TẠO / CHỈNH SỬA GLOBAL DATA BLOCK (AVALONIA TOUCH OVERLAY) -->
+            <Border x:Name="DbEditorOverlay"
+                    IsVisible="False"
+                    Background="#AA000000"
+                    Padding="16">
+                <Border x:Name="DbEditorOverlayCard"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="460"
+                        MinWidth="320"
+                        CornerRadius="14"
+                        Background="#111827"
+                        BorderBrush="#2DD4BF"
+                        BorderThickness="1.5"
+                        Padding="14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="TxtDbOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="#2DD4BF" />
+                                <TextBlock x:Name="TxtDbOverlaySubtitle" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseDbEditorOverlayClick">
+                                <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="9">
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbOverlayNameLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBox x:Name="TbDbEditName" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                </StackPanel>
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbOverlayNumberLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBox x:Name="TbDbEditNumber" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                </StackPanel>
+                                <CheckBox x:Name="ChkDbEditOptimized" IsChecked="True" FontSize="12" Foreground="#E2E8F0" />
+                                <TextBlock x:Name="TxtDbEditOptimizedHint" FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TxtDbOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="#F87171" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,10,0,0">
+                            <Button Grid.Column="1" Classes="PlcBtn" Click="OnCloseDbEditorOverlayClick">
+                                <TextBlock x:Name="TxtDbOverlayCancel" Text="Cancel" VerticalAlignment="Center" />
+                            </Button>
+                            <Button Grid.Column="2" Classes="PlcBtn PlcBtnActive" Click="OnSaveDbEditorOverlayClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Check}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TxtDbOverlaySave" Text="Save" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Border>
+
+            <!-- MODAL THÊM / SỬA TRƯỜNG DATA BLOCK (BAO GỒM CHỈNH TAY BYTEOFFSET / BITOFFSET KHI NON-OPTIMIZED) -->
+            <Border x:Name="DbFieldEditorOverlay"
+                    IsVisible="False"
+                    Background="#AA000000"
+                    Padding="16">
+                <Border x:Name="DbFieldEditorOverlayCard"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="480"
+                        MinWidth="320"
+                        MaxHeight="580"
+                        CornerRadius="14"
+                        Background="#111827"
+                        BorderBrush="#38BDF8"
+                        BorderThickness="1.5"
+                        Padding="14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                            <TextBlock x:Name="TxtDbFieldOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseDbFieldOverlayClick">
+                                <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="9">
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbFieldNameLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBox x:Name="TbDbFieldName" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                </StackPanel>
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbFieldTypeLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <ComboBox x:Name="CboDbFieldDataType" HorizontalAlignment="Stretch" SelectionChanged="OnDbFieldDataTypeChanged" />
+                                </StackPanel>
+
+                                <!-- Ô chỉnh tay ByteOffset (0..255) & BitOffset (0..7) — ẨN khi Optimized, HIỆN khi Non-optimized (BH-08) -->
+                                <StackPanel x:Name="DbFieldOffsetRow" IsVisible="False" Spacing="4">
+                                    <TextBlock x:Name="TxtDbFieldOffsetLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="8">
+                                        <TextBox x:Name="TbDbFieldByteOffset" Grid.Column="0" Watermark="Byte (0..255)" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                        <TextBlock x:Name="TxtDbFieldOffsetDot" Grid.Column="1" Text="." VerticalAlignment="Center" FontWeight="Bold" Foreground="#94A3B8" />
+                                        <TextBox x:Name="TbDbFieldBitOffset" Grid.Column="2" Watermark="Bit (0..7)" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbFieldInitLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBox x:Name="TbDbFieldInitialValue" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                                </StackPanel>
+                                <CheckBox x:Name="ChkDbFieldRetain" FontSize="12" Foreground="#E2E8F0" />
+                                <StackPanel Spacing="3">
+                                    <TextBlock x:Name="TxtDbFieldCommentLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBox x:Name="TbDbFieldComment" />
+                                </StackPanel>
+                                <TextBlock x:Name="TxtDbFieldOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="#F87171" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,10,0,0">
+                            <Button x:Name="BtnDbFieldOverlayDelete" Grid.Column="0" Classes="PlcBtn PlcDanger" Click="OnDeleteDbFieldFromOverlayClick">
+                                <TextBlock x:Name="TxtDbFieldOverlayDelete" Text="Delete" VerticalAlignment="Center" />
+                            </Button>
+                            <Button Grid.Column="2" Classes="PlcBtn" Click="OnCloseDbFieldOverlayClick">
+                                <TextBlock x:Name="TxtDbFieldOverlayCancel" Text="Cancel" VerticalAlignment="Center" />
+                            </Button>
+                            <Button Grid.Column="3" Classes="PlcBtn PlcBtnActive" Click="OnSaveDbFieldOverlayClick">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.Check}" Width="15" Height="15" />
+                                    <TextBlock x:Name="TxtDbFieldOverlaySave" Text="Save" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Border>
+
+            <!-- MODAL CẢNH BÁO XÁC NHẬN (BH-06 BẬT OPTIMIZED / BH-07 XÓA DB & FIELD ĐANG DÙNG) -->
+            <Border x:Name="DbConfirmOverlay"
+                    IsVisible="False"
+                    Background="#BB000000"
+                    Padding="16">
+                <Border HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="480"
+                        MinWidth="310"
+                        MaxHeight="480"
+                        CornerRadius="14"
+                        Background="#111827"
+                        BorderBrush="#F59E0B"
+                        BorderThickness="1.5"
+                        Padding="14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <TextBlock x:Name="TxtDbConfirmTitle" Grid.Row="0" FontSize="14" FontWeight="Bold" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="TxtDbConfirmBody" FontSize="11.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,12,0,0">
+                            <Button Grid.Column="1" Classes="PlcBtn" Click="OnDbConfirmCancelClick">
+                                <TextBlock x:Name="TxtDbConfirmCancel" Text="Cancel" VerticalAlignment="Center" />
+                            </Button>
+                            <Button Grid.Column="2" Classes="PlcBtn PlcDanger" Click="OnDbConfirmProceedClick">
+                                <TextBlock x:Name="TxtDbConfirmProceed" Text="Proceed" VerticalAlignment="Center" />
                             </Button>
                         </Grid>
                     </Grid>

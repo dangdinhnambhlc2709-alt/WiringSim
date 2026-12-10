@@ -176,6 +176,24 @@ public partial class PlcLadderView : UserControl
     {
         if (e.Key == Key.Escape)
         {
+            if (DbConfirmOverlay.IsVisible)
+            {
+                OnDbConfirmCancelClick(this, e);
+                e.Handled = true;
+                return;
+            }
+            if (DbFieldEditorOverlay.IsVisible)
+            {
+                OnCloseDbFieldOverlayClick(this, e);
+                e.Handled = true;
+                return;
+            }
+            if (DbEditorOverlay.IsVisible)
+            {
+                OnCloseDbEditorOverlayClick(this, e);
+                e.Handled = true;
+                return;
+            }
             if (_dragCloseSession is not null)
             {
                 CancelDragCloseSession();
@@ -263,6 +281,8 @@ public partial class PlcLadderView : UserControl
             RebuildNetworksUi();
         else if (_plc is not null && TabTagsPanel.IsVisible)
             RebuildTagsUi();
+        else if (_plc is not null && TabDataBlocksPanel.IsVisible)
+            RebuildDataBlocksUi();
     }
 
     private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
@@ -293,6 +313,10 @@ public partial class PlcLadderView : UserControl
         PlcHeaderBorder.Padding = new Thickness(10 + insets.Left, 6 + insets.Top, 10 + insets.Right, 6);
         BottomToolbarBorder.Padding = new Thickness(8 + insets.Left, 7, 8 + insets.Right, 7);
         PlcFooterBorder.Padding = new Thickness(12 + insets.Left, 5, 12 + insets.Right, 5 + insets.Bottom);
+        TabDataBlocksPanel.Margin = new Thickness(12 + insets.Left, 10 + insets.Top, 12 + insets.Right, 10 + insets.Bottom);
+        DbEditorOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
+        DbFieldEditorOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
+        DbConfirmOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
     }
 
     public void BindPlc(PlcControllerComponent plc)
@@ -315,11 +339,17 @@ public partial class PlcLadderView : UserControl
         TxtPlcHeader.Text = plc.DisplayName;
         NodeEditorOverlay.IsVisible = false;
         BlockPickerOverlay.IsVisible = false;
+        DbEditorOverlay.IsVisible = false;
+        DbFieldEditorOverlay.IsVisible = false;
+        DbConfirmOverlay.IsVisible = false;
         CloseBranchBanner.IsVisible = false;
+        _selectedDbNumber = null;
+        _selectedDbIsInstance = false;
 
         ShowTab(0);
         RebuildNetworksUi();
         RebuildTagsUi();
+        RebuildDataBlocksUi();
         RefreshLiveState();
         UpdateSelectionStatusBar();
     }
@@ -353,6 +383,8 @@ public partial class PlcLadderView : UserControl
 
         if (TabTagsPanel.IsVisible)
             RefreshTagsLiveValuesInPlace();
+        if (TabDataBlocksPanel.IsVisible)
+            RefreshDbLiveValuesInPlace();
     }
 
     // =========================================================================
@@ -386,6 +418,7 @@ public partial class PlcLadderView : UserControl
         NotifyModified();
         RebuildNetworksUi();
         RebuildTagsUi();
+        RebuildDataBlocksUi();
     }
 
     private void OnRedoClick(object? sender, RoutedEventArgs e)
@@ -398,6 +431,7 @@ public partial class PlcLadderView : UserControl
         NotifyModified();
         RebuildNetworksUi();
         RebuildTagsUi();
+        RebuildDataBlocksUi();
     }
 
     private void ResyncAfterModelReplace()
@@ -437,19 +471,23 @@ public partial class PlcLadderView : UserControl
     private void OnTabLadderClick(object? sender, RoutedEventArgs e) => ShowTab(0);
     private void OnTabTagsClick(object? sender, RoutedEventArgs e) => ShowTab(1);
     private void OnTabIoClick(object? sender, RoutedEventArgs e) => ShowTab(2);
+    private void OnTabDataBlocksClick(object? sender, RoutedEventArgs e) => ShowTab(3);
 
     private void ShowTab(int index)
     {
         TabLadderPanel.IsVisible = index == 0;
         TabTagsPanel.IsVisible = index == 1;
         TabIoPanel.IsVisible = index == 2;
+        TabDataBlocksPanel.IsVisible = index == 3;
 
         BtnTabLadder.Classes.Set("PlcBtnActive", index == 0);
         BtnTabTags.Classes.Set("PlcBtnActive", index == 1);
         BtnTabIo.Classes.Set("PlcBtnActive", index == 2);
+        BtnTabDataBlocks.Classes.Set("PlcBtnActive", index == 3);
 
         if (index == 0) RebuildNetworksUi();
         else if (index == 1) RebuildTagsUi();
+        else if (index == 3) RebuildDataBlocksUi();
         else RefreshLiveState();
     }
 
@@ -532,13 +570,26 @@ public partial class PlcLadderView : UserControl
 
         foreach (var d in res.Diagnostics)
         {
-            DiagnosticsHost.Children.Add(new TextBlock
+            var capturedDiag = d;
+            string codePrefix = string.IsNullOrWhiteSpace(d.Code) ? string.Empty : $"[{d.Code}] ";
+            string nwPart = d.NetworkNumber > 0 ? $" [NW {d.NetworkNumber}]" : string.Empty;
+            var diagBtn = new Button
             {
-                Text = $"{(d.IsError ? "[ERR]" : "[WARN]")} [NW {d.NetworkNumber}] {d.Message}",
-                FontSize = 11.5,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = ComponentRenderer.CreateSolid(d.IsError ? "#F87171" : "#FBBF24")
-            });
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(4, 4),
+                Content = new TextBlock
+                {
+                    Text = $"{(d.IsError ? "[ERR]" : "[WARN]")} {codePrefix}{nwPart.TrimStart()} {d.Message}".Replace("  ", " "),
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ComponentRenderer.CreateSolid(d.IsError ? "#F87171" : "#FBBF24")
+                }
+            };
+            diagBtn.Click += (_, _) => JumpToDiagnostic(capturedDiag);
+            DiagnosticsHost.Children.Add(diagBtn);
         }
     }
 
@@ -2905,6 +2956,20 @@ public partial class PlcLadderView : UserControl
             string disp = string.IsNullOrWhiteSpace(tag.Name) ? addr : $"\"{tag.Name}\" ({addr})";
             AddChipButton(QuickTagChipsHost, disp, "#1E293B", "#93C5FD", () => ApplyQuickPickerValue(addr));
         }
+        // R4 (BH-14): Gợi ý trường Global DB tập trung từ Core (EnumerateDbMemberSuggestions)
+        string? pinTypeHint = _activePickerPinKey switch
+        {
+            PlcPinNames.Pt or PlcPinNames.Et => "Time",
+            PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out => "Int",
+            "__OPERAND__" => null,
+            _ => "Bool"
+        };
+        foreach (var sug in PlcDataBlockEditorService.EnumerateDbMemberSuggestions(_plc.DraftProgram, pinTypeHint))
+        {
+            string operand = sug.SymbolicOperand;
+            AddChipButton(QuickTagChipsHost, $"{operand} ({sug.DataType})", "#134E4A", "#5EEAD4", () => ApplyQuickPickerValue(operand));
+        }
+
         // System & Clock Memory
         foreach (var sys in _plc.DraftProgram.GetSystemAndClockTags())
         {
@@ -3265,6 +3330,9 @@ public partial class PlcLadderView : UserControl
         TxtCancelNode.Text = isVi ? "Hủy" : "Cancel";
         TxtSaveNode.Text = isVi ? "Lưu" : "Save";
         TxtDiagTitle.Text = isVi ? "NHẬT KÝ BIÊN DỊCH (COMPILER DIAGNOSTICS)" : "COMPILER DIAGNOSTICS";
+        RefreshDbLocalizedTexts();
         ApplyThemeChrome();
+        if (_plc is not null && TabDataBlocksPanel.IsVisible)
+            RebuildDataBlocksUi();
     }
 }
