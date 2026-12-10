@@ -128,6 +128,15 @@
                                              Margin="0,0,2,0">
                                     <Path Data="{StaticResource Icon.Tags}" Style="{StaticResource ToolbarIconPathStyle}" />
                                 </RadioButton>
+                                <RadioButton x:Name="RbTabDataBlocks"
+                                             GroupName="PlcEditorTabs"
+                                             Style="{StaticResource IconModeRadioStyle}"
+                                             Tag="#0F766E"
+                                             Checked="OnTabChanged"
+                                             ToolTip="{DynamicResource Str.Plc.TabDb}"
+                                             Margin="0,0,2,0">
+                                    <Path Data="{StaticResource Icon.DataBlocks}" Style="{StaticResource ToolbarIconPathStyle}" />
+                                </RadioButton>
                                 <RadioButton x:Name="RbTabWatch"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
@@ -510,6 +519,192 @@
                                   Padding="10">
                         <StackPanel x:Name="TagRowsStack" MinWidth="820" />
                     </ScrollViewer>
+                </Grid>
+
+                <!-- TAB 2B: DATA BLOCKS EDITOR (MASTER-DETAIL GLOBAL DB + INSTANCE DB READ-ONLY) -->
+                <Grid x:Name="DataBlockTableContainer" Visibility="Collapsed" Background="{DynamicResource AppBgBrush}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="252" MinWidth="200" />
+                        <ColumnDefinition Width="1" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- CỘT TRÁI: DANH SÁCH DATA BLOCKS (GLOBAL DB & INSTANCE DB CHỈ ĐỌC) -->
+                    <Grid Grid.Column="0" Background="{DynamicResource SurfaceBgBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0"
+                                Background="{DynamicResource SubtleSurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="8,6">
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="BtnAddGlobalDb"
+                                        DockPanel.Dock="Right"
+                                        Style="{StaticResource ToolbarButtonStyle}"
+                                        BorderBrush="#0F766E"
+                                        Padding="8,3"
+                                        FontSize="11"
+                                        FontWeight="SemiBold"
+                                        Content="{DynamicResource Str.Plc.DbAdd}"
+                                        Click="OnAddGlobalDbClick" />
+                                <TextBlock Text="{DynamicResource Str.Plc.TabDb}"
+                                           FontSize="11.5"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Border>
+                        <ScrollViewer Grid.Row="1"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Padding="6">
+                            <StackPanel x:Name="DbListStack" />
+                        </ScrollViewer>
+                    </Grid>
+
+                    <Border Grid.Column="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                    <!-- CỘT PHẢI: THUỘC TÍNH DB & BẢNG FIELDS CHỈNH INLINE -->
+                    <Grid Grid.Column="2" Background="{DynamicResource AppBgBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Thanh thuộc tính & thao tác DB đang chọn -->
+                        <Border x:Name="DbDetailHeaderBorder"
+                                Grid.Row="0"
+                                Background="{DynamicResource SubtleSurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="10,7">
+                            <StackPanel>
+                                <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="BtnEditGlobalDb"
+                                                Style="{StaticResource ToolbarButtonStyle}"
+                                                Padding="8,3"
+                                                Margin="0,0,6,0"
+                                                Content="{DynamicResource Str.Plc.DbEdit}"
+                                                Click="OnEditGlobalDbClick" />
+                                        <Button x:Name="BtnAddDbField"
+                                                Style="{StaticResource ToolbarButtonStyle}"
+                                                BorderBrush="#0F766E"
+                                                Padding="8,3"
+                                                Margin="0,0,6,0"
+                                                Content="{DynamicResource Str.Plc.DbAddField}"
+                                                Click="OnAddDbFieldClick" />
+                                        <Button x:Name="BtnDeleteGlobalDb"
+                                                Style="{StaticResource DangerToolbarButtonStyle}"
+                                                Padding="8,3"
+                                                Content="{DynamicResource Str.Plc.DbDelete}"
+                                                Click="OnDeleteGlobalDbClick" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="TxtDbSelectedTitle"
+                                                   FontSize="12.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0" />
+                                        <Border x:Name="DbSelectedBadge"
+                                                CornerRadius="4"
+                                                Padding="6,2"
+                                                Background="#0F766E"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtDbSelectedBadge"
+                                                       FontSize="10"
+                                                       FontWeight="Bold"
+                                                       Foreground="White" />
+                                        </Border>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Thanh thuộc tính chỉnh nhanh cho Global DB -->
+                                <WrapPanel x:Name="DbGlobalPropsBar" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource Str.Plc.DbLabelName}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,5,0" />
+                                    <TextBox x:Name="TbSelectedDbName"
+                                             Width="165"
+                                             Padding="5,2"
+                                             Margin="0,0,10,0"
+                                             FontSize="11.2"
+                                             FontFamily="Consolas"
+                                             Background="{DynamicResource InputBgBrush}"
+                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                             LostFocus="OnSelectedDbNameCommit"
+                                             KeyDown="OnSelectedDbHeaderKeyDown" />
+                                    <TextBlock Text="{DynamicResource Str.Plc.DbLabelNumber}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,5,0" />
+                                    <TextBox x:Name="TbSelectedDbNumber"
+                                             Width="56"
+                                             Padding="5,2"
+                                             Margin="0,0,12,0"
+                                             FontSize="11.2"
+                                             FontFamily="Consolas"
+                                             TextAlignment="Right"
+                                             Background="{DynamicResource InputBgBrush}"
+                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                             LostFocus="OnSelectedDbNumberCommit"
+                                             KeyDown="OnSelectedDbHeaderKeyDown" />
+                                    <CheckBox x:Name="ChkSelectedDbOptimized"
+                                              VerticalAlignment="Center"
+                                              FontSize="11.2"
+                                              FontWeight="SemiBold"
+                                              Foreground="{DynamicResource TextPrimaryBrush}"
+                                              Content="{DynamicResource Str.Plc.DbToggleOptimized}"
+                                              ToolTip="{DynamicResource Str.Plc.DbOptimizedHint}"
+                                              Click="OnSelectedDbOptimizedClick" />
+                                </WrapPanel>
+
+                                <!-- Ghi chú chỉ đọc khi chọn Instance DB -->
+                                <Border x:Name="DbInstanceReadOnlyBanner"
+                                        Visibility="Collapsed"
+                                        Background="{DynamicResource SurfaceBgBrush}"
+                                        BorderBrush="#D97706"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="8,5"
+                                        Margin="0,4,0,0">
+                                    <TextBlock Text="{DynamicResource Str.Plc.DbInstanceReadOnlyNote}"
+                                               FontSize="11"
+                                               Foreground="#D97706"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Thông báo lỗi xác thực tức thời -->
+                        <TextBlock x:Name="TxtDbInlineError"
+                                   Grid.Row="1"
+                                   Visibility="Collapsed"
+                                   Margin="10,6,10,0"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="#EF4444"
+                                   TextWrapping="Wrap" />
+
+                        <!-- Bảng Fields -->
+                        <ScrollViewer Grid.Row="2"
+                                      HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Padding="10">
+                            <StackPanel x:Name="DbFieldsRowsStack" MinWidth="780" />
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
 
                 <!-- TAB 3: WATCH TABLE (BẢNG THEO DÕI & ÉP GIÁ TRỊ TRỰC TUYẾN) -->

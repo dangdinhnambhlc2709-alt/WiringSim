@@ -1313,9 +1313,10 @@ public partial class PlcLadderEditorControl
             DiagnosticsScroller.Visibility = Visibility.Visible;
             foreach (var diag in res.Diagnostics)
             {
+                string codePrefix = string.IsNullOrWhiteSpace(diag.Code) ? string.Empty : $"[{diag.Code}] ";
                 var dBtn = new Button
                 {
-                    Content = (diag.IsError ? "🔴 " : "🟡 ") + diag.Message,
+                    Content = (diag.IsError ? "🔴 " : "🟡 ") + codePrefix + diag.Message,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
@@ -1342,6 +1343,16 @@ public partial class PlcLadderEditorControl
     private void JumpToDiagnostic(PlcDiagnostic diag)
     {
         if (_plc is null) return;
+
+        bool isDbCode = !string.IsNullOrWhiteSpace(diag.Code) &&
+                        diag.Code.StartsWith("E-DB-", StringComparison.OrdinalIgnoreCase);
+
+        // R3 (BH-13): Lỗi E-DB-* không gắn Network (VD: E-DB-003 trùng %DBn) nhảy thẳng sang tab Data Blocks
+        if (isDbCode && diag.NetworkNumber <= 0)
+        {
+            SelectDataBlockFromDiagnostic(diag);
+            return;
+        }
 
         // Nếu có NodeId, tự động tìm đúng khối (OB1 hoặc OB100 / FC / FB) chứa phần tử lỗi
         if (!string.IsNullOrEmpty(diag.NodeId))
@@ -1415,7 +1426,11 @@ public partial class PlcLadderEditorControl
 
         var nets = GetActiveNetworks();
         if (diag.NetworkNumber <= 0 || diag.NetworkNumber > nets.Count)
+        {
+            if (isDbCode || (!string.IsNullOrWhiteSpace(diag.Message) && DiagDbNumberRegex.IsMatch(diag.Message)))
+                SelectDataBlockFromDiagnostic(diag);
             return;
+        }
 
         RbTabLadder.IsChecked = true;
         _selectedNetworkIndex = diag.NetworkNumber - 1;

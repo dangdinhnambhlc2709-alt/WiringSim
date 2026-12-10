@@ -186,7 +186,9 @@ public partial class PlcLadderEditorControl : UserControl
         RefreshAllViews();
     }
 
-    private void OnEditorThemeChanged()
+    private void OnEditorThemeChanged() => OnThemeChanged();
+
+    private void OnThemeChanged()
     {
         UpdatePlcThemeButtonLabel();
         RefreshAllViews();
@@ -209,6 +211,9 @@ public partial class PlcLadderEditorControl : UserControl
         _selectedTag = null;
         _selectedWatch = null;
         _selectedForceEntry = null;
+        _selectedDbNumber = null;
+        _selectedDbIsInstance = false;
+        _dbFieldLiveTextBlocks.Clear();
         _lastRenderedDiagCount = -1;
         CancelInlineEdit(rerender: false);
         CloseAllPopups();
@@ -273,6 +278,10 @@ public partial class PlcLadderEditorControl : UserControl
         {
             if (!IsKeyboardFocusWithinTagInputs())
                 RefreshTagLiveValuesInPlace();
+        }
+        else if (RbTabDataBlocks.IsChecked == true)
+        {
+            RefreshDbLiveValuesInPlace();
         }
         else if (RbTabWatch.IsChecked == true)
         {
@@ -384,6 +393,7 @@ public partial class PlcLadderEditorControl : UserControl
         TxtNoPlcPlaceholder.Visibility = hasPlc ? Visibility.Collapsed : Visibility.Visible;
         LadderWorkspaceGrid.Visibility = hasPlc && RbTabLadder.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         TagTableContainer.Visibility = hasPlc && RbTabTags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        DataBlockTableContainer.Visibility = hasPlc && RbTabDataBlocks.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         WatchTableContainer.Visibility = hasPlc && RbTabWatch.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         ForceTableContainer.Visibility = hasPlc && RbTabForce.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsContainer.Visibility = hasPlc && RbTabDiag.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -407,6 +417,10 @@ public partial class PlcLadderEditorControl : UserControl
         else if (RbTabTags.IsChecked == true)
         {
             RenderTagTable();
+        }
+        else if (RbTabDataBlocks.IsChecked == true)
+        {
+            RenderDataBlockTab();
         }
         else if (RbTabWatch.IsChecked == true)
         {
@@ -3933,6 +3947,44 @@ public partial class PlcLadderEditorControl : UserControl
             else if (dot < 0 && !query.Equals(_autoExpandedTag.Name, StringComparison.OrdinalIgnoreCase))
                 memberFilter = query;
 
+            string? targetPinType = _autoTargetField switch
+            {
+                "Param1" or "Param2" => "Time",
+                _ => null
+            };
+            var globalSuggestions = !_autoExpandedIsSlice
+                ? PlcDataBlockEditorService.EnumerateDbMemberSuggestions(prog, targetPinType)
+                    .Where(s =>
+                        s.DbName.Equals(_autoExpandedTag.Name, StringComparison.OrdinalIgnoreCase) ||
+                        ($"%DB{s.DbNumber}").Equals(PlcProgramModel.NormalizeAddress(_autoExpandedTag.Address), StringComparison.OrdinalIgnoreCase))
+                    .Where(s => string.IsNullOrEmpty(memberFilter) ||
+                                s.FieldName.Contains(memberFilter, StringComparison.OrdinalIgnoreCase) ||
+                                s.DataType.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
+                    .ToList()
+                : new List<PlcDbMemberSuggestion>();
+
+            if (globalSuggestions.Count > 0)
+            {
+                foreach (var sug in globalSuggestions)
+                {
+                    string pickMember = sug.SymbolicOperand;
+                    string cleanLabel = $"{sug.DbName}.{sug.FieldName}";
+                    string absMember = $"%DB{sug.DbNumber}.{sug.FieldName}";
+                    Action selectAction = () => ApplyAutocompleteSelection(pickMember, cleanLabel);
+                    _autoRowActions.Add(selectAction);
+
+                    AutoResultsStack.Children.Add(CreateAutocompleteRow(
+                        iconText: "DB",
+                        iconBgHex: "#0F766E",
+                        displayName: $".{sug.FieldName}",
+                        dataType: sug.DataType,
+                        absAddr: absMember,
+                        onClick: selectAction,
+                        onExpandDb: null));
+                }
+                return;
+            }
+
             var members = (_autoExpandedIsSlice
                 ? PlcAddressHelper.GetSliceMembers(_autoExpandedTag.DataType)
                 : PlcAddressHelper.GetDbMembers(_autoExpandedTag.DataType))
@@ -4068,7 +4120,34 @@ public partial class PlcLadderEditorControl : UserControl
                 isExpandOnly: isExpandOnly));
         }
 
-        if (filtered.Count == 0) AddAutocompleteEmptyRow();
+        // 1D. Gợi ý trường Global DB tập trung từ Core (R4: EnumerateDbMemberSuggestions)
+        var dbMemberSuggestions = PlcDataBlockEditorService.EnumerateDbMemberSuggestions(prog, pinType: null)
+            .Where(s =>
+                string.IsNullOrEmpty(query) ||
+                s.SymbolicOperand.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                s.DbName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                s.FieldName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                s.DataType.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        foreach (var sug in dbMemberSuggestions)
+        {
+            string pickOperand = sug.SymbolicOperand;
+            string cleanLabel = $"{sug.DbName}.{sug.FieldName}";
+            Action pickAction = () => ApplyAutocompleteSelection(pickOperand, cleanLabel);
+            _autoRowActions.Add(pickAction);
+
+            AutoResultsStack.Children.Add(CreateAutocompleteRow(
+                iconText: "DB",
+                iconBgHex: "#0F766E",
+                displayName: pickOperand,
+                dataType: sug.DataType,
+                absAddr: $"DB{sug.DbNumber}.{sug.FieldName}",
+                onClick: pickAction,
+                onExpandDb: null));
+        }
+
+        if (filtered.Count == 0 && dbMemberSuggestions.Count == 0) AddAutocompleteEmptyRow();
     }
 
     private UIElement CreateAutocompleteRow(
