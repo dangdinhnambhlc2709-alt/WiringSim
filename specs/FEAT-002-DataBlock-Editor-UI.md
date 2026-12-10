@@ -366,7 +366,7 @@ Kế thừa đầy đủ `DEV-01`..`DEV-08` đã phê duyệt trong [FEAT-001-S7
 | `[VERIFY-08]` (`V-h`) | `A (Đã chốt)` | Chủ dự án | 2026-12-06 | **`R4`:** Tập trung gợi ý tại `Core EnumerateDbMemberSuggestions(program, pinType)` + cập nhật `GetAllDataBlocks()` phủ `DataBlocks` |
 | `[VERIFY-09]` (`V-i`) | `A (Đã chốt)` | Chủ dự án | 2026-12-06 | Avalonia DB Editor dùng chung `LocalizationManager.Get("Str.Plc.Db*")` với WPF; chuỗi cũ ghi nhận tại `DEV-09` |
 | `[VERIFY-10]` (`V-j`) | `A (Đã chốt)` | Chủ dự án | 2026-12-06 | Cột `Monitor Value` Live cập nhật tại chỗ không rebuild Visual Tree (10 Hz WPF / 20 Hz Avalonia) |
-| `v1.1` *(B1-Fix)* | `Chờ Chủ dự án ký xác nhận v1.1` | *(Chờ ký)* | *(Chờ ký)* | Guard tầng Core trên 8 hàm đột biến cho Instance DB (`BH-09`, `S45`), xác nhận thực nghiệm nhánh (a) chống trùng `%DBn` (`BH-02`, `S46`), nâng projection `122 + 16 = 138` |
+| `v1.1` *(B1-Fix)* | Da xac nhan v1.1 - Chu du an (2026-12-10); Lop 4 dong thuan: Gemini Web (2026-12-09), Qwen Web (2026-12-10) | Chu du an | 2026-12-10 | Guard tầng Core trên 8 hàm đột biến cho Instance DB (`BH-09`, `S45`), xác nhận thực nghiệm nhánh (a) chống trùng `%DBn` (`BH-02`, `S46`), nâng projection `122 + 16 = 138` |
 
 ### 10.2. Cổng kiểm duyệt bắt buộc trước khi lập trình (`G1..G4`)
 
