@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using WiringSim.Models;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
@@ -472,5 +474,481 @@ public class PlcBranchAndLayoutTests
         }
 
         return false;
+    }
+
+    [Fact]
+    public void S47_UiParity_WpfAndAvalonia_DragCloseFlowAndZeroRebuildHotPath()
+    {
+        string root = FindSolutionRoot();
+        string wpfPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.GraphCanvas.cs");
+        string avaloniaPath = Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs");
+
+        Assert.True(File.Exists(wpfPath), $"WPF GraphCanvas file not found: {wpfPath}");
+        Assert.True(File.Exists(avaloniaPath), $"Avalonia PlcLadderView file not found: {avaloniaPath}");
+
+        string wpfCode = StripCommentsAndStrings(File.ReadAllText(wpfPath));
+        string avaloniaCode = StripCommentsAndStrings(File.ReadAllText(avaloniaPath));
+
+        string[] requiredSharedTokens =
+        [
+            "List<CloseTarget> _dragCloseTargets",
+            "SimPoint[] _dragPreviewPoints4",
+            "AttachDragCloseBehavior",
+            "BeginActiveDragCloseSession",
+            "UpdateDragClosePreview",
+            "TryFindDragCloseCandidate",
+            "CancelDragCloseSession",
+            "LadderBranchCloseService.CollectTargets(",
+            "LadderBranchCloseService.Validate(",
+            "LadderBranchCloseService.BuildPreviewPoints(",
+            "LadderBranchCloseService.ApplyClose("
+        ];
+
+        foreach (string token in requiredSharedTokens)
+        {
+            Assert.Contains(token, wpfCode);
+            Assert.Contains(token, avaloniaCode);
+        }
+
+        string wpfUpdateBody = ExtractMethodBody(wpfCode, "private void UpdateDragClosePreview(");
+        Assert.Contains("LadderBranchCloseService.BuildPreviewPoints(", wpfUpdateBody);
+        Assert.DoesNotContain("LadderBranchCloseService.CollectTargets(", wpfUpdateBody);
+        Assert.DoesNotContain("RenderNetworks(", wpfUpdateBody);
+
+        string avaloniaUpdateBody = ExtractMethodBody(avaloniaCode, "private void UpdateDragClosePreview(");
+        Assert.Contains("LadderBranchCloseService.BuildPreviewPoints(", avaloniaUpdateBody);
+        Assert.DoesNotContain("LadderBranchCloseService.CollectTargets(", avaloniaUpdateBody);
+        Assert.DoesNotContain("RebuildNetworksUi(", avaloniaUpdateBody);
+
+        string wpfBeginBody = ExtractMethodBody(wpfCode, "private void BeginActiveDragCloseSession(");
+        Assert.Contains("LadderBranchCloseService.CollectTargets(", wpfBeginBody);
+
+        string avaloniaBeginBody = ExtractMethodBody(avaloniaCode, "private void BeginActiveDragCloseSession(");
+        Assert.Contains("LadderBranchCloseService.CollectTargets(", avaloniaBeginBody);
+    }
+
+    [Fact]
+    public void S48_UiParity_WpfAndAvalonia_StubRenderingLifecycleAndOpenBranchLocalization()
+    {
+        string root = FindSolutionRoot();
+        string wpfPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.GraphCanvas.cs");
+        string avaloniaPath = Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs");
+        string viPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.vi.json");
+        string enPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.en.json");
+
+        string wpfRaw = File.ReadAllText(wpfPath);
+        string avaloniaRaw = File.ReadAllText(avaloniaPath);
+        string wpfCode = StripCommentsAndStrings(wpfRaw);
+        string avaloniaCode = StripCommentsAndStrings(avaloniaRaw);
+
+        // WPF Stub UI & Property Bar guard
+        Assert.Contains("RenderStubOnCanvas(", wpfCode);
+        Assert.Contains("CreateCloseBranchArrowVisual(", wpfCode);
+        Assert.Contains("BuildStubContextMenu(", wpfCode);
+        Assert.Contains("UpdatePropertyBarForGraphNode(", wpfCode);
+        string wpfPropBody = ExtractMethodBody(wpfCode, "private void UpdatePropertyBarForGraphNode()");
+        Assert.Contains("OpenBranchStub", wpfPropBody);
+
+        // Avalonia Stub UI & Node Editor guard
+        Assert.Contains("RenderStubNode(", avaloniaCode);
+        Assert.Contains("CreateCloseBranchArrowVisual(", avaloniaCode);
+        Assert.Contains("UpdateSelectionStatusBar(", avaloniaCode);
+        Assert.Contains("OpenGraphNodeEditor(", avaloniaCode);
+        string avaloniaEditorBody = ExtractMethodBody(avaloniaCode, "private void OpenGraphNodeEditor(");
+        Assert.Contains("OpenBranchStub", avaloniaEditorBody);
+
+        // Glyph » và đủ 4 API nhánh rỗng trên cả 2 nền tảng
+        Assert.Contains("»", wpfRaw);
+        Assert.Contains("»", avaloniaRaw);
+
+        string[] requiredBranchApis =
+        [
+            "OpenEmptyBranchAfterPin(",
+            "OpenEmptyBranchFromSourceOf(",
+            "InsertNodeBeforeStub(",
+            "RemoveEmptyStub("
+        ];
+        foreach (string api in requiredBranchApis)
+        {
+            Assert.Contains(api, wpfCode);
+            Assert.Contains(api, avaloniaCode);
+        }
+
+        // Đồng bộ hóa Localization Str.Plc.OpenBranch (U+00BB) & bảo toàn 3 khóa Branch bất biến
+        string viRaw = File.ReadAllText(viPath);
+        string enRaw = File.ReadAllText(enPath);
+        Assert.DoesNotContain("Mở nhánh //", viRaw);
+        Assert.DoesNotContain("Open Branch //", viRaw);
+        Assert.DoesNotContain("Mở nhánh //", enRaw);
+        Assert.DoesNotContain("Open Branch //", enRaw);
+
+        using var viDoc = JsonDocument.Parse(viRaw);
+        using var enDoc = JsonDocument.Parse(enRaw);
+        var viRoot = viDoc.RootElement;
+        var enRoot = enDoc.RootElement;
+
+        string? viOpenBranch = viRoot.GetProperty("Str.Plc.OpenBranch").GetString();
+        string? enOpenBranch = enRoot.GetProperty("Str.Plc.OpenBranch").GetString();
+        Assert.Equal("Mở nhánh »", viOpenBranch);
+        Assert.Equal("Open Branch »", enOpenBranch);
+        Assert.DoesNotContain("//", viOpenBranch!);
+        Assert.DoesNotContain("//", enOpenBranch!);
+
+        string[] invariantBranchKeys =
+        [
+            "Str.Plc.CloseBranch",
+            "Str.Plc.ErrOpenBranchNoOutput",
+            "Str.Plc.ErrEmptyParallel"
+        ];
+        foreach (string key in invariantBranchKeys)
+        {
+            Assert.True(viRoot.TryGetProperty(key, out var viVal) && !string.IsNullOrWhiteSpace(viVal.GetString()),
+                $"Missing or empty VI key: {key}");
+            Assert.True(enRoot.TryGetProperty(key, out var enVal) && !string.IsNullOrWhiteSpace(enVal.GetString()),
+                $"Missing or empty EN key: {key}");
+        }
+
+        var meta = PlcInstructionCatalog.Get(LadderElementKind.OpenBranchStub);
+        Assert.NotNull(meta);
+        Assert.Equal("»", meta!.Symbol);
+        Assert.Equal("Str.Plc.OpenBranch", meta.DescKey);
+    }
+
+    [Fact]
+    public void S49_DragCloseHotPath_ZeroGcAllocationAcross1000FramesAndBufferReuse()
+    {
+        var prog = new PlcProgramModel();
+        var nw = new LadderNetwork();
+        prog.Networks.Add(nw);
+
+        var c1 = LadderGraphEditorService.AddSeriesNode(nw, prog, LadderElementKind.ContactNO);
+        c1.Operand = "%I0.0";
+        var c2 = LadderGraphEditorService.AddSeriesNode(nw, prog, LadderElementKind.ContactNO, c1.Id);
+        c2.Operand = "%I0.1";
+        var q = LadderGraphEditorService.AddSeriesNode(nw, prog, LadderElementKind.CoilOut, c2.Id);
+        q.Operand = "%Q0.0";
+
+        var stub = LadderGraphEditorService.OpenEmptyBranchFromSourceOf(nw, c1.Id, null);
+        var cPar = LadderGraphEditorService.CreateNode(prog, LadderElementKind.ContactNO);
+        cPar.Operand = "%I0.2";
+        LadderGraphEditorService.InsertNodeBeforeStub(nw, stub.Id, cPar);
+
+        var graph = nw.ResolveEffectiveGraph();
+        var layout = LadderGraphLayoutEngine.ComputeLayout(graph, 900.0);
+        var stubOutPin = layout.NodeMap[stub.Id].FindPin(PlcPinNames.Out);
+        Assert.NotNull(stubOutPin);
+        var anchor = new SimPoint(stubOutPin!.AnchorX, stubOutPin.AnchorY);
+
+        var targetBuffer = new List<CloseTarget>(32);
+        var preview4 = new SimPoint[4];
+
+        // 1. Pha Drag-Start: CollectTargets tái sử dụng buffer List<CloseTarget> không tăng Capacity
+        LadderBranchCloseService.CollectTargets(graph, layout, stub.Id, PlcPinNames.Out, targetBuffer);
+        Assert.True(targetBuffer.Count >= 3);
+        Assert.Contains(targetBuffer, t => t.Kind == CloseTargetKind.InputPin);
+        Assert.Contains(targetBuffer, t => t.Kind == CloseTargetKind.AfterOutputPin);
+        Assert.Contains(targetBuffer, t => t.Kind == CloseTargetKind.WireSplit);
+
+        int countAfterFirst = targetBuffer.Count;
+        int capAfterFirst = targetBuffer.Capacity;
+        LadderBranchCloseService.CollectTargets(graph, layout, stub.Id, PlcPinNames.Out, targetBuffer);
+        Assert.Equal(capAfterFirst, targetBuffer.Capacity);
+        Assert.Equal(countAfterFirst, targetBuffer.Count);
+
+        // 2. Warm-up 100 khung hình (cùng thân vòng đo, không LINQ/lambda/Assert)
+        double warmupChecksum = 0;
+        for (int f = 0; f < 100; f++)
+        {
+            var cursor = new SimPoint(100.0 + (f % 250), 80.0 + ((f * 3) % 160));
+            double bestD2 = double.MaxValue;
+            SimPoint bestAnchor = default;
+            for (int i = 0; i < targetBuffer.Count; i++)
+            {
+                var t = targetBuffer[i];
+                double dx = cursor.X - t.AnchorPoint.X;
+                double dy = cursor.Y - t.AnchorPoint.Y;
+                double d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    bestAnchor = t.AnchorPoint;
+                }
+            }
+
+            SimPoint endPt = bestD2 <= 144.0 ? bestAnchor : cursor;
+            LadderBranchCloseService.BuildPreviewPoints(anchor, endPt, preview4);
+            warmupChecksum += preview4[1].X + preview4[2].Y;
+        }
+        Assert.True(double.IsFinite(warmupChecksum));
+
+        // 3. Vùng đo thực nghiệm Zero-GC 1.000 khung hình (tuyệt đối không Assert/interpolation/lambda bên trong)
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        double checksum = 0;
+        for (int f = 0; f < 1000; f++)
+        {
+            var cursor = new SimPoint(100.0 + (f % 250), 80.0 + ((f * 3) % 160));
+            double bestD2 = double.MaxValue;
+            SimPoint bestAnchor = default;
+            for (int i = 0; i < targetBuffer.Count; i++)
+            {
+                var t = targetBuffer[i];
+                double dx = cursor.X - t.AnchorPoint.X;
+                double dy = cursor.Y - t.AnchorPoint.Y;
+                double d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    bestAnchor = t.AnchorPoint;
+                }
+            }
+
+            SimPoint endPt = bestD2 <= 144.0 ? bestAnchor : cursor;
+            LadderBranchCloseService.BuildPreviewPoints(anchor, endPt, preview4);
+            checksum += preview4[1].X + preview4[2].Y;
+        }
+        long totalAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+
+        Assert.Equal(0L, totalAlloc);
+        Assert.True(double.IsFinite(checksum));
+        Assert.Equal(anchor.X, preview4[0].X);
+        Assert.Equal(anchor.Y, preview4[0].Y);
+        Assert.Equal(anchor.Y, preview4[1].Y);
+        Assert.Equal(preview4[2].X, preview4[1].X);
+        Assert.Equal(preview4[3].Y, preview4[2].Y);
+    }
+
+    private static string FindSolutionRoot()
+    {
+        string? startDir = AppContext.BaseDirectory;
+        if (string.IsNullOrWhiteSpace(startDir))
+            startDir = Path.GetDirectoryName(typeof(PlcBranchAndLayoutTests).Assembly.Location);
+
+        var dir = startDir is not null ? new DirectoryInfo(startDir) : null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WiringSim.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate WiringSim.sln from test assembly directory.");
+    }
+
+    private static string ExtractMethodBody(string strippedCode, string methodSignaturePrefix)
+    {
+        int sigIdx = strippedCode.IndexOf(methodSignaturePrefix, StringComparison.Ordinal);
+        Assert.True(sigIdx >= 0, $"Method signature not found: {methodSignaturePrefix}");
+
+        int openBrace = strippedCode.IndexOf('{', sigIdx);
+        Assert.True(openBrace >= 0, $"Opening brace not found for method: {methodSignaturePrefix}");
+
+        int depth = 0;
+        for (int i = openBrace; i < strippedCode.Length; i++)
+        {
+            char c = strippedCode[i];
+            if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return strippedCode.Substring(openBrace, i - openBrace + 1);
+            }
+        }
+
+        throw new InvalidOperationException($"Unbalanced braces while extracting method: {methodSignaturePrefix}");
+    }
+
+    private static string StripCommentsAndStrings(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        int i = 0;
+        ScanCSharpCode(source, ref i, sb, stopOnClosingBrace: false);
+        return sb.ToString();
+    }
+
+    private static void ScanCSharpCode(string src, ref int i, StringBuilder sb, bool stopOnClosingBrace)
+    {
+        int nestedBraces = 0;
+        while (i < src.Length)
+        {
+            char c = src[i];
+
+            if (stopOnClosingBrace)
+            {
+                if (c == '{')
+                {
+                    nestedBraces++;
+                    sb.Append(c);
+                    i++;
+                    continue;
+                }
+                if (c == '}')
+                {
+                    if (nestedBraces == 0)
+                    {
+                        i++;
+                        return;
+                    }
+                    nestedBraces--;
+                    sb.Append(c);
+                    i++;
+                    continue;
+                }
+            }
+
+            // Single-line comment //
+            if (c == '/' && i + 1 < src.Length && src[i + 1] == '/')
+            {
+                i += 2;
+                while (i < src.Length && src[i] != '\n')
+                    i++;
+                sb.Append(' ');
+                continue;
+            }
+
+            // Multi-line comment /* */
+            if (c == '/' && i + 1 < src.Length && src[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < src.Length && !(src[i] == '*' && src[i + 1] == '/'))
+                    i++;
+                i = Math.Min(src.Length, i + 2);
+                sb.Append(' ');
+                continue;
+            }
+
+            // Interpolated verbatim string $@"..." or @$"..."
+            if (((c == '$' && i + 2 < src.Length && src[i + 1] == '@' && src[i + 2] == '"') ||
+                 (c == '@' && i + 2 < src.Length && src[i + 1] == '$' && src[i + 2] == '"')))
+            {
+                i += 3;
+                sb.Append(' ');
+                SkipInterpolatedString(src, ref i, sb, isVerbatim: true);
+                continue;
+            }
+
+            // Interpolated regular string $"..."
+            if (c == '$' && i + 1 < src.Length && src[i + 1] == '"')
+            {
+                i += 2;
+                sb.Append(' ');
+                SkipInterpolatedString(src, ref i, sb, isVerbatim: false);
+                continue;
+            }
+
+            // Verbatim string @"..."
+            if (c == '@' && i + 1 < src.Length && src[i + 1] == '"')
+            {
+                i += 2;
+                sb.Append(' ');
+                while (i < src.Length)
+                {
+                    if (src[i] == '"')
+                    {
+                        if (i + 1 < src.Length && src[i + 1] == '"')
+                        {
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+
+            // Regular string "..."
+            if (c == '"')
+            {
+                i++;
+                sb.Append(' ');
+                while (i < src.Length)
+                {
+                    if (src[i] == '\\')
+                    {
+                        i = Math.Min(src.Length, i + 2);
+                        continue;
+                    }
+                    if (src[i] == '"')
+                    {
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+
+            // Char literal '...'
+            if (c == '\'')
+            {
+                i++;
+                sb.Append(' ');
+                while (i < src.Length)
+                {
+                    if (src[i] == '\\')
+                    {
+                        i = Math.Min(src.Length, i + 2);
+                        continue;
+                    }
+                    if (src[i] == '\'')
+                    {
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+            i++;
+        }
+    }
+
+    private static void SkipInterpolatedString(string src, ref int i, StringBuilder sb, bool isVerbatim)
+    {
+        while (i < src.Length)
+        {
+            char c = src[i];
+            if (!isVerbatim && c == '\\')
+            {
+                i = Math.Min(src.Length, i + 2);
+                continue;
+            }
+            if (c == '"')
+            {
+                if (isVerbatim && i + 1 < src.Length && src[i + 1] == '"')
+                {
+                    i += 2;
+                    continue;
+                }
+                i++;
+                return;
+            }
+            if (c == '{')
+            {
+                if (i + 1 < src.Length && src[i + 1] == '{')
+                {
+                    i += 2;
+                    continue;
+                }
+                i++;
+                sb.Append(' ');
+                ScanCSharpCode(src, ref i, sb, stopOnClosingBrace: true);
+                sb.Append(' ');
+                continue;
+            }
+            if (c == '}' && i + 1 < src.Length && src[i + 1] == '}')
+            {
+                i += 2;
+                continue;
+            }
+            i++;
+        }
     }
 }

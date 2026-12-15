@@ -472,7 +472,7 @@
   "Str.Plc.DownloadTip": "Compile and download program into PLC memory",
   "Str.Plc.AddNetwork": "+ Network",
   "Str.Plc.DelNode": "Delete Node",
-  "Str.Plc.OpenBranch": "Open Branch //",
+  "Str.Plc.OpenBranch": "Open Branch »",
   "Str.Plc.CloseBranch": "Close Branch",
   "Str.Plc.OnlineMonitor": "ONLINE",
   "Str.Plc.NoPlcSelected": "No PLC selected on the canvas. Drag a PLC from the Library onto the workspace.",

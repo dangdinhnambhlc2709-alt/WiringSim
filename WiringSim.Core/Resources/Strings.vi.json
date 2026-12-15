@@ -472,7 +472,7 @@
   "Str.Plc.DownloadTip": "Biên dịch và nạp chương trình vào bộ nhớ PLC",
   "Str.Plc.AddNetwork": "+ Network",
   "Str.Plc.DelNode": "Xóa phần tử",
-  "Str.Plc.OpenBranch": "Mở nhánh //",
+  "Str.Plc.OpenBranch": "Mở nhánh »",
   "Str.Plc.CloseBranch": "Đóng nhánh",
   "Str.Plc.OnlineMonitor": "ONLINE",
   "Str.Plc.NoPlcSelected": "Chưa chọn khối PLC trên sơ đồ. Hãy kéo khối PLC từ Thư viện vào Canvas.",
