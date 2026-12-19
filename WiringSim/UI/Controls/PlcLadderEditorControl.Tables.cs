@@ -551,9 +551,9 @@ public partial class PlcLadderEditorControl
         addrDock.Children.Add(btnPicker);
 
         TextBox tbAddr = null!;
-        tbAddr = CreateEditableCell(tag.Address, v =>
+        void CommitTagAddress(string raw)
         {
-            string norm = PlcProgramModel.NormalizeAddress(v);
+            string norm = PlcProgramModel.NormalizeAddress(raw);
             if (norm != tag.Address)
             {
                 PushUndoSnapshot();
@@ -562,19 +562,8 @@ public partial class PlcLadderEditorControl
                 RefreshTagLiveValuesInPlace();
             }
             if (tbAddr.Text != norm) tbAddr.Text = norm;
-        }, mono: true, onEnter: () =>
-        {
-            string norm = PlcProgramModel.NormalizeAddress(tbAddr.Text.Trim());
-            if (norm != tag.Address)
-            {
-                PushUndoSnapshot();
-                tag.Address = norm;
-                NotifyProgramChanged();
-                RefreshTagLiveValuesInPlace();
-            }
-            tbAddr.Text = norm;
-            HandleTagRowEnter(tag);
-        });
+        }
+        tbAddr = CreateEditableCell(tag.Address, CommitTagAddress, mono: true, onEnter: () => HandleTagRowEnter(tag));
         tbAddr.Margin = new Thickness(0);
         addrDock.Children.Add(tbAddr);
         Grid.SetColumn(addrDock, 4);
@@ -1080,17 +1069,19 @@ public partial class PlcLadderEditorControl
             nextStopMode != prog.StopOutputMode;
 
         // Chuẩn hóa lại ô nhập (tránh giá trị trống hoặc ngoài biên) mà không kích hoạt vòng lặp sự kiện
-        _updatingMemConfigUi = true;
-        TbSysMemByte.Text = nextSysByte.ToString(CultureInfo.InvariantCulture);
-        TbClkMemByte.Text = nextClkByte.ToString(CultureInfo.InvariantCulture);
-        TbWatchdogMs.Text = nextWatchdogMs.ToString(CultureInfo.InvariantCulture);
-        _updatingMemConfigUi = false;
-
-        if (!changed)
+        string sysText = nextSysByte.ToString(CultureInfo.InvariantCulture);
+        string clkText = nextClkByte.ToString(CultureInfo.InvariantCulture);
+        string wdText = nextWatchdogMs.ToString(CultureInfo.InvariantCulture);
+        if (TbSysMemByte.Text != sysText || TbClkMemByte.Text != clkText || TbWatchdogMs.Text != wdText)
         {
-            UpdateMemConfigPreviews();
-            return;
+            _updatingMemConfigUi = true;
+            if (TbSysMemByte.Text != sysText) TbSysMemByte.Text = sysText;
+            if (TbClkMemByte.Text != clkText) TbClkMemByte.Text = clkText;
+            if (TbWatchdogMs.Text != wdText) TbWatchdogMs.Text = wdText;
+            _updatingMemConfigUi = false;
         }
+
+        if (!changed) return;
 
         PushUndoSnapshot();
         prog.EnableSystemMemory = nextEnableSys;
