@@ -38,16 +38,31 @@ public sealed class WiringCanvasControl : FrameworkElement
         StreamGeometry Geometry,
         Rect Bounds);
 
+    private sealed record CachedCurveSpans(
+        string WireId,
+        int RouteVersion,
+        int BundleSlot,
+        TerminalSide StartSide,
+        TerminalSide EndSide,
+        Point StartPos,
+        Point EndPos,
+        IReadOnlyList<CubicBezierSpan> Spans);
+
     private readonly List<ElectricalComponent> _components = new();
     private readonly List<WireModel> _wires = new();
     private readonly List<ComponentHitZone> _hitZones = new();
     private readonly Dictionary<WireModel, CachedWireGeometry> _wireGeometryCache = new();
+    private readonly Dictionary<string, CachedCurveSpans> _curvedSpanCache = new(StringComparer.Ordinal);
     private readonly List<WireModel> _wireCachePruneScratch = new();
+    private readonly List<string> _curvedSpanPruneScratch = new();
     private readonly List<ComponentHitZone> _ghostHitZonesScratch = new(8);
     private WireTopologyAnalysis _topology = new();
     private int _topologyVersion = 1;
     private bool _topologyDirty;
     private bool _dragComponentMoved;
+    private bool _isActivelyAnimating;
+    private bool _visualDirty = true;
+    private int _lastDiscreteSimVisualHash;
 
     private readonly Stopwatch _animWatch = Stopwatch.StartNew();
     private double _lastAnimSeconds;
@@ -127,12 +142,14 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (string.Equals(_crossProbedComponentId, componentId, StringComparison.OrdinalIgnoreCase))
             return;
         _crossProbedComponentId = componentId;
+        _visualDirty = true;
         InvalidateVisual();
     }
 
     public void SetNetlistIssueHighlight(NetlistIssueItem? issue)
     {
         _highlightedNetlistIssue = issue;
+        _visualDirty = true;
         InvalidateVisual();
     }
 
@@ -292,6 +309,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         };
         Unloaded += (_, _) =>
         {
+            _isActivelyAnimating = false;
             CompositionTarget.Rendering -= OnCompositionRendering;
             ThemeManager.ThemeChanged -= OnCanvasThemeChanged;
         };
@@ -300,6 +318,8 @@ public sealed class WiringCanvasControl : FrameworkElement
     private void OnCanvasThemeChanged()
     {
         _wireGeometryCache.Clear();
+        _curvedSpanCache.Clear();
+        _visualDirty = true;
         InvalidateVisual();
     }
 
@@ -307,6 +327,7 @@ public sealed class WiringCanvasControl : FrameworkElement
     {
         base.OnDpiChanged(oldDpi, newDpi);
         ComponentRenderer.ClearFormattedTextCache();
+        _visualDirty = true;
         InvalidateVisual();
     }
 
@@ -317,7 +338,10 @@ public sealed class WiringCanvasControl : FrameworkElement
         _lastAnimSeconds = now;
 
         if (CurrentMode != AppMode.Simulation)
+        {
+            _isActivelyAnimating = false;
             return;
+        }
 
         bool needsRedraw = _activeFault is not null;
 
@@ -401,11 +425,173 @@ public sealed class WiringCanvasControl : FrameworkElement
             }
         }
 
+        bool wasActivelyAnimating = _isActivelyAnimating;
+        _isActivelyAnimating = needsRedraw;
         if (needsRedraw)
         {
             _dashPhase = (_dashPhase - dt * 28.0) % 1000.0;
             _faultPulsePhase = (_faultPulsePhase + dt * 5.5) % (Math.PI * 2.0);
             InvalidateVisual();
+        }
+        else if (wasActivelyAnimating)
+        {
+            // Vẽ lại khung hình cuối cùng khi chuyển từ trạng thái đang chạy/dẫn dòng về trạng thái nghỉ
+            _visualDirty = true;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>
+    /// Được MainWindow gọi sau mỗi nhịp mô phỏng (parity AvaloniaWiringCanvas.NotifySimulationTickCompleted):
+    /// bỏ qua InvalidateVisual vô điều kiện 20 Hz khi mạch đứng yên hoặc khi nhịp animation 60-120 FPS đang tự vẽ;
+    /// chỉ vẽ lại 1 khung khi có trạng thái rời rạc hoặc cờ bẩn hiển thị vừa thay đổi.
+    /// </summary>
+    public void NotifySimulationTickCompleted()
+    {
+        if (CurrentMode != AppMode.Simulation) return;
+
+        int nextHash = ComputeDiscreteSimVisualHash();
+        bool stateChanged = _visualDirty || nextHash != _lastDiscreteSimVisualHash;
+        _lastDiscreteSimVisualHash = nextHash;
+        _visualDirty = false;
+
+        if (_isActivelyAnimating)
+            return;
+
+        if (stateChanged)
+            InvalidateVisual();
+    }
+
+    private int ComputeDiscreteSimVisualHash()
+    {
+        unchecked
+        {
+            int h = _activeFault is not null ? 17 : 1;
+            h = (h * 31) + ((int)CurrentMode << 1) + (_isActivelyAnimating ? 1 : 0);
+
+            for (int i = 0; i < _wires.Count; i++)
+            {
+                var w = _wires[i];
+                int bits = (w.IsEnergized ? 1 : 0) | (w.HasCurrentFlow ? 2 : 0) | (w.IsShortCircuitPath ? 4 : 0);
+                h = (h * 31) + bits;
+            }
+
+            for (int i = 0; i < _components.Count; i++)
+            {
+                var c = _components[i];
+                h = (h * 31) + (c.IsBurnedOut ? 1 : 0);
+                switch (c)
+                {
+                    case PlcControllerComponent plc:
+                        h = (h * 31) + (plc.IsPowered ? 1 : 0) + ((int)plc.CpuState << 2)
+                            + (plc.HasOutputShortFault ? 32 : 0) + (plc.HasCompileError ? 64 : 0) + (plc.IsDownloading ? 128 : 0);
+                        for (int k = 0; k < plc.Runtime.Di.Length; k++)
+                            if (plc.Runtime.Di[k]) h = (h * 31) + (k + 101);
+                        for (int k = 0; k < plc.Runtime.Dq.Length; k++)
+                            if (plc.Runtime.Dq[k]) h = (h * 31) + (k + 201);
+                        break;
+                    case ContactorComponent cont:
+                        h = (h * 31) + (cont.IsCoilEnergized ? 7 : 3) + ((int)cont.SupplyStatus << 4);
+                        break;
+                    case IntermediateRelayComponent relay:
+                        h = (h * 31) + (relay.IsCoilEnergized ? 9 : 3) + ((int)relay.SupplyStatus << 4);
+                        break;
+                    case TimerOnDelayComponent tm:
+                        h = (h * 31) + (tm.IsCoilEnergized ? 1 : 0) + (tm.IsTimedOut ? 2 : 0) + (tm.IsStarActive ? 4 : 0)
+                            + ((int)tm.SupplyStatus << 4) + (int)Math.Round(tm.RemainingSeconds * 10);
+                        break;
+                    case RotaryTimerAh3Component ah3:
+                        h = (h * 31) + (ah3.IsCoilEnergized ? 1 : 0) + (ah3.IsTimeUp ? 2 : 0)
+                            + ((int)ah3.SupplyStatus << 4) + (int)Math.Round(ah3.RemainingSeconds * 10)
+                            + (int)Math.Round(ah3.DelaySeconds * 10);
+                        break;
+                    case PilotLightComponent lamp:
+                        h = (h * 31) + (lamp.IsLit ? 11 : 5) + ((int)lamp.SupplyStatus << 4);
+                        break;
+                    case ResidentialLampComponent resLamp:
+                        h = (h * 31) + (resLamp.IsLit ? 13 : 5) + ((int)resLamp.SupplyStatus << 4);
+                        break;
+                    case IlluminatedPushButtonComponent ipb:
+                        h = (h * 31) + (ipb.IsLit ? 1 : 0) + (ipb.IsPressed ? 2 : 0) + ((int)ipb.SupplyStatus << 4);
+                        break;
+                    case FuseComponent fuse:
+                        h = (h * 31) + (fuse.IsBlown ? 23 : 7);
+                        break;
+                    case ICircuitBreaker cb:
+                        h = (h * 31) + (cb.IsOn ? 1 : 0) + (cb.IsTripped ? 2 : 0);
+                        break;
+                    case ThermalOverloadRelayComponent tr:
+                        h = (h * 31) + (tr.IsTripped ? 19 : 7) + (int)Math.Round(tr.ThermalLoadRatio * 100) + (int)Math.Round(tr.MeasuredCurrentAmps * 10);
+                        break;
+                    case VfdComponent vfd:
+                        h = (h * 31) + (vfd.IsPowered ? 1 : 0) + (vfd.IsRunning ? 2 : 0) + (vfd.HasFault ? 4 : 0)
+                            + ((int)vfd.P01_RunSource << 4) + ((int)vfd.P02_FreqSource << 7)
+                            + (int)Math.Round(vfd.CurrentSignedFreqHz * 10)
+                            + (int)Math.Round(vfd.ComputeTargetFrequencyHz() * 10)
+                            + (int)Math.Round(vfd.OutputCurrentAmps * 10);
+                        break;
+                    case VoltmeterComponent vm:
+                        h = (h * 31) + (vm.IsOverRange ? 1 : 0) + (int)Math.Round(vm.MeasuredVoltage * 10);
+                        break;
+                    case AmmeterComponent am:
+                        h = (h * 31) + (am.IsOverRange ? 1 : 0) + (int)Math.Round(am.DisplayedAmps * 10);
+                        break;
+                    case IndustrialSensorComponent sensor:
+                        h = (h * 31) + (sensor.IsPowered ? 1 : 0) + (sensor.IsOut1Closed ? 2 : 0) + (sensor.IsOut2Closed ? 4 : 0)
+                            + (sensor.IsTargetDetected ? 8 : 0) + (sensor.IsReversePolarity ? 16 : 0) + (sensor.IsConductingNow ? 32 : 0);
+                        break;
+                    case MotorLinearTrackComponent mlt:
+                        h = (h * 31) + (mlt.IsPhaseLost ? 1 : 0) + ((mlt.RotationDirection + 2) << 2)
+                            + (mlt.IsLs1Actuated ? 16 : 0) + (mlt.IsLs2Actuated ? 32 : 0)
+                            + (int)Math.Round(mlt.CarriagePosition * 100);
+                        break;
+                    case Motor3PhaseBaseComponent m3:
+                        h = (h * 31) + (m3.IsPhaseLost ? 1 : 0) + ((m3.RotationDirection + 2) << 2)
+                            + (m3.ConnectionModeLabel?.GetHashCode() ?? 0);
+                        break;
+                    case Motor1PhaseComponent m1:
+                        h = (h * 31) + (m1.IsRunning ? 1 : 0) + (int)Math.Round(m1.CurrentRpmRatio * 100);
+                        break;
+                    case SwitchComponent sw:
+                        h = (h * 31) + sw.Position;
+                        break;
+                    case PushButtonComponent pb:
+                        h = (h * 31) + (pb.IsPressed ? 1 : 0);
+                        break;
+                    case EmergencyStopComponent es:
+                        h = (h * 31) + (es.IsEngaged ? 1 : 0);
+                        break;
+                    case KnifeSwitchComponent knife:
+                        h = (h * 31) + knife.Position;
+                        break;
+                    case CamSwitchComponent cam:
+                        h = (h * 31) + cam.PositionIndex;
+                        break;
+                    case LimitSwitchComponent ls:
+                        h = (h * 31) + (ls.IsActuated ? 1 : 0);
+                        break;
+                    case MicroSwitchComponent ms:
+                        h = (h * 31) + (ms.IsActuated ? 1 : 0);
+                        break;
+                    case CylinderReedSwitchComponent reed:
+                        h = (h * 31) + (reed.IsMagnetDetected ? 1 : 0);
+                        break;
+                    case ThermalSwitchComponent thermSw:
+                        h = (h * 31) + (thermSw.IsOverheated ? 1 : 0);
+                        break;
+                    case FloatSwitchComponent floatSw:
+                        h = (h * 31) + (floatSw.IsWaterFull ? 1 : 0);
+                        break;
+                    case DcSourceComponent dc:
+                        h = (h * 31) + (int)Math.Round(dc.OutputVoltage * 10);
+                        break;
+                }
+                if (c is ITwoWireSensorDevice twoWire && c is not IndustrialSensorComponent)
+                {
+                    h = (h * 31) + (twoWire.IsReversePolarity ? 1 : 0) + (twoWire.IsConductingNow ? 2 : 0) + (twoWire.IsDamaged ? 4 : 0);
+                }
+            }
+            return h;
         }
     }
 
@@ -443,12 +629,18 @@ public sealed class WiringCanvasControl : FrameworkElement
         bool changed = _selectedComponent != comp || _selectedWire != wire;
         _selectedComponent = comp;
         _selectedWire = wire;
-        if (changed) SelectionChanged?.Invoke();
+        if (changed)
+        {
+            _visualDirty = true;
+            SelectionChanged?.Invoke();
+        }
     }
 
     public void SetMode(AppMode mode)
     {
         CurrentMode = mode;
+        _isActivelyAnimating = false;
+        _visualDirty = true;
         CancelDraftWire();
         _dragGhostComponent = null;
         _dragGhostTypeKey = null;
@@ -472,13 +664,18 @@ public sealed class WiringCanvasControl : FrameworkElement
     {
         RoutingStyle = style;
         _wireGeometryCache.Clear();
+        _curvedSpanCache.Clear();
+        _visualDirty = true;
         RefreshWireTopology();
         InvalidateVisual();
     }
 
     public void SetFaultOverlay(ShortCircuitFaultInfo? fault)
     {
+        if (ReferenceEquals(_activeFault, fault))
+            return;
         _activeFault = fault;
+        _visualDirty = true;
         InvalidateVisual();
     }
 
@@ -489,6 +686,9 @@ public sealed class WiringCanvasControl : FrameworkElement
         _components.Clear();
         _wires.Clear();
         _wireGeometryCache.Clear();
+        _curvedSpanCache.Clear();
+        _isActivelyAnimating = false;
+        _visualDirty = true;
         CancelDraftWire();
         ReleaseHeldControls();
         _isPanning = false;
@@ -523,6 +723,9 @@ public sealed class WiringCanvasControl : FrameworkElement
         _components.Clear();
         _wires.Clear();
         _wireGeometryCache.Clear();
+        _curvedSpanCache.Clear();
+        _isActivelyAnimating = false;
+        _visualDirty = true;
         CancelDraftWire();
         ReleaseHeldControls();
         _isPanning = false;
@@ -637,6 +840,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     public void ResetOrFitView()
     {
+        _visualDirty = true;
         if (_components.Count == 0 || ActualWidth < 50 || ActualHeight < 50)
         {
             ZoomScale = 1.0;
@@ -671,6 +875,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         WireRouter.RouteAllWires(_wires, _components);
         RefreshWireTopology();
         PruneWireGeometryCache();
+        _visualDirty = true;
     }
 
     private void RefreshWireTopology()
@@ -680,22 +885,96 @@ public sealed class WiringCanvasControl : FrameworkElement
             : new WireTopologyAnalysis();
         _topologyVersion++;
         _topologyDirty = false;
+        _visualDirty = true;
     }
 
     private void PruneWireGeometryCache()
     {
-        if (_wireGeometryCache.Count == 0) return;
-        _wireCachePruneScratch.Clear();
-        var liveSet = _wires.Count > 16 ? new HashSet<WireModel>(_wires) : null;
-        foreach (var key in _wireGeometryCache.Keys)
+        if (_wireGeometryCache.Count > 0)
         {
-            bool exists = liveSet is not null ? liveSet.Contains(key) : _wires.Contains(key);
-            if (!exists)
-                _wireCachePruneScratch.Add(key);
+            _wireCachePruneScratch.Clear();
+            var liveSet = _wires.Count > 16 ? new HashSet<WireModel>(_wires) : null;
+            foreach (var key in _wireGeometryCache.Keys)
+            {
+                bool exists = liveSet is not null ? liveSet.Contains(key) : _wires.Contains(key);
+                if (!exists)
+                    _wireCachePruneScratch.Add(key);
+            }
+            for (int i = 0; i < _wireCachePruneScratch.Count; i++)
+                _wireGeometryCache.Remove(_wireCachePruneScratch[i]);
+            _wireCachePruneScratch.Clear();
         }
-        for (int i = 0; i < _wireCachePruneScratch.Count; i++)
-            _wireGeometryCache.Remove(_wireCachePruneScratch[i]);
-        _wireCachePruneScratch.Clear();
+
+        if (_curvedSpanCache.Count > 0)
+        {
+            _curvedSpanPruneScratch.Clear();
+            HashSet<string>? liveIds = _wires.Count > 16 ? new HashSet<string>(_wires.Count, StringComparer.Ordinal) : null;
+            if (liveIds is not null)
+            {
+                for (int i = 0; i < _wires.Count; i++)
+                    liveIds.Add(_wires[i].Id);
+            }
+
+            foreach (var id in _curvedSpanCache.Keys)
+            {
+                bool exists = false;
+                if (liveIds is not null)
+                {
+                    exists = liveIds.Contains(id);
+                }
+                else
+                {
+                    for (int i = 0; i < _wires.Count; i++)
+                    {
+                        if (string.Equals(_wires[i].Id, id, StringComparison.Ordinal))
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                }
+                if (!exists)
+                    _curvedSpanPruneScratch.Add(id);
+            }
+            for (int i = 0; i < _curvedSpanPruneScratch.Count; i++)
+                _curvedSpanCache.Remove(_curvedSpanPruneScratch[i]);
+            _curvedSpanPruneScratch.Clear();
+        }
+    }
+
+    private IReadOnlyList<CubicBezierSpan> GetOrComputeCurvedSpans(WireModel wire, int wireIndex = -1)
+    {
+        if (wireIndex < 0)
+            wireIndex = _wires.IndexOf(wire);
+        int bundleSlot = wireIndex >= 0 ? (wireIndex % 5) : 0;
+        TerminalSide startSide = wire.TerminalA.EffectiveSide;
+        TerminalSide endSide = wire.TerminalB.EffectiveSide;
+        Point startPos = new(wire.TerminalA.CanvasX, wire.TerminalA.CanvasY);
+        Point endPos = new(wire.TerminalB.CanvasX, wire.TerminalB.CanvasY);
+
+        if (_curvedSpanCache.TryGetValue(wire.Id, out var cached) &&
+            cached.RouteVersion == wire.RouteVersion &&
+            cached.BundleSlot == bundleSlot &&
+            cached.StartSide == startSide &&
+            cached.EndSide == endSide &&
+            cached.StartPos == startPos &&
+            cached.EndPos == endPos)
+        {
+            return cached.Spans;
+        }
+
+        var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
+        var spans = WireRouter.ComputeSmoothCurveSpans(anchors, startSide, endSide, bundleSlot);
+        _curvedSpanCache[wire.Id] = new CachedCurveSpans(
+            wire.Id,
+            wire.RouteVersion,
+            bundleSlot,
+            startSide,
+            endSide,
+            startPos,
+            endPos,
+            spans);
+        return spans;
     }
 
     private StreamGeometry GetOrBuildWireGeometry(WireModel wire, int index, bool isDark, out Rect wireBounds)
@@ -719,7 +998,9 @@ public sealed class WiringCanvasControl : FrameworkElement
             return cached.Geometry;
         }
 
-        var geom = WireRouter.BuildWireGeometry(wire, RoutingStyle, bundleSlot, hasJumps ? jumps : null);
+        StreamGeometry geom = RoutingStyle == WireRoutingStyle.Curved
+            ? WireRouter.BuildCurvedGeometryFromSpans(GetOrComputeCurvedSpans(wire, index))
+            : WireRouter.BuildWireGeometry(wire, RoutingStyle, bundleSlot, hasJumps ? jumps : null);
         if (geom.CanFreeze && !geom.IsFrozen)
             geom.Freeze();
 
@@ -836,6 +1117,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (hz is { ActionId: "AH3_DIAL", Component: RotaryTimerAh3Component ah3 })
         {
             ah3.StepDial(e.Delta > 0 ? +1 : -1);
+            _visualDirty = true;
             if (CurrentMode == AppMode.Simulation)
                 UserInteractedInSimulation?.Invoke();
             else
@@ -848,6 +1130,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (hz is { ActionId: "CAM_PREV" or "CAM_NEXT", Component: CamSwitchComponent cam })
         {
             cam.StepPosition(e.Delta > 0 ? +1 : -1);
+            _visualDirty = true;
             if (CurrentMode == AppMode.Simulation)
                 UserInteractedInSimulation?.Invoke();
             else
@@ -1342,9 +1625,8 @@ public sealed class WiringCanvasControl : FrameworkElement
                 }
             }
 
-            // 2. Kiểm tra chấm [+] tại trung điểm t=0.5 trên từng nhịp cong Catmull-Rom
-            var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
-            var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, _wires.IndexOf(wire));
+            // 2. Kiểm tra chấm [+] tại trung điểm t=0.5 trên từng nhịp cong Catmull-Rom (tái dùng cache CubicBezierSpan)
+            var spans = GetOrComputeCurvedSpans(wire);
             for (int s = 0; s < spans.Count; s++)
             {
                 if ((spans[s].MidPoint - canvasPt).Length <= hitRadius)
@@ -1583,6 +1865,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                 break;
         }
 
+        _visualDirty = true;
         if (CurrentMode == AppMode.Simulation)
             UserInteractedInSimulation?.Invoke();
         else
@@ -1601,6 +1884,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (_isPanning)
         {
             PanOffset = _panStartOffset + (screenPt - _panStartScreenPoint);
+            _visualDirty = true;
             InvalidateVisual();
             return;
         }
@@ -1608,6 +1892,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (_draggingAh3Dial is not null)
         {
             UpdateAh3DialFromCanvasPoint(_draggingAh3Dial, canvasPt);
+            _visualDirty = true;
             if (CurrentMode == AppMode.Simulation)
                 UserInteractedInSimulation?.Invoke();
             StatusMessageChanged?.Invoke(LocalizationManager.Format("Str.Status.UpdatedProp", _draggingAh3Dial.DisplayName, _draggingAh3Dial.FormatDuration(_draggingAh3Dial.DelaySeconds)));
@@ -1708,7 +1993,10 @@ public sealed class WiringCanvasControl : FrameworkElement
         UpdateCursorShape(canvasPt);
 
         if (_wireStartTerminal is not null || prevTerm != _hoveredTerminal || prevWire != _hoveredWire || prevComp != _hoveredComponent || prevSnap != _hoveredBranchSnapPoint)
+        {
+            _visualDirty = true;
             InvalidateVisual();
+        }
     }
 
     protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -1729,6 +2017,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             if (_draggingAh3Dial is not null)
             {
                 _draggingAh3Dial = null;
+                _visualDirty = true;
                 ReleaseMouseCapture();
                 if (CurrentMode == AppMode.Design)
                     CircuitModified?.Invoke();
@@ -1920,6 +2209,7 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (changed)
         {
+            _visualDirty = true;
             UserInteractedInSimulation?.Invoke();
             InvalidateVisual();
         }
@@ -1944,6 +2234,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             screenPivot.X - beforeCanvas.X * ZoomScale,
             screenPivot.Y - beforeCanvas.Y * ZoomScale);
 
+        _visualDirty = true;
         ZoomChanged?.Invoke(ZoomScale);
         InvalidateVisual();
     }
@@ -2233,9 +2524,8 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (RoutingStyle == WireRoutingStyle.Curved)
         {
-            // Chấm [+] nằm chính xác tại trung điểm t=0.5 trên mỗi nhịp đường cong mượt!
-            var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
-            var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, _wires.IndexOf(wire));
+            // Chấm [+] nằm chính xác tại trung điểm t=0.5 trên mỗi nhịp đường cong mượt (tái dùng cache CubicBezierSpan)!
+            var spans = GetOrComputeCurvedSpans(wire);
 
             foreach (var sp in spans)
             {
@@ -2620,8 +2910,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         {
             for (int i = 0; i < wire.Waypoints.Count; i++)
                 if ((wire.Waypoints[i].ToWpf() - canvasPt).Length <= hitRadius) return true;
-            var anchors = WireRouter.GetEffectiveAnchorPoints(wire, WireRoutingStyle.Curved);
-            var spans = WireRouter.ComputeSmoothCurveSpans(anchors, wire.TerminalA.EffectiveSide, wire.TerminalB.EffectiveSide, wireIdx >= 0 ? wireIdx : 0);
+            var spans = GetOrComputeCurvedSpans(wire, wireIdx);
             for (int i = 0; i < spans.Count; i++)
                 if ((spans[i].MidPoint - canvasPt).Length <= hitRadius) return true;
             return false;

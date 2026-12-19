@@ -104,6 +104,9 @@ public sealed class AvaloniaWiringCanvas : Control
     private Point _pendingDragCanvasPt;
     private bool _dragMoveFlushScheduled;
     private int _dragFlushGeneration;
+    private int _scheduledDragFlushGeneration;
+    private Action<TimeSpan>? _dragFlushRafCallback;
+    private Action? _dragFlushPostCallback;
 
     // Interactive simulation hold/dial state
     private ElectricalComponent? _heldComponent;
@@ -1424,12 +1427,11 @@ public sealed class AvaloniaWiringCanvas : Control
         if (_activePointers.ContainsKey(pid))
             _activePointers[pid] = screenPt;
 
-        // 1. Điều hướng 2 ngón (Pinch Zoom + Pan đồng thời)
-        if (_isMultiTouchNavigating && _activePointers.Count >= 2)
+        // 1. Điều hướng 2 ngón (Pinch Zoom + Pan đồng thời — không cấp phát mảng LINQ trên đường nóng)
+        if (_isMultiTouchNavigating && _activePointers.Count >= 2 && TryGetFirstTwoActivePointers(out Point p0, out Point p1))
         {
-            var pts = _activePointers.Values.Take(2).ToArray();
-            Point mid = new((pts[0].X + pts[1].X) / 2.0, (pts[0].Y + pts[1].Y) / 2.0);
-            double dist = Math.Max(10.0, Point.Distance(pts[0], pts[1]));
+            Point mid = new((p0.X + p1.X) / 2.0, (p0.Y + p1.Y) / 2.0);
+            double dist = Math.Max(10.0, Point.Distance(p0, p1));
 
             // Pan theo trung điểm 2 ngón
             PanOffset += new Vector(mid.X - _prevPinchMid.X, mid.Y - _prevPinchMid.Y);
@@ -1607,13 +1609,19 @@ public sealed class AvaloniaWiringCanvas : Control
     {
         if (_dragMoveFlushScheduled) return;
         _dragMoveFlushScheduled = true;
-        int gen = _dragFlushGeneration;
+        _scheduledDragFlushGeneration = _dragFlushGeneration;
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not null)
-            topLevel.RequestAnimationFrame(_ => FlushPendingDragMove(gen));
+            topLevel.RequestAnimationFrame(_dragFlushRafCallback ??= OnDragMoveFlushAnimationFrame);
         else
-            Dispatcher.UIThread.Post(() => FlushPendingDragMove(gen), DispatcherPriority.Render);
+            Dispatcher.UIThread.Post(_dragFlushPostCallback ??= OnDragMoveFlushDispatched, DispatcherPriority.Render);
     }
+
+    private void OnDragMoveFlushAnimationFrame(TimeSpan _) =>
+        FlushPendingDragMove(_scheduledDragFlushGeneration);
+
+    private void OnDragMoveFlushDispatched() =>
+        FlushPendingDragMove(_scheduledDragFlushGeneration);
 
     private void FlushPendingDragMove(int generation = -1)
     {
@@ -1719,9 +1727,32 @@ public sealed class AvaloniaWiringCanvas : Control
         if (_wireStartedByDrag)
             CancelDraftWire();
 
-        var pts = _activePointers.Values.Take(2).ToArray();
-        _prevPinchMid = new Point((pts[0].X + pts[1].X) / 2.0, (pts[0].Y + pts[1].Y) / 2.0);
-        _prevPinchDist = Math.Max(10.0, Point.Distance(pts[0], pts[1]));
+        if (TryGetFirstTwoActivePointers(out Point p0, out Point p1))
+        {
+            _prevPinchMid = new Point((p0.X + p1.X) / 2.0, (p0.Y + p1.Y) / 2.0);
+            _prevPinchDist = Math.Max(10.0, Point.Distance(p0, p1));
+        }
+    }
+
+    private bool TryGetFirstTwoActivePointers(out Point p0, out Point p1)
+    {
+        p0 = default;
+        p1 = default;
+        int idx = 0;
+        foreach (var kv in _activePointers)
+        {
+            if (idx == 0)
+            {
+                p0 = kv.Value;
+                idx = 1;
+            }
+            else
+            {
+                p1 = kv.Value;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ApplyZoomAtScreenPoint(double targetZoom, Point anchorScreen)

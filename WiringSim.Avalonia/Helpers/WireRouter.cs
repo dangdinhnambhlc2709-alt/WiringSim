@@ -46,6 +46,36 @@ public static class WireRouter
     private readonly record struct HorizontalSegment(double Y, double MinX, double MaxX);
     private readonly record struct VerticalSegment(double X, double MinY, double MaxY);
 
+    private readonly record struct TopologySegment(
+        int SegmentIndex,
+        Point P1,
+        Point P2,
+        double Vx,
+        double Vy,
+        double Len,
+        double MinX,
+        double MinY,
+        double MaxX,
+        double MaxY,
+        bool IsHoriz,
+        bool IsVert);
+
+    private readonly record struct TopologyWireEntry(
+        WireModel Wire,
+        Terminal NetRoot,
+        double MinX,
+        double MinY,
+        double MaxX,
+        double MaxY,
+        int HorizStart,
+        int HorizCount,
+        int VertStart,
+        int VertCount,
+        int ObliqueStart,
+        int ObliqueCount,
+        bool HasTiltedHoriz,
+        bool HasTiltedVert);
+
     public static void RouteAllWires(
         IReadOnlyList<WireModel> wires,
         IReadOnlyList<ElectricalComponent> components)
@@ -67,7 +97,7 @@ public static class WireRouter
             if (wire.HasManualWaypoints)
             {
                 wire.SyncRoutedPointsFromWaypoints();
-                RegisterSegments(wire.RoutedPoints.ToAvaloniaList(), usedHorizontals, usedVerticals);
+                RegisterSegments(wire.RoutedPoints, usedHorizontals, usedVerticals);
             }
         }
 
@@ -89,7 +119,7 @@ public static class WireRouter
         ElectricalComponent dirtyComponent)
     {
         if (dirtyComponent is null || wires.Count == 0) return;
-        RouteDirtyWires(wires, components, new HashSet<ElectricalComponent> { dirtyComponent });
+        RouteDirtyWiresCore(wires, components, dirtyComponent, null);
     }
 
     /// <summary>
@@ -103,12 +133,25 @@ public static class WireRouter
     {
         if (dirtyComponents is null || dirtyComponents.Count == 0 || wires.Count == 0)
             return;
+        RouteDirtyWiresCore(wires, components, null, dirtyComponents);
+    }
+
+    private static void RouteDirtyWiresCore(
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<ElectricalComponent> components,
+        ElectricalComponent? singleDirty,
+        IReadOnlySet<ElectricalComponent>? dirtyComponents)
+    {
+        bool IsOwnerDirty(ElectricalComponent owner) =>
+            singleDirty is not null
+                ? ReferenceEquals(owner, singleDirty)
+                : dirtyComponents!.Contains(owner);
 
         List<WireModel>? dirtyAutoWires = null;
         for (int i = 0; i < wires.Count; i++)
         {
             var wire = wires[i];
-            if (!dirtyComponents.Contains(wire.TerminalA.Owner) && !dirtyComponents.Contains(wire.TerminalB.Owner))
+            if (!IsOwnerDirty(wire.TerminalA.Owner) && !IsOwnerDirty(wire.TerminalB.Owner))
                 continue;
 
             if (wire.HasManualWaypoints)
@@ -130,10 +173,10 @@ public static class WireRouter
         for (int i = 0; i < wires.Count; i++)
         {
             var wire = wires[i];
-            bool isDirty = dirtyComponents.Contains(wire.TerminalA.Owner) || dirtyComponents.Contains(wire.TerminalB.Owner);
+            bool isDirty = IsOwnerDirty(wire.TerminalA.Owner) || IsOwnerDirty(wire.TerminalB.Owner);
             if ((!isDirty || wire.HasManualWaypoints) && wire.RoutedPoints.Count >= 2)
             {
-                RegisterSegments(wire.RoutedPoints.ToAvaloniaList(), usedHorizontals, usedVerticals);
+                RegisterSegments(wire.RoutedPoints, usedHorizontals, usedVerticals);
             }
         }
 
@@ -369,88 +412,244 @@ public static class WireRouter
             result.ImplicitJunctionDots.Add(new WireJunctionMarker(pt, refWire));
         }
 
-        // 2. Duyệt tất cả cặp dây dẫn (i < j)
+        // 2. Tiền tính AABB cấp dây + tách đoạn Ngang / Đứng / Xiên một lần O(W·S), sau đó cắt tỉa cặp dây bằng AABB
+        var horizSegments = new List<TopologySegment>(wires.Count * 2);
+        var vertSegments = new List<TopologySegment>(wires.Count * 2);
+        var obliqueSegments = new List<TopologySegment>();
+        var wireEntries = new List<TopologyWireEntry>(wires.Count);
+
         for (int i = 0; i < wires.Count; i++)
         {
-            var wA = wires[i];
-            var ptsA = wA.RoutedPoints;
-            if (ptsA.Count < 2) continue;
-            var netA = FindRoot(wA.TerminalA);
+            var w = wires[i];
+            var pts = w.RoutedPoints;
+            if (pts.Count < 2) continue;
 
-            for (int j = i + 1; j < wires.Count; j++)
+            var netRoot = FindRoot(w.TerminalA);
+            int hStart = horizSegments.Count;
+            int vStart = vertSegments.Count;
+            int oStart = obliqueSegments.Count;
+            bool hasTiltedHoriz = false;
+            bool hasTiltedVert = false;
+            double wMinX = double.PositiveInfinity;
+            double wMinY = double.PositiveInfinity;
+            double wMaxX = double.NegativeInfinity;
+            double wMaxY = double.NegativeInfinity;
+            int validSegCount = 0;
+
+            for (int s = 0; s < pts.Count - 1; s++)
             {
-                var wB = wires[j];
-                var ptsB = wB.RoutedPoints;
-                if (ptsB.Count < 2) continue;
-                var netB = FindRoot(wB.TerminalA);
-                bool sameNet = netA == netB;
+                Point p1 = pts[s].ToAvalonia();
+                Point p2 = pts[s + 1].ToAvalonia();
+                double vx = p2.X - p1.X;
+                double vy = p2.Y - p1.Y;
+                double lenSq = vx * vx + vy * vy;
+                if (lenSq < 64.0) continue; // len < 8.0
 
-                for (int sa = 0; sa < ptsA.Count - 1; sa++)
+                double len = Math.Sqrt(lenSq);
+                double minX = Math.Min(p1.X, p2.X) - 0.5;
+                double maxX = Math.Max(p1.X, p2.X) + 0.5;
+                double minY = Math.Min(p1.Y, p2.Y) - 0.5;
+                double maxY = Math.Max(p1.Y, p2.Y) + 0.5;
+
+                if (minX < wMinX) wMinX = minX;
+                if (maxX > wMaxX) wMaxX = maxX;
+                if (minY < wMinY) wMinY = minY;
+                if (maxY > wMaxY) wMaxY = maxY;
+
+                bool isHoriz = Math.Abs(vy) <= 0.8 && Math.Abs(vx) > 2.0;
+                bool isVert = Math.Abs(vx) <= 0.8 && Math.Abs(vy) > 2.0;
+                var seg = new TopologySegment(s, p1, p2, vx, vy, len, minX, minY, maxX, maxY, isHoriz, isVert);
+
+                if (isHoriz)
                 {
-                    Point a1 = ptsA[sa].ToAvalonia();
-                    Point a2 = ptsA[sa + 1].ToAvalonia();
-                    Vector va = a2 - a1;
-                    double lenA = va.Length;
-                    if (lenA < 8.0) continue;
+                    horizSegments.Add(seg);
+                    if (Math.Abs(vy) >= 1e-4) hasTiltedHoriz = true;
+                }
+                else if (isVert)
+                {
+                    vertSegments.Add(seg);
+                    if (Math.Abs(vx) >= 1e-4) hasTiltedVert = true;
+                }
+                else
+                {
+                    obliqueSegments.Add(seg);
+                }
 
-                    for (int sb = 0; sb < ptsB.Count - 1; sb++)
+                validSegCount++;
+            }
+
+            if (validSegCount == 0) continue;
+
+            wireEntries.Add(new TopologyWireEntry(
+                w,
+                netRoot,
+                wMinX,
+                wMinY,
+                wMaxX,
+                wMaxY,
+                hStart,
+                horizSegments.Count - hStart,
+                vStart,
+                vertSegments.Count - vStart,
+                oStart,
+                obliqueSegments.Count - oStart,
+                hasTiltedHoriz,
+                hasTiltedVert));
+        }
+
+        void ProcessSegmentPair(WireModel wA, in TopologySegment segA, WireModel wB, in TopologySegment segB, bool sameNet)
+        {
+            if (segA.MaxX < segB.MinX || segB.MaxX < segA.MinX || segA.MaxY < segB.MinY || segB.MaxY < segA.MinY)
+                return;
+
+            if (!TryIntersectSegments(segA.P1, segA.P2, segB.P1, segB.P2, out double tA, out double tB, out Point hit))
+                return;
+
+            double distFromAEnds = Math.Min(tA, 1.0 - tA) * segA.Len;
+            double distFromBEnds = Math.Min(tB, 1.0 - tB) * segB.Len;
+
+            if (sameNet)
+            {
+                // Hai dây cùng nút điện gặp nhau dạng ngã ba T (một đầu/góc chạm vào thân dây kia, không đè lên chân linh kiện) -> Chấm tròn nối điện (Contact)
+                bool aAtEnd = distFromAEnds < 3.5;
+                bool bAtEnd = distFromBEnds < 3.5;
+                if (aAtEnd != bAtEnd && Math.Max(distFromAEnds, distFromBEnds) >= 6.0)
+                {
+                    AddImplicitJunction(hit, wA.StrokeWidth >= wB.StrokeWidth ? wA : wB);
+                }
+                return;
+            }
+
+            // Hai dây độc lập cắt nhau (No Contact): yêu cầu giao điểm nằm gọn trong lòng cả 2 đoạn và cách xa nút/chân thiết bị
+            if (distFromAEnds < 6.0 || distFromBEnds < 6.0)
+                return;
+            if (IsNearAny(hit, junctionCoords, 81.0) || IsNearAny(hit, terminalCoords, 81.0))
+                return;
+
+            // Chỉ vẽ cầu nhảy (crossing jump) khi 2 dây cắt nhau vuông góc (hoặc cắt chéo rõ rệt >= ~20°)
+            double crossSin = Math.Abs(segA.Vx * segB.Vy - segA.Vy * segB.Vx) / (segA.Len * segB.Len);
+            if (crossSin < 0.34)
+                return;
+
+            // Chuẩn sơ đồ điện IEC/IEEE: dây nằm ngang vẽ cầu nhảy bán nguyệt vắt qua dây đứng!
+            if (segA.IsHoriz && segB.IsVert)
+            {
+                double r = Math.Clamp(5.5 + wB.StrokeWidth * 0.45, 5.5, 7.8);
+                AddJump(wA, segA.SegmentIndex, tA, hit, r);
+            }
+            else if (segB.IsHoriz && segA.IsVert)
+            {
+                double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
+                AddJump(wB, segB.SegmentIndex, tB, hit, r);
+            }
+            else
+            {
+                // Dây chéo cắt dây thẳng hoặc 2 dây chéo: dây vẽ sau nhảy qua dây vẽ trước
+                double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
+                AddJump(wB, segB.SegmentIndex, tB, hit, r);
+            }
+        }
+
+        for (int i = 0; i < wireEntries.Count; i++)
+        {
+            var eA = wireEntries[i];
+            for (int j = i + 1; j < wireEntries.Count; j++)
+            {
+                var eB = wireEntries[j];
+                if (eA.MaxX < eB.MinX || eB.MaxX < eA.MinX || eA.MaxY < eB.MinY || eB.MaxY < eA.MinY)
+                    continue;
+
+                bool sameNet = eA.NetRoot == eB.NetRoot;
+
+                for (int ia = 0; ia < eA.HorizCount; ia++)
+                {
+                    var segA = horizSegments[eA.HorizStart + ia];
+                    for (int ib = 0; ib < eB.VertCount; ib++)
                     {
-                        Point b1 = ptsB[sb].ToAvalonia();
-                        Point b2 = ptsB[sb + 1].ToAvalonia();
-                        Vector vb = b2 - b1;
-                        double lenB = vb.Length;
-                        if (lenB < 8.0) continue;
+                        var segB = vertSegments[eB.VertStart + ib];
+                        ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                    }
+                }
 
-                        if (!TryIntersectSegments(a1, a2, b1, b2, out double tA, out double tB, out Point hit))
-                            continue;
+                for (int ia = 0; ia < eA.VertCount; ia++)
+                {
+                    var segA = vertSegments[eA.VertStart + ia];
+                    for (int ib = 0; ib < eB.HorizCount; ib++)
+                    {
+                        var segB = horizSegments[eB.HorizStart + ib];
+                        ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                    }
+                }
 
-                        double distFromAEnds = Math.Min(tA, 1.0 - tA) * lenA;
-                        double distFromBEnds = Math.Min(tB, 1.0 - tB) * lenB;
-
-                        if (sameNet)
+                if (eA.ObliqueCount > 0)
+                {
+                    for (int ia = 0; ia < eA.ObliqueCount; ia++)
+                    {
+                        var segA = obliqueSegments[eA.ObliqueStart + ia];
+                        for (int ib = 0; ib < eB.HorizCount; ib++)
                         {
-                            // Hai dây cùng nút điện gặp nhau dạng ngã ba T (một đầu/góc chạm vào thân dây kia, không đè lên chân linh kiện) -> Chấm tròn nối điện (Contact)
-                            bool aAtEnd = distFromAEnds < 3.5;
-                            bool bAtEnd = distFromBEnds < 3.5;
-                            if (aAtEnd != bAtEnd && Math.Max(distFromAEnds, distFromBEnds) >= 6.0)
+                            var segB = horizSegments[eB.HorizStart + ib];
+                            ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                        }
+                        for (int ib = 0; ib < eB.VertCount; ib++)
+                        {
+                            var segB = vertSegments[eB.VertStart + ib];
+                            ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                        }
+                        for (int ib = 0; ib < eB.ObliqueCount; ib++)
+                        {
+                            var segB = obliqueSegments[eB.ObliqueStart + ib];
+                            ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                        }
+                    }
+                }
+
+                if (eB.ObliqueCount > 0)
+                {
+                    for (int ia = 0; ia < eA.HorizCount; ia++)
+                    {
+                        var segA = horizSegments[eA.HorizStart + ia];
+                        for (int ib = 0; ib < eB.ObliqueCount; ib++)
+                        {
+                            var segB = obliqueSegments[eB.ObliqueStart + ib];
+                            ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                        }
+                    }
+                    for (int ia = 0; ia < eA.VertCount; ia++)
+                    {
+                        var segA = vertSegments[eA.VertStart + ia];
+                        for (int ib = 0; ib < eB.ObliqueCount; ib++)
+                        {
+                            var segB = obliqueSegments[eB.ObliqueStart + ib];
+                            ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet);
+                        }
+                    }
+                }
+
+                if (sameNet)
+                {
+                    if (eA.HasTiltedHoriz || eB.HasTiltedHoriz)
+                    {
+                        for (int ia = 0; ia < eA.HorizCount; ia++)
+                        {
+                            var segA = horizSegments[eA.HorizStart + ia];
+                            for (int ib = 0; ib < eB.HorizCount; ib++)
                             {
-                                AddImplicitJunction(hit, wA.StrokeWidth >= wB.StrokeWidth ? wA : wB);
+                                var segB = horizSegments[eB.HorizStart + ib];
+                                ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet: true);
                             }
-                            continue;
                         }
-
-                        // Hai dây độc lập cắt nhau (No Contact): yêu cầu giao điểm nằm gọn trong lòng cả 2 đoạn và cách xa nút/chân thiết bị
-                        if (distFromAEnds < 6.0 || distFromBEnds < 6.0)
-                            continue;
-                        if (IsNearAny(hit, junctionCoords, 81.0) || IsNearAny(hit, terminalCoords, 81.0))
-                            continue;
-
-                        bool aHoriz = Math.Abs(va.Y) <= 0.8 && Math.Abs(va.X) > 2.0;
-                        bool bHoriz = Math.Abs(vb.Y) <= 0.8 && Math.Abs(vb.X) > 2.0;
-                        bool aVert = Math.Abs(va.X) <= 0.8 && Math.Abs(va.Y) > 2.0;
-                        bool bVert = Math.Abs(vb.X) <= 0.8 && Math.Abs(vb.Y) > 2.0;
-
-                        // Chỉ vẽ cầu nhảy (crossing jump) khi 2 dây cắt nhau vuông góc (hoặc cắt chéo rõ rệt >= ~20°)
-                        double crossSin = Math.Abs(va.X * vb.Y - va.Y * vb.X) / (lenA * lenB);
-                        if (crossSin < 0.34)
-                            continue;
-
-                        // Chuẩn sơ đồ điện IEC/IEEE: dây nằm ngang vẽ cầu nhảy bán nguyệt vắt qua dây đứng!
-                        if (aHoriz && bVert)
+                    }
+                    if (eA.HasTiltedVert || eB.HasTiltedVert)
+                    {
+                        for (int ia = 0; ia < eA.VertCount; ia++)
                         {
-                            double r = Math.Clamp(5.5 + wB.StrokeWidth * 0.45, 5.5, 7.8);
-                            AddJump(wA, sa, tA, hit, r);
-                        }
-                        else if (bHoriz && aVert)
-                        {
-                            double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
-                            AddJump(wB, sb, tB, hit, r);
-                        }
-                        else
-                        {
-                            // Dây chéo cắt dây thẳng hoặc 2 dây chéo: dây vẽ sau nhảy qua dây vẽ trước
-                            double r = Math.Clamp(5.5 + wA.StrokeWidth * 0.45, 5.5, 7.8);
-                            AddJump(wB, sb, tB, hit, r);
+                            var segA = vertSegments[eA.VertStart + ia];
+                            for (int ib = 0; ib < eB.VertCount; ib++)
+                            {
+                                var segB = vertSegments[eB.VertStart + ib];
+                                ProcessSegmentPair(eA.Wire, in segA, eB.Wire, in segB, sameNet: true);
+                            }
                         }
                     }
                 }
@@ -1105,6 +1304,19 @@ public static class WireRouter
             if (x > r.Left + 2 && x < r.Right - 2 && maxY > r.Top + 2 && minY < r.Bottom - 2) return true;
         }
         return false;
+    }
+
+    private static void RegisterSegments(IReadOnlyList<SimPoint> pts, List<HorizontalSegment> usedH, List<VerticalSegment> usedV)
+    {
+        for (int i = 0; i < pts.Count - 1; i++)
+        {
+            SimPoint a = pts[i];
+            SimPoint b = pts[i + 1];
+            if (Math.Abs(a.Y - b.Y) < 0.5 && Math.Abs(a.X - b.X) > 2.0)
+                usedH.Add(new HorizontalSegment(a.Y, Math.Min(a.X, b.X), Math.Max(a.X, b.X)));
+            else if (Math.Abs(a.X - b.X) < 0.5 && Math.Abs(a.Y - b.Y) > 2.0)
+                usedV.Add(new VerticalSegment(a.X, Math.Min(a.Y, b.Y), Math.Max(a.Y, b.Y)));
+        }
     }
 
     private static void RegisterSegments(List<Point> pts, List<HorizontalSegment> usedH, List<VerticalSegment> usedV)

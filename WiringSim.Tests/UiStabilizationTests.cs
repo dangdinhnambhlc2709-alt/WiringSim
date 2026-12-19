@@ -1,14 +1,20 @@
+using System.Collections;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Components.Loads;
+using WiringSim.Models.Components.Sources;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Plc;
 using WiringSim.Models.Schematic;
 using WiringSim.Models.Serialization;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace WiringSim.Tests;
 
@@ -18,6 +24,12 @@ namespace WiringSim.Tests;
 /// </summary>
 public sealed class UiStabilizationTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public UiStabilizationTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
     [Fact]
     public void S50_UndoDedup_SavedAtExcluded_AndNoSpuriousUndo()
     {
@@ -154,6 +166,441 @@ public sealed class UiStabilizationTests
         // Xác nhận BuildWatchDataRow không gọi PushUndoSnapshot cho IsSelectedForModify / ModifyValue
         Assert.Equal(2, CountOccurrences(buildWatchBody, "PushUndoSnapshot()"));
         Assert.Equal(4, CountOccurrences(buildForceBody, "PushUndoSnapshot()"));
+    }
+
+    [Fact]
+    public void S54_WireRouter_AnalyzeWireTopology_AabbPrunedAndParity()
+    {
+        string root = FindSolutionRoot();
+
+        // =====================================================================
+        // 1. KIỂM THỬ CHỨC NĂNG TRỰC TIẾP TRÊN AnalyzeWireTopology (Headless net8.0)
+        //    WiringSim.Tests.csproj chỉ tham chiếu trực tiếp WiringSim.Core -> nạp
+        //    WiringSim.Avalonia.dll (net8.0) qua AssemblyLoadContext chia sẻ WiringSim.Core
+        //    và nạp thêm WiringSim.dll (WPF net8.0-windows) nếu chạy trên Windows có Desktop Runtime.
+        // =====================================================================
+        MethodInfo avaloniaAnalyze = LoadWireRouterAnalyzeMethod(root, isWpf: false);
+        Assert.NotNull(avaloniaAnalyze);
+
+        MethodInfo? wpfAnalyze = TryLoadWpfWireRouterAnalyzeMethod(root);
+
+        VerifyAnalyzeWireTopologyFunctionalAndBenchmark("Avalonia", avaloniaAnalyze);
+        if (wpfAnalyze is not null)
+        {
+            VerifyAnalyzeWireTopologyFunctionalAndBenchmark("WPF", wpfAnalyze);
+        }
+        else
+        {
+            _output.WriteLine("[S54] WPF runtime assembly skipped (non-Windows or WindowsDesktop shared framework unavailable); verified via Avalonia functional run + full static parity.");
+        }
+
+        // =====================================================================
+        // 2. KIỂM TĨNH PARITY & ĐƯỜNG NÓNG TRÊN CẢ 2 NỀN (WPF & AVALONIA)
+        // =====================================================================
+        string wpfRouterPath = Path.Combine(root, "WiringSim", "UI", "Helpers", "WireRouter.cs");
+        string avaRouterPath = Path.Combine(root, "WiringSim.Avalonia", "Helpers", "WireRouter.cs");
+        string wpfCanvasPath = Path.Combine(root, "WiringSim", "UI", "Controls", "WiringCanvasControl.cs");
+        string mainWinPath = Path.Combine(root, "WiringSim", "UI", "MainWindow.xaml.cs");
+        string avaCanvasPath = Path.Combine(root, "WiringSim.Avalonia", "Controls", "AvaloniaWiringCanvas.cs");
+
+        string wpfRouterStripped = StripCommentsAndStrings(File.ReadAllText(wpfRouterPath));
+        string avaRouterStripped = StripCommentsAndStrings(File.ReadAllText(avaRouterPath));
+        string wpfCanvasStripped = StripCommentsAndStrings(File.ReadAllText(wpfCanvasPath));
+        string mainWinStripped = StripCommentsAndStrings(File.ReadAllText(mainWinPath));
+        string avaCanvasStripped = StripCommentsAndStrings(File.ReadAllText(avaCanvasPath));
+
+        // 2a. Parity AnalyzeWireTopology trên cả WPF và Avalonia: AABB + tách ngang-đứng + crossSin < 0.34 + Terminal NetRoot
+        string wpfTopoBody = ExtractMethodBody(wpfRouterStripped, "public static WireTopologyAnalysis AnalyzeWireTopology(");
+        string avaTopoBody = ExtractMethodBody(avaRouterStripped, "public static WireTopologyAnalysis AnalyzeWireTopology(");
+
+        foreach ((string label, string body) in new[] { ("WPF", wpfTopoBody), ("Avalonia", avaTopoBody) })
+        {
+            Assert.Contains("crossSin < 0.34", body);
+            Assert.Contains("Terminal NetRoot", body);
+            Assert.Contains("horizSegments", body);
+            Assert.Contains("vertSegments", body);
+            Assert.Contains("eA.MaxX < eB.MinX", body);
+            Assert.Contains("segA.MaxX < segB.MinX", body);
+        }
+
+        // 2b. WPF WiringCanvasControl: NotifySimulationTickCompleted, không gọi AnalyzeWireTopology ở OnRender/OnMouseMove,
+        //     và cache CubicBezierSpan dùng chung cho vẽ + hit-test
+        Assert.Contains("public void NotifySimulationTickCompleted()", wpfCanvasStripped);
+        string wpfNotifyTickBody = ExtractMethodBody(wpfCanvasStripped, "public void NotifySimulationTickCompleted()");
+        Assert.Contains("ComputeDiscreteSimVisualHash()", wpfNotifyTickBody);
+
+        string wpfSetFaultBody = ExtractMethodBody(wpfCanvasStripped, "public void SetFaultOverlay(");
+        Assert.Contains("ReferenceEquals(_activeFault, fault)", wpfSetFaultBody);
+
+        string wpfOnRenderBody = ExtractMethodBody(wpfCanvasStripped, "protected override void OnRender(");
+        string wpfOnMouseMoveBody = ExtractMethodBody(wpfCanvasStripped, "protected override void OnMouseMove(");
+        Assert.DoesNotContain("AnalyzeWireTopology", wpfOnRenderBody);
+        Assert.DoesNotContain("AnalyzeWireTopology", wpfOnMouseMoveBody);
+
+        Assert.Contains("_curvedSpanCache", wpfCanvasStripped);
+        string wpfGetGeomBody = ExtractMethodBody(wpfCanvasStripped, "private StreamGeometry GetOrBuildWireGeometry(");
+        string wpfDrawHandlesBody = ExtractMethodBody(wpfCanvasStripped, "private void DrawWireControlHandles(");
+        string wpfHitHandlesBody = ExtractMethodBody(wpfCanvasStripped, "private bool IsPointNearAnyWireHandle(");
+        string wpfDragHandlesBody = ExtractMethodBody(wpfCanvasStripped, "private bool TryBeginDragWireControlHandle(");
+
+        Assert.Contains("GetOrComputeCurvedSpans(", wpfGetGeomBody);
+        Assert.Contains("GetOrComputeCurvedSpans(", wpfDrawHandlesBody);
+        Assert.Contains("GetOrComputeCurvedSpans(", wpfHitHandlesBody);
+        Assert.Contains("GetOrComputeCurvedSpans(", wpfDragHandlesBody);
+        Assert.DoesNotContain("ComputeSmoothCurveSpans(", wpfDrawHandlesBody);
+        Assert.DoesNotContain("ComputeSmoothCurveSpans(", wpfHitHandlesBody);
+        Assert.DoesNotContain("ComputeSmoothCurveSpans(", wpfDragHandlesBody);
+
+        // 2c. MainWindow.xaml.cs: gọi WiringCanvas.NotifySimulationTickCompleted() trong handler SimulationTickCompleted
+        int tickHookIdx = mainWinStripped.IndexOf("_simEngine.SimulationTickCompleted +=", StringComparison.Ordinal);
+        Assert.True(tickHookIdx >= 0, "MainWindow SimulationTickCompleted subscription not found.");
+        string tickHandlerBody = ExtractMethodBody(mainWinStripped, "_simEngine.SimulationTickCompleted +=");
+        Assert.Contains("WiringCanvas.NotifySimulationTickCompleted()", tickHandlerBody);
+        Assert.DoesNotContain("WiringCanvas.InvalidateVisual()", tickHandlerBody);
+        Assert.Contains("_plcMonitorTickDivider % 2 == 0", tickHandlerBody);
+
+        // 2d. AvaloniaWiringCanvas.cs: không gọi AnalyzeWireTopology trong OnPointerMoved/FlushPendingDragMove và không còn .Take(2).ToArray()
+        string avaPointerMovedBody = ExtractMethodBody(avaCanvasStripped, "protected override void OnPointerMoved(");
+        string avaFlushDragBody = ExtractMethodBody(avaCanvasStripped, "private void FlushPendingDragMove(");
+        string avaSchedDragBody = ExtractMethodBody(avaCanvasStripped, "private void ScheduleDragMoveFlush()");
+
+        Assert.DoesNotContain("AnalyzeWireTopology", avaPointerMovedBody);
+        Assert.DoesNotContain("AnalyzeWireTopology", avaFlushDragBody);
+        Assert.DoesNotContain("Take(2).ToArray()", avaCanvasStripped);
+        Assert.Contains("_dragFlushRafCallback", avaSchedDragBody);
+    }
+
+    private void VerifyAnalyzeWireTopologyFunctionalAndBenchmark(string platformName, MethodInfo analyzeMethod)
+    {
+        // Bố trí 5 thiết bị bao quanh vùng trung tâm [200..600] x [200..600] để mọi chân đấu nối nằm xa giao điểm (400, 400)
+        var src1 = new DcSourceComponent { X = 20, Y = 300 };     // Plus=(60,400), Minus=(100,400)
+        var lamp1 = new PilotLightComponent { X = 700, Y = 300 };
+        var src2 = new DcSourceComponent { X = 360, Y = 20 };     // Plus=(400,120), Minus=(440,120)
+        var lamp2 = new PilotLightComponent { X = 360, Y = 700 };
+        var lamp3 = new PilotLightComponent { X = 700, Y = 650 };
+        IReadOnlyList<ElectricalComponent> comps = [src1, lamp1, src2, lamp2, lamp3];
+
+        // (i) Giao cắt gần song song (crossSin < 0.34, khác NetRoot) -> 0 jump arc, 0 implicit junction
+        var wHoriz1 = new WireModel(src1.PlusTerminal, lamp1.X1, WireColorPreset.Red_L1_DCPlus)
+        {
+            RoutedPoints = [new SimPoint(60, 400), new SimPoint(700, 400)]
+        };
+        var wShallow = new WireModel(src2.PlusTerminal, lamp2.X1, WireColorPreset.Blue_L3)
+        {
+            // Đoạn (100,385)->(700,415) cắt (60,400)->(700,400) tại (400,400) với góc ~2.86° (crossSin ≈ 0.05 < 0.34)
+            RoutedPoints = [new SimPoint(400, 120), new SimPoint(100, 385), new SimPoint(700, 415), new SimPoint(400, 700)]
+        };
+        var shallowRes = InvokeAnalyzeTopology(analyzeMethod, [wHoriz1, wShallow], comps, WireRoutingStyle.Orthogonal);
+        Assert.Equal(0, shallowRes.TotalJumps);
+        Assert.Equal(0, shallowRes.ImplicitDotCount);
+
+        // (ii) Giao cắt vuông góc (crossSin = 1.0 >= 0.34, khác NetRoot) -> đúng 1 cầu nhảy trên dây ngang tại (400, 400)
+        var wVert = new WireModel(src2.PlusTerminal, lamp2.X1, WireColorPreset.Blue_L3)
+        {
+            RoutedPoints = [new SimPoint(400, 120), new SimPoint(400, 700)]
+        };
+        var orthoRes = InvokeAnalyzeTopology(analyzeMethod, [wHoriz1, wVert], comps, WireRoutingStyle.Orthogonal);
+        Assert.Equal(1, orthoRes.TotalJumps);
+        Assert.Equal(0, orthoRes.ImplicitDotCount);
+        Assert.Same(wHoriz1, orthoRes.FirstJumpWire);
+        Assert.InRange(orthoRes.FirstJumpX, 399.9, 400.1);
+        Assert.InRange(orthoRes.FirstJumpY, 399.9, 400.1);
+
+        // Hợp đồng BH-05: Chế độ Curved bỏ qua topology
+        var curvedRes = InvokeAnalyzeTopology(analyzeMethod, [wHoriz1, wVert], comps, WireRoutingStyle.Curved);
+        Assert.Equal(0, curvedRes.TotalJumps);
+        Assert.Equal(0, curvedRes.ImplicitDotCount);
+
+        // (iii-a) Hai dây CÙNG NetRoot (chia sẻ src1.PlusTerminal) rẽ nhánh chữ T tại (400, 400) -> 0 crossing giả, 1 chấm nối T
+        var wSameNetBranch = new WireModel(src1.PlusTerminal, lamp3.X1, WireColorPreset.Red_L1_DCPlus)
+        {
+            RoutedPoints = [new SimPoint(60, 400), new SimPoint(400, 400), new SimPoint(400, 650), new SimPoint(700, 650)]
+        };
+        var sameNetRes = InvokeAnalyzeTopology(analyzeMethod, [wHoriz1, wSameNetBranch], comps, WireRoutingStyle.Orthogonal);
+        Assert.Equal(0, sameNetRes.TotalJumps);
+        Assert.Equal(1, sameNetRes.ImplicitDotCount);
+        Assert.InRange(sameNetRes.FirstDotX, 399.9, 400.1);
+        Assert.InRange(sameNetRes.FirstDotY, 399.9, 400.1);
+
+        // (iii-b) Hai dây KHÁC NetRoot có chung đỉnh góc nội bộ (400, 400) nhưng không cắt xuyên -> 0 chấm nối giả nhờ khóa Terminal NetRoot
+        var wCornerA = new WireModel(src1.PlusTerminal, lamp1.X1, WireColorPreset.Red_L1_DCPlus)
+        {
+            RoutedPoints = [new SimPoint(60, 400), new SimPoint(400, 400), new SimPoint(400, 220), new SimPoint(700, 220)]
+        };
+        var wCornerB = new WireModel(src2.PlusTerminal, lamp2.X1, WireColorPreset.Blue_L3)
+        {
+            RoutedPoints = [new SimPoint(400, 700), new SimPoint(400, 400), new SimPoint(220, 400), new SimPoint(220, 120)]
+        };
+        var diffNetCornerRes = InvokeAnalyzeTopology(analyzeMethod, [wCornerA, wCornerB], comps, WireRoutingStyle.Orthogonal);
+        Assert.Equal(0, diffNetCornerRes.TotalJumps);
+        Assert.Equal(0, diffNetCornerRes.ImplicitDotCount);
+
+        // Đo nhanh Stopwatch trên mạch 60 dây (30 ngang + 30 đứng phân bố theo cụm không gian)
+        var benchComps = new List<ElectricalComponent>(64);
+        var benchWires = new List<WireModel>(60);
+        for (int k = 0; k < 30; k++)
+        {
+            int cluster = k / 10;
+            double offset = cluster * 1200.0;
+            int local = k % 10;
+
+            var sH = new DcSourceComponent { X = offset + 10, Y = offset + 180 + local * 30 };
+            var lH = new PilotLightComponent { X = offset + 800, Y = offset + 180 + local * 30 };
+            double y = offset + 220 + local * 30;
+            var wH = new WireModel(sH.PlusTerminal, lH.X1, WireColorPreset.Red_L1_DCPlus)
+            {
+                RoutedPoints = [new SimPoint(offset + 120, y), new SimPoint(offset + 680, y)]
+            };
+
+            var sV = new DcSourceComponent { X = offset + 180 + local * 30, Y = offset + 10 };
+            var lV = new PilotLightComponent { X = offset + 180 + local * 30, Y = offset + 800 };
+            double x = offset + 220 + local * 30;
+            var wV = new WireModel(sV.PlusTerminal, lV.X1, WireColorPreset.Blue_L3)
+            {
+                RoutedPoints = [new SimPoint(x, offset + 120), new SimPoint(x, offset + 680)]
+            };
+
+            benchComps.Add(sH);
+            benchComps.Add(lH);
+            benchComps.Add(sV);
+            benchComps.Add(lV);
+            benchWires.Add(wH);
+            benchWires.Add(wV);
+        }
+
+        // Khởi động JIT
+        for (int w = 0; w < 3; w++)
+        {
+            var warm = InvokeAnalyzeTopology(analyzeMethod, benchWires, benchComps, WireRoutingStyle.Orthogonal);
+            Assert.Equal(300, warm.TotalJumps); // 3 cụm độc lập x (10 ngang x 10 đứng) = 300 giao điểm
+        }
+
+        const int runs = 20;
+        var sw = Stopwatch.StartNew();
+        int totalJumpsSum = 0;
+        for (int r = 0; r < runs; r++)
+        {
+            var res = InvokeAnalyzeTopology(analyzeMethod, benchWires, benchComps, WireRoutingStyle.Orthogonal);
+            totalJumpsSum += res.TotalJumps;
+        }
+        sw.Stop();
+        Assert.Equal(300 * runs, totalJumpsSum);
+
+        double avgMs = sw.Elapsed.TotalMilliseconds / runs;
+        _output.WriteLine($"[S54 AnalyzeWireTopology] Platform={platformName}, Wires={benchWires.Count}, Crossings=300, Runs={runs} => Avg={avgMs:F4} ms/call");
+    }
+
+    private readonly record struct TopologyInvokeSummary(
+        int TotalJumps,
+        int ImplicitDotCount,
+        WireModel? FirstJumpWire,
+        double FirstJumpX,
+        double FirstJumpY,
+        double FirstDotX,
+        double FirstDotY);
+
+    private static TopologyInvokeSummary InvokeAnalyzeTopology(
+        MethodInfo analyzeMethod,
+        IReadOnlyList<WireModel> wires,
+        IReadOnlyList<ElectricalComponent> components,
+        WireRoutingStyle style)
+    {
+        object? analysisObj = analyzeMethod.Invoke(null, [wires, components, style]);
+        Assert.NotNull(analysisObj);
+
+        var type = analysisObj!.GetType();
+        var jumpsDict = (IDictionary)type.GetProperty("JumpsByWire")!.GetValue(analysisObj)!;
+        var dotsList = (IList)type.GetProperty("ImplicitJunctionDots")!.GetValue(analysisObj)!;
+
+        int totalJumps = 0;
+        WireModel? firstWire = null;
+        double firstJumpX = 0, firstJumpY = 0;
+
+        foreach (DictionaryEntry entry in jumpsDict)
+        {
+            var wire = (WireModel)entry.Key;
+            var list = (IList)entry.Value!;
+            if (list.Count > 0 && firstWire is null)
+            {
+                firstWire = wire;
+                object jumpItem = list[0]!;
+                object interPt = jumpItem.GetType().GetProperty("Intersection")!.GetValue(jumpItem)!;
+                firstJumpX = (double)interPt.GetType().GetProperty("X")!.GetValue(interPt)!;
+                firstJumpY = (double)interPt.GetType().GetProperty("Y")!.GetValue(interPt)!;
+            }
+            totalJumps += list.Count;
+        }
+
+        double firstDotX = 0, firstDotY = 0;
+        if (dotsList.Count > 0)
+        {
+            object dotItem = dotsList[0]!;
+            object posPt = dotItem.GetType().GetProperty("Position")!.GetValue(dotItem)!;
+            firstDotX = (double)posPt.GetType().GetProperty("X")!.GetValue(posPt)!;
+            firstDotY = (double)posPt.GetType().GetProperty("Y")!.GetValue(posPt)!;
+        }
+
+        return new TopologyInvokeSummary(totalJumps, dotsList.Count, firstWire, firstJumpX, firstJumpY, firstDotX, firstDotY);
+    }
+
+    private static MethodInfo LoadWireRouterAnalyzeMethod(string solutionRoot, bool isWpf)
+    {
+        string preferredConfig = AppContext.BaseDirectory.Contains("Release", StringComparison.OrdinalIgnoreCase)
+            ? "Release"
+            : "Debug";
+        string fallbackConfig = preferredConfig == "Debug" ? "Release" : "Debug";
+
+        string projName = isWpf ? "WiringSim" : "WiringSim.Avalonia";
+        string tfm = isWpf ? "net8.0-windows" : "net8.0";
+        string dllName = isWpf ? "WiringSim.dll" : "WiringSim.Avalonia.dll";
+        string routerTypeName = isWpf ? "WiringSim.UI.Helpers.WireRouter" : "WiringSim.Avalonia.Helpers.WireRouter";
+
+        string dllPath = Path.Combine(solutionRoot, projName, "bin", preferredConfig, tfm, dllName);
+        if (!File.Exists(dllPath))
+            dllPath = Path.Combine(solutionRoot, projName, "bin", fallbackConfig, tfm, dllName);
+
+        Assert.True(File.Exists(dllPath), $"Expected compiled assembly not found: {dllPath}");
+
+        var alc = new IsolatedUiRouterLoadContext(dllPath, includeWindowsDesktopSharedFramework: isWpf);
+        Assembly asm = alc.LoadFromAssemblyPath(dllPath);
+        Type? routerType = asm.GetType(routerTypeName, throwOnError: true);
+        Assert.NotNull(routerType);
+
+        MethodInfo? method = routerType!.GetMethod("AnalyzeWireTopology", BindingFlags.Public | BindingFlags.Static);
+        Assert.NotNull(method);
+        return method!;
+    }
+
+    private static MethodInfo? TryLoadWpfWireRouterAnalyzeMethod(string solutionRoot)
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        try
+        {
+            if (IsolatedUiRouterLoadContext.FindWindowsDesktopSharedDir() is null)
+                return null;
+            return LoadWireRouterAnalyzeMethod(solutionRoot, isWpf: true);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private sealed class IsolatedUiRouterLoadContext : AssemblyLoadContext
+    {
+        private readonly Dictionary<string, string> _nugetDllPaths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly string _baseDir;
+        private readonly string? _windowsDesktopDir;
+
+        public IsolatedUiRouterLoadContext(string mainAssemblyPath, bool includeWindowsDesktopSharedFramework)
+            : base(isCollectible: false)
+        {
+            _baseDir = Path.GetDirectoryName(mainAssemblyPath)!;
+            _windowsDesktopDir = includeWindowsDesktopSharedFramework ? FindWindowsDesktopSharedDir() : null;
+
+            string depsPath = Path.ChangeExtension(mainAssemblyPath, ".deps.json");
+            if (File.Exists(depsPath))
+            {
+                PopulateNuGetMapFromDepsJson(depsPath);
+            }
+        }
+
+        public static string? FindWindowsDesktopSharedDir()
+        {
+            string? coreLibDir = Path.GetDirectoryName(typeof(object).Assembly.Location);
+            if (string.IsNullOrWhiteSpace(coreLibDir)) return null;
+
+            DirectoryInfo? netCoreVersionDir = new DirectoryInfo(coreLibDir);
+            DirectoryInfo? sharedDir = netCoreVersionDir.Parent?.Parent;
+            if (sharedDir is null) return null;
+
+            string desktopRoot = Path.Combine(sharedDir.FullName, "Microsoft.WindowsDesktop.App");
+            if (!Directory.Exists(desktopRoot)) return null;
+
+            string exactMatch = Path.Combine(desktopRoot, netCoreVersionDir.Name);
+            if (Directory.Exists(exactMatch)) return exactMatch;
+
+            string majorMinorPrefix = "8.0.";
+            return Directory.GetDirectories(desktopRoot)
+                .Where(d => Path.GetFileName(d).StartsWith(majorMinorPrefix, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+        }
+
+        private void PopulateNuGetMapFromDepsJson(string depsPath)
+        {
+            string? nugetRoot = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
+            if (string.IsNullOrWhiteSpace(nugetRoot))
+                nugetRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+            if (!Directory.Exists(nugetRoot))
+                return;
+
+            var rootNode = JsonNode.Parse(File.ReadAllText(depsPath))?.AsObject();
+            if (rootNode is null) return;
+
+            var libraries = rootNode["libraries"]?.AsObject();
+            var targets = rootNode["targets"]?.AsObject();
+            if (libraries is null || targets is null) return;
+
+            var libRelPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in libraries)
+            {
+                string? type = kv.Value?["type"]?.GetValue<string>();
+                string? path = kv.Value?["path"]?.GetValue<string>();
+                if (string.Equals(type, "package", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(path))
+                    libRelPaths[kv.Key] = path;
+            }
+
+            foreach (var targetKv in targets)
+            {
+                if (targetKv.Value is not JsonObject targetPackages) continue;
+                foreach (var pkgKv in targetPackages)
+                {
+                    if (!libRelPaths.TryGetValue(pkgKv.Key, out string? pkgRelPath)) continue;
+                    if (pkgKv.Value?["runtime"] is not JsonObject runtimeObj) continue;
+
+                    foreach (var rtFileKv in runtimeObj)
+                    {
+                        if (!rtFileKv.Key.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+                        string asmSimpleName = Path.GetFileNameWithoutExtension(rtFileKv.Key);
+                        string candidate = Path.Combine(
+                            nugetRoot,
+                            pkgRelPath.Replace('/', Path.DirectorySeparatorChar),
+                            rtFileKv.Key.Replace('/', Path.DirectorySeparatorChar));
+                        if (File.Exists(candidate))
+                            _nugetDllPaths.TryAdd(asmSimpleName, candidate);
+                    }
+                }
+            }
+        }
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            string? simpleName = assemblyName.Name;
+            if (string.IsNullOrWhiteSpace(simpleName))
+                return null;
+
+            if (string.Equals(simpleName, "WiringSim.Core", StringComparison.OrdinalIgnoreCase))
+                return typeof(WireModel).Assembly;
+
+            string localCandidate = Path.Combine(_baseDir, simpleName + ".dll");
+            if (File.Exists(localCandidate))
+                return LoadFromAssemblyPath(localCandidate);
+
+            if (_nugetDllPaths.TryGetValue(simpleName, out string? nugetPath) && File.Exists(nugetPath))
+                return LoadFromAssemblyPath(nugetPath);
+
+            if (_windowsDesktopDir is not null)
+            {
+                string desktopCandidate = Path.Combine(_windowsDesktopDir, simpleName + ".dll");
+                if (File.Exists(desktopCandidate))
+                    return LoadFromAssemblyPath(desktopCandidate);
+            }
+
+            return null;
+        }
     }
 
     private static void AssertEveryPushUndoHasDiffGuard(string methodName, string methodBody)

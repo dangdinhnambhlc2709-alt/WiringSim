@@ -146,7 +146,7 @@ public partial class MainWindow : Window
         _simEngine.SimulationTickCompleted += () =>
         {
             WiringCanvas.SetFaultOverlay(_simEngine.ActiveFault);
-            WiringCanvas.InvalidateVisual();
+            WiringCanvas.NotifySimulationTickCompleted();
             _schematicWindow?.RefreshVisuals();
             if (_plcLadderWindow is { IsVisible: true } && (++_plcMonitorTickDivider % 2 == 0))
             {
