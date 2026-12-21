@@ -343,7 +343,7 @@ public static partial class ComponentRenderer
         string info = rn.IsTripped
             ? LocalizationManager.Get("Str.Vis.OverloadTrip")
             : $"{rangeLbl} [{modeTag}] {rn.MeasuredCurrentAmps:0.0}A";
-        var infoFt = FormatText(info, 7.3, BoldTypeface, CreateSolid(rn.IsTripped ? "#FCA5A5" : "#E2E8F0"), dpiScale);
+        var infoFt = FormatText(info, 7.3, BoldTypeface, CreateSolid(rn.IsTripped ? "#FCA5A5" : "#E2E8F0"), dpiScale, cacheable: false);
         dc.DrawText(infoFt, new Point(ctrlBox.X + 5, ctrlBox.Y + 2.5));
 
         // Thanh tích lũy nhiệt
@@ -448,7 +448,7 @@ public static partial class ComponentRenderer
         Brush digitBrush = timer.IsTimedOut
             ? CreateSolid("#4ADE80")
             : (timer.IsCountingActive ? CreateSolid("#FDE047") : CreateSolid("#38BDF8"));
-        var digitTxt = FormatText(secStr, 13.5, MonoTypeface, digitBrush, dpiScale);
+        var digitTxt = FormatText(secStr, 13.5, MonoTypeface, digitBrush, dpiScale, cacheable: false);
         dc.DrawText(digitTxt, new Point(lcd.X + (lcd.Width - digitTxt.Width) / 2.0, lcd.Y + 7.0));
 
         // Thanh tiến trình thời gian thực
@@ -602,7 +602,7 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateVerticalGradient("#F8FAFC", "#94A3B8"), CreatePen("#475569", 1.2), dialCenter, 16.5, 16.5);
 
         // 12 khía bám tay hướng tâm quanh viền núm vặn xoay theo góc thực tế
-        dc.PushTransform(new RotateTransform(ah3.GetDialAngleDegrees(), dialCenter.X, dialCenter.Y));
+        dc.PushTransform(GetCachedRotateTransform(ah3.GetDialAngleDegrees(), dialCenter.X, dialCenter.Y));
         Pen knurlPen = CreatePen("#64748B", 1.0);
         for (int k = 0; k < 12; k++)
         {
@@ -625,7 +625,7 @@ public static partial class ComponentRenderer
         string timeText = ah3.IsCoilEnergized
             ? $"{ah3.FormatDuration(ah3.ElapsedSeconds)} / {ah3.FormatDuration(ah3.DelaySeconds)}"
             : ah3.FormatDuration(ah3.DelaySeconds);
-        var valFt = FormatText(timeText, 7.6, MonoTypeface, Brushes.White, dpiScale);
+        var valFt = FormatText(timeText, 7.6, MonoTypeface, Brushes.White, dpiScale, cacheable: false);
         Rect valPill = new(dialCenter.X - valFt.Width / 2.0 - 5, shell.Bottom - 15.5, valFt.Width + 10, 13.5);
         dc.DrawRoundedRectangle(CreateSolid("#0F172A"), CreatePen("#475569", 0.8), valPill, 3, 3);
         dc.DrawText(valFt, new Point(valPill.X + 5, valPill.Y + 1.0));

@@ -155,14 +155,42 @@ public sealed class WiringCanvasControl : FrameworkElement
 
     private static readonly Typeface TooltipTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
     private static readonly Typeface PlusTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly Typeface ShortCircuitBoltTypeface = new("Segoe UI Symbol");
+    private static readonly Typeface ShortCircuitTagTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly DashStyle DraftWireDashStyle = CreateFrozenDraftDashStyle();
     private static readonly Pen WireHitTestPen = CreateFrozenHitPen();
     private static readonly Pen GhostOutlinePen = CreateFrozenDashPen("#38BDF8", 1.8, DashStyles.Dash);
     private static readonly Pen MissingConnDashPen = CreateFrozenDashPen("#EF4444", 2.4, DashStyles.Dash);
 
+    private static readonly Dictionary<(string Hex, int ThicknessTenths), Pen> DraftDashPenCache = new();
     private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), Pen> FlowDashPenCache = new();
     private static readonly Dictionary<(int ThicknessTenths, int PhaseStep), Pen> FaultDashPenCache = new();
     private static readonly Dictionary<(int ThicknessTenths, byte AlphaBucket), Pen> FaultGlowPenCache = new();
     private static readonly Dictionary<(bool IsDark, bool ShowMinor), DrawingBrush> GridBrushCache = new();
+
+    private static DashStyle CreateFrozenDraftDashStyle()
+    {
+        var ds = new DashStyle([4.0, 3.0], 0.0);
+        ds.Freeze();
+        return ds;
+    }
+
+    private static Pen GetCachedDraftDashPen(string brightHex, double thickness)
+    {
+        int thickTenths = (int)Math.Round(thickness * 10.0);
+        var key = (brightHex, thickTenths);
+        if (DraftDashPenCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var p = new Pen(ComponentRenderer.CreateSolid(brightHex), thickTenths / 10.0)
+        {
+            DashStyle = DraftWireDashStyle,
+            DashCap = PenLineCap.Round
+        };
+        p.Freeze();
+        DraftDashPenCache[key] = p;
+        return p;
+    }
 
     private static Pen CreateFrozenHitPen()
     {
@@ -498,7 +526,7 @@ public sealed class WiringCanvasControl : FrameworkElement
                         break;
                     case TimerOnDelayComponent tm:
                         h = (h * 31) + (tm.IsCoilEnergized ? 1 : 0) + (tm.IsTimedOut ? 2 : 0) + (tm.IsStarActive ? 4 : 0)
-                            + ((int)tm.SupplyStatus << 4) + (int)Math.Round(tm.RemainingSeconds * 10);
+                            + (tm.IsDeltaActive ? 8 : 0) + ((int)tm.SupplyStatus << 4) + (int)Math.Round(tm.RemainingSeconds * 10);
                         break;
                     case RotaryTimerAh3Component ah3:
                         h = (h * 31) + (ah3.IsCoilEnergized ? 1 : 0) + (ah3.IsTimeUp ? 2 : 0)
@@ -535,6 +563,9 @@ public sealed class WiringCanvasControl : FrameworkElement
                         break;
                     case AmmeterComponent am:
                         h = (h * 31) + (am.IsOverRange ? 1 : 0) + (int)Math.Round(am.DisplayedAmps * 10);
+                        break;
+                    case CurrentTransformerComponent ct:
+                        h = (h * 31) + (int)Math.Round(ct.PrimaryCurrentAmps * 10) + ((int)Math.Round(ct.SecondaryCurrentAmps * 100) << 12);
                         break;
                     case IndustrialSensorComponent sensor:
                         h = (h * 31) + (sensor.IsPowered ? 1 : 0) + (sensor.IsOut1Closed ? 2 : 0) + (sensor.IsOut2Closed ? 4 : 0)
@@ -584,6 +615,9 @@ public sealed class WiringCanvasControl : FrameworkElement
                         break;
                     case DcSourceComponent dc:
                         h = (h * 31) + (int)Math.Round(dc.OutputVoltage * 10);
+                        break;
+                    case Ac3PhaseSourceComponent ac3:
+                        h = (h * 31) + (ac3.IsL1Lost ? 1 : 0) + (ac3.IsL2Lost ? 2 : 0) + (ac3.IsL3Lost ? 4 : 0);
                         break;
                 }
                 if (c is ITwoWireSensorDevice twoWire && c is not IndustrialSensorComponent)
@@ -2610,12 +2644,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         var geom = WireRouter.BuildPreviewGeometry(previewPts, _wireStartTerminal.EffectiveSide, endSide, RoutingStyle);
         var (_, brightHex, _) = GetWirePaletteColors(ActiveWireColor, ThemeManager.IsEffectiveDark);
 
-        var dashPen = new Pen(ComponentRenderer.CreateSolid(brightHex), ActiveWireStrokeWidth)
-        {
-            DashStyle = new DashStyle([4, 3], 0),
-            DashCap = PenLineCap.Round
-        };
-        dashPen.Freeze();
+        Pen dashPen = GetCachedDraftDashPen(brightHex, ActiveWireStrokeWidth);
         dc.DrawGeometry(null, dashPen, geom);
 
         foreach (var wp in _draftWaypoints)
@@ -2638,11 +2667,11 @@ public sealed class WiringCanvasControl : FrameworkElement
         dc.DrawEllipse(null, ComponentRenderer.CreatePen("#F87171", 2.4), p, outerRadius, outerRadius);
         dc.DrawEllipse(ComponentRenderer.CreateSolid("#DC2626"), ComponentRenderer.CreatePen("#FEF2F2", 2.0), p, 12, 12);
 
-        var bolt = ComponentRenderer.FormatText("⚡", 12, new Typeface("Segoe UI Symbol"), Brushes.White, dpiScale);
+        var bolt = ComponentRenderer.FormatText("⚡", 12, ShortCircuitBoltTypeface, Brushes.White, dpiScale);
         dc.DrawText(bolt, new Point(p.X - bolt.Width / 2, p.Y - bolt.Height / 2));
 
         var tagFt = ComponentRenderer.FormatText(LocalizationManager.Get("Str.Vis.ShortPoint"), 10.5,
-            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), Brushes.White, dpiScale);
+            ShortCircuitTagTypeface, Brushes.White, dpiScale);
         Rect callout = new(p.X - tagFt.Width / 2 - 8, p.Y - 42, tagFt.Width + 16, 22);
         dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EE991B1B"), ComponentRenderer.CreatePen("#FCA5A5", 1.5), callout, 5, 5);
         dc.DrawText(tagFt, new Point(callout.X + 8, callout.Y + 3));

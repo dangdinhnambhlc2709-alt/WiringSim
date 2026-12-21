@@ -292,7 +292,7 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateRadialGlow("#1E293B", "#090E17"), CreatePen("#475569", 1.0), center, fanR, fanR);
 
         // 4. Cụm cánh quạt / Rô-to quay mượt 60 FPS theo góc RotorAngle
-        dc.PushTransform(new RotateTransform(rotorAngleDeg, center.X, center.Y));
+        dc.PushTransform(GetCachedRotateTransform(rotorAngleDeg, center.X, center.Y));
         Brush bladeBrush = isSpinning
             ? CreateHorizontalGradient("#0284C7", "#38BDF8")
             : CreateHorizontalGradient("#475569", "#94A3B8");
@@ -300,7 +300,7 @@ public static partial class ComponentRenderer
 
         for (int b = 0; b < 6; b++)
         {
-            dc.PushTransform(new RotateTransform(b * 60.0, center.X, center.Y));
+            dc.PushTransform(GetCachedRotateTransform(b * 60.0, center.X, center.Y));
             Rect blade = new(center.X - 3.8, center.Y - fanR + 3.5, 7.6, fanR - 7.0);
             dc.DrawRoundedRectangle(bladeBrush, bladePen, blade, 3.0, 3.0);
             dc.Pop();
@@ -421,7 +421,7 @@ public static partial class ComponentRenderer
         // Vấu cam gạt hành trình màu vàng phía trên bàn trượt
         dc.DrawRoundedRectangle(CreateVerticalGradient("#FDE047", "#CA8A04"), CreatePen("#854D0E", 0.9), new Rect(cx - 14, carriage.Top - 6.5, 28, 7), 2, 2);
 
-        var posFt = FormatText($"{track.CarriagePosition * 100.0:0}%", 8.4, MonoTypeface, Brushes.White, dpiScale);
+        var posFt = FormatText($"{track.CarriagePosition * 100.0:0}%", 8.4, MonoTypeface, Brushes.White, dpiScale, cacheable: false);
         dc.DrawText(posFt, new Point(cx - posFt.Width / 2.0, railY - posFt.Height / 2.0));
 
         // 5. Dải nhãn 12 chân đấu nối có nền tối tương phản tốt trên cả Dark & Light Mode

@@ -343,7 +343,7 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateVerticalGradient("#1E293B", "#090D14"), CreatePen("#64748B", 0.9), center, 20.5, 20.5);
 
         double angle = sw.Position switch { 1 => -42.0, 2 => +42.0, _ => 0.0 };
-        dc.PushTransform(new RotateTransform(angle, center.X, center.Y));
+        dc.PushTransform(GetCachedRotateTransform(angle, center.X, center.Y));
         // Bóng đổ tay vặn
         dc.DrawRoundedRectangle(CreateSolid("#88000000"), null, new Rect(center.X - 4.0, center.Y - 17.5, 10.5, 38), 3.5, 3.5);
         // Tay vặn nhựa công nghiệp 3D
@@ -860,7 +860,7 @@ public static partial class ComponentRenderer
         Point pivot = new(cx, ls.Y + 44.5);
         double armAngle = ls.IsActuated ? -20.0 : -100.0;
 
-        dc.PushTransform(new RotateTransform(armAngle, pivot.X, pivot.Y));
+        dc.PushTransform(GetCachedRotateTransform(armAngle, pivot.X, pivot.Y));
         // Bóng đổ cần gạt
         dc.DrawRoundedRectangle(CreateSolid("#55000000"), null, new Rect(pivot.X - 4.5, pivot.Y - 2.5, 40.5, 9.0), 3.0, 3.0);
         // Thân cần gạt thép không gỉ ánh bạc có cổ kẹp & rãnh chỉnh chiều dài
@@ -929,7 +929,7 @@ public static partial class ComponentRenderer
         // 3. Cần lá thép mỏng gắn bánh xe con lăn đen nhỏ phía trên (xoay ép xuống khi tác động)
         Point hinge = new(casing.Left + 8.0, casing.Top - 1.0);
         double leverAngle = ms.IsActuated ? -2.0 : -14.5;
-        dc.PushTransform(new RotateTransform(leverAngle, hinge.X, hinge.Y));
+        dc.PushTransform(GetCachedRotateTransform(leverAngle, hinge.X, hinge.Y));
         // Lá thép không gỉ mỏng sáng bóng
         dc.DrawRoundedRectangle(CreateVerticalGradient("#F8FAFC", "#94A3B8"), CreatePen("#334155", 0.85), new Rect(hinge.X, hinge.Y - 3.0, 84.0, 3.2), 1.2, 1.2);
         // Bánh xe con lăn nhỏ màu đen gắn đầu lá thép

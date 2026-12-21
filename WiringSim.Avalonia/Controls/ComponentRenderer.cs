@@ -103,15 +103,26 @@ public static partial class ComponentRenderer
             DpiScaleKey);
     }
 
-    private const int MaxFormattedTextCacheEntries = 2048;
+    private struct FormattedTextClockSlot
+    {
+        public FormattedTextKey Key;
+        public FormattedText Value;
+        public bool Referenced;
+        public bool Occupied;
+    }
+
+    private const int MaxFormattedTextCacheEntries = 1024;
 
     private static readonly Dictionary<string, IImmutableBrush> SolidBrushCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<PenKey, IPen> PenCache = new();
     private static readonly Dictionary<DashedPenKey, IPen> DashedPenCache = new();
+    private static readonly Dictionary<string, IPen> AuxGlowPenCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<HexPairKey, IImmutableBrush> VerticalGradCache = new();
     private static readonly Dictionary<HexPairKey, IImmutableBrush> HorizontalGradCache = new();
     private static readonly Dictionary<HexPairKey, IImmutableBrush> RadialGlowCache = new();
-    private static readonly Dictionary<FormattedTextKey, FormattedText> FormattedTextCache = new(256);
+    private static readonly Dictionary<FormattedTextKey, int> FormattedTextCache = new(MaxFormattedTextCacheEntries);
+    private static readonly FormattedTextClockSlot[] FormattedTextClock = new FormattedTextClockSlot[MaxFormattedTextCacheEntries];
+    private static int _formattedTextClockHand;
     private static readonly List<ComponentHitZone> ScratchTransformHitZones = new(8);
     private static int _lastFormattedTextDpiKey = -1;
 
@@ -135,6 +146,8 @@ public static partial class ComponentRenderer
     public static void ClearFormattedTextCache()
     {
         FormattedTextCache.Clear();
+        Array.Clear(FormattedTextClock, 0, FormattedTextClock.Length);
+        _formattedTextClockHand = 0;
     }
 
     public static void RegisterCustomRenderer(
@@ -465,6 +478,19 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateSolid(fillHex), ringPen, p, radius, radius);
     }
 
+    private static IPen GetOrCreateAuxGlowPen(string colorHex)
+    {
+        if (AuxGlowPenCache.TryGetValue(colorHex, out var cached))
+            return cached;
+
+        string glowHex = colorHex.Length == 7 && colorHex[0] == '#'
+            ? string.Concat("#55", colorHex.AsSpan(1))
+            : colorHex;
+        var pen = CreatePen(glowHex, 4.5);
+        AuxGlowPenCache[colorHex] = pen;
+        return pen;
+    }
+
     private static void DrawAuxPairColumn(DrawingContext dc, double x, Rect body, bool closed, string title, string colorHex, double dpiScale)
     {
         dc.DrawLine(CreatePen("#64748B", 1.3), new Point(x, body.Top + 3), new Point(x, body.Top + 26));
@@ -475,7 +501,7 @@ public static partial class ComponentRenderer
         Point pTip = closed ? pBot : new Point(x + 8, pBot.Y - 4);
 
         if (closed)
-            dc.DrawLine(CreatePen("#55" + colorHex[1..], 4.5), pTop, pTip);
+            dc.DrawLine(GetOrCreateAuxGlowPen(colorHex), pTop, pTip);
         dc.DrawLine(CreatePen(closed ? colorHex : "#64748B", 2.2), pTop, pTip);
         dc.DrawEllipse(CreateSolid(closed ? colorHex : "#94A3B8"), null, pTop, 2.2, 2.2);
         dc.DrawEllipse(CreateSolid(closed ? colorHex : "#64748B"), null, pBot, 2.2, 2.2);
@@ -537,16 +563,46 @@ public static partial class ComponentRenderer
         dc.DrawText(ft, new Point(rect.X + (rect.Width - ft.Width) / 2, rect.Y + (rect.Height - ft.Height) / 2));
     }
 
-    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale = 1.0)
+    private static int AcquireFormattedTextClockSlot()
+    {
+        int n = FormattedTextClock.Length;
+        for (int step = 0; step < n * 2; step++)
+        {
+            int idx = _formattedTextClockHand;
+            _formattedTextClockHand = (idx + 1) % n;
+
+            ref var slot = ref FormattedTextClock[idx];
+            if (!slot.Occupied || !slot.Referenced)
+                return idx;
+
+            slot.Referenced = false;
+        }
+
+        int fallback = _formattedTextClockHand;
+        _formattedTextClockHand = (fallback + 1) % n;
+        return fallback;
+    }
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale = 1.0) =>
+        FormatText(text, fontSize, typeface, brush, dpiScale, cacheable: true);
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale, bool cacheable)
     {
         string clean = WiringSim.Avalonia.Services.TextSanitizer.Clean(text);
-        int fontSizeKey = (int)Math.Round(fontSize * 100.0);
         int dpiScaleKey = (int)Math.Round(dpiScale * 1000.0);
         if (_lastFormattedTextDpiKey != dpiScaleKey)
         {
-            FormattedTextCache.Clear();
+            if (_lastFormattedTextDpiKey >= 0)
+                ClearFormattedTextCache();
             _lastFormattedTextDpiKey = dpiScaleKey;
         }
+
+        if (!cacheable)
+        {
+            return new FormattedText(clean, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush);
+        }
+
+        int fontSizeKey = (int)Math.Round(fontSize * 100.0);
 
         bool hasArgb = false;
         uint argb = 0;
@@ -563,13 +619,22 @@ public static partial class ComponentRenderer
         }
 
         var key = new FormattedTextKey(clean, fontSizeKey, typeface, hasArgb, argb, fallbackBrush, dpiScaleKey);
-        if (FormattedTextCache.TryGetValue(key, out var cached))
-            return cached;
+        if (FormattedTextCache.TryGetValue(key, out int hitSlot))
+        {
+            FormattedTextClock[hitSlot].Referenced = true;
+            return FormattedTextClock[hitSlot].Value;
+        }
 
         var ft = new FormattedText(clean, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush);
-        if (FormattedTextCache.Count >= MaxFormattedTextCacheEntries)
-            FormattedTextCache.Clear();
-        FormattedTextCache[key] = ft;
+        int slot = AcquireFormattedTextClockSlot();
+        ref var entry = ref FormattedTextClock[slot];
+        if (entry.Occupied)
+            FormattedTextCache.Remove(entry.Key);
+        entry.Key = key;
+        entry.Value = ft;
+        entry.Referenced = true;
+        entry.Occupied = true;
+        FormattedTextCache[key] = slot;
         return ft;
     }
 

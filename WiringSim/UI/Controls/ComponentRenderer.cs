@@ -41,6 +41,17 @@ public static partial class ComponentRenderer
         public override int GetHashCode() => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Hex), Thickness);
     }
 
+    private readonly struct DashPenCacheKey(string hex, double thickness, bool isDot) : IEquatable<DashPenCacheKey>
+    {
+        public readonly string Hex = hex;
+        public readonly double Thickness = thickness;
+        public readonly bool IsDot = isDot;
+        public bool Equals(DashPenCacheKey other) =>
+            IsDot == other.IsDot && Thickness.Equals(other.Thickness) && StringComparer.OrdinalIgnoreCase.Equals(Hex, other.Hex);
+        public override bool Equals(object? obj) => obj is DashPenCacheKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Hex), Thickness, IsDot);
+    }
+
     private readonly struct HexPairKey(string first, string second) : IEquatable<HexPairKey>
     {
         public readonly string First = first;
@@ -104,17 +115,73 @@ public static partial class ComponentRenderer
         public override int GetHashCode() => HashCode.Combine(Angle, FlipH, FlipV, Cx10, Cy10);
     }
 
-    private const int MaxFormattedTextCacheEntries = 2048;
+    private readonly struct PartRotationKey(int halfDeg, int cx10, int cy10) : IEquatable<PartRotationKey>
+    {
+        public readonly int HalfDeg = halfDeg;
+        public readonly int Cx10 = cx10;
+        public readonly int Cy10 = cy10;
+
+        public bool Equals(PartRotationKey other) =>
+            HalfDeg == other.HalfDeg && Cx10 == other.Cx10 && Cy10 == other.Cy10;
+        public override bool Equals(object? obj) => obj is PartRotationKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(HalfDeg, Cx10, Cy10);
+    }
+
+    private struct FormattedTextClockSlot
+    {
+        public FormattedTextKey Key;
+        public FormattedText Value;
+        public bool Referenced;
+        public bool Occupied;
+    }
+
+    private struct ComponentTransformClockSlot
+    {
+        public ComponentTransformKey Key;
+        public MatrixTransform Value;
+        public bool Referenced;
+        public bool Occupied;
+    }
+
+    private struct PartRotationClockSlot
+    {
+        public PartRotationKey Key;
+        public MatrixTransform Value;
+        public bool Referenced;
+        public bool Occupied;
+    }
+
+    private const int MaxFormattedTextCacheEntries = 1024;
     private const int MaxTransformCacheEntries = 512;
+    private const int MaxPartRotationCacheEntries = 2048;
 
     private static readonly Dictionary<string, SolidColorBrush> SolidBrushCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<PenKey, Pen> PenCache = new();
+    private static readonly Dictionary<DashPenCacheKey, Pen> DashedPenCache = new();
+    private static readonly Dictionary<string, Pen> AuxGlowPenCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<HexPairKey, LinearGradientBrush> VerticalGradCache = new();
     private static readonly Dictionary<HexPairKey, LinearGradientBrush> HorizontalGradCache = new();
     private static readonly Dictionary<HexPairKey, RadialGradientBrush> RadialGlowCache = new();
-    private static readonly Dictionary<FormattedTextKey, FormattedText> FormattedTextCache = new(256);
-    private static readonly Dictionary<ComponentTransformKey, MatrixTransform> ComponentTransformCache = new(64);
+    private static readonly Dictionary<FormattedTextKey, int> FormattedTextCache = new(MaxFormattedTextCacheEntries);
+    private static readonly FormattedTextClockSlot[] FormattedTextClock = new FormattedTextClockSlot[MaxFormattedTextCacheEntries];
+    private static int _formattedTextClockHand;
+    private static readonly Dictionary<ComponentTransformKey, int> ComponentTransformCache = new(64);
+    private static readonly ComponentTransformClockSlot[] ComponentTransformClock = new ComponentTransformClockSlot[MaxTransformCacheEntries];
+    private static int _componentTransformClockHand;
+    private static readonly Dictionary<PartRotationKey, int> PartRotationCache = new(256);
+    private static readonly PartRotationClockSlot[] PartRotationClock = new PartRotationClockSlot[MaxPartRotationCacheEntries];
+    private static int _partRotationClockHand;
     private static readonly List<ComponentHitZone> ScratchTransformHitZones = new(8);
+
+    private static readonly DashStyle CachedDotDashStyle = CreateFrozenDashStyle([1.2, 2.4]);
+    private static readonly DashStyle CachedStandardDashStyle = CreateFrozenDashStyle([4.0, 2.5]);
+
+    private static DashStyle CreateFrozenDashStyle(double[] dashes)
+    {
+        var ds = new DashStyle(dashes, 0.0);
+        ds.Freeze();
+        return ds;
+    }
 
     private static readonly Typeface UiTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface BoldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -136,6 +203,8 @@ public static partial class ComponentRenderer
     public static void ClearFormattedTextCache()
     {
         FormattedTextCache.Clear();
+        Array.Clear(FormattedTextClock, 0, FormattedTextClock.Length);
+        _formattedTextClockHand = 0;
     }
 
     public static void RegisterCustomRenderer(
@@ -465,6 +534,19 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateSolid(fillHex), ringPen, p, radius, radius);
     }
 
+    private static Pen GetOrCreateAuxGlowPen(string colorHex)
+    {
+        if (AuxGlowPenCache.TryGetValue(colorHex, out var cached))
+            return cached;
+
+        string glowHex = colorHex.Length == 7 && colorHex[0] == '#'
+            ? string.Concat("#55", colorHex.AsSpan(1))
+            : colorHex;
+        var pen = CreatePen(glowHex, 4.5);
+        AuxGlowPenCache[colorHex] = pen;
+        return pen;
+    }
+
     private static void DrawAuxPairColumn(DrawingContext dc, double x, Rect body, bool closed, string title, string colorHex, double dpiScale)
     {
         dc.DrawLine(CreatePen("#64748B", 1.3), new Point(x, body.Top + 3), new Point(x, body.Top + 26));
@@ -475,7 +557,7 @@ public static partial class ComponentRenderer
         Point pTip = closed ? pBot : new Point(x + 8, pBot.Y - 4);
 
         if (closed)
-            dc.DrawLine(CreatePen("#55" + colorHex[1..], 4.5), pTop, pTip);
+            dc.DrawLine(GetOrCreateAuxGlowPen(colorHex), pTop, pTip);
         dc.DrawLine(CreatePen(closed ? colorHex : "#64748B", 2.2), pTop, pTip);
         dc.DrawEllipse(CreateSolid(closed ? colorHex : "#94A3B8"), null, pTop, 2.2, 2.2);
         dc.DrawEllipse(CreateSolid(closed ? colorHex : "#64748B"), null, pBot, 2.2, 2.2);
@@ -542,8 +624,11 @@ public static partial class ComponentRenderer
         int cx10 = (int)Math.Round(cx * 10.0);
         int cy10 = (int)Math.Round(cy * 10.0);
         var key = new ComponentTransformKey(angle, flipH, flipV, cx10, cy10);
-        if (ComponentTransformCache.TryGetValue(key, out var cached))
-            return cached;
+        if (ComponentTransformCache.TryGetValue(key, out int hitSlot))
+        {
+            ComponentTransformClock[hitSlot].Referenced = true;
+            return ComponentTransformClock[hitSlot].Value;
+        }
 
         var m = Matrix.Identity;
         if (flipH || flipV)
@@ -553,15 +638,124 @@ public static partial class ComponentRenderer
 
         var mt = new MatrixTransform(m);
         mt.Freeze();
-        if (ComponentTransformCache.Count >= MaxTransformCacheEntries)
-            ComponentTransformCache.Clear();
-        ComponentTransformCache[key] = mt;
+
+        int slot = AcquireComponentTransformClockSlot();
+        ref var entry = ref ComponentTransformClock[slot];
+        if (entry.Occupied)
+            ComponentTransformCache.Remove(entry.Key);
+        entry.Key = key;
+        entry.Value = mt;
+        entry.Referenced = true;
+        entry.Occupied = true;
+        ComponentTransformCache[key] = slot;
         return mt;
     }
 
-    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale)
+    private static Transform GetCachedRotateTransform(double angleDegrees, double centerX, double centerY)
+    {
+        double norm = angleDegrees % 360.0;
+        if (norm < 0.0) norm += 360.0;
+        int halfDeg = (int)Math.Round(norm * 2.0) % 720;
+        if (halfDeg == 0)
+            return MatrixTransform.Identity;
+
+        int cx10 = (int)Math.Round(centerX * 10.0);
+        int cy10 = (int)Math.Round(centerY * 10.0);
+        var key = new PartRotationKey(halfDeg, cx10, cy10);
+        if (PartRotationCache.TryGetValue(key, out int hitSlot))
+        {
+            PartRotationClock[hitSlot].Referenced = true;
+            return PartRotationClock[hitSlot].Value;
+        }
+
+        var m = Matrix.Identity;
+        m.RotateAt(halfDeg * 0.5, centerX, centerY);
+        var mt = new MatrixTransform(m);
+        mt.Freeze();
+
+        int slot = AcquirePartRotationClockSlot();
+        ref var entry = ref PartRotationClock[slot];
+        if (entry.Occupied)
+            PartRotationCache.Remove(entry.Key);
+        entry.Key = key;
+        entry.Value = mt;
+        entry.Referenced = true;
+        entry.Occupied = true;
+        PartRotationCache[key] = slot;
+        return mt;
+    }
+
+    private static int AcquireFormattedTextClockSlot()
+    {
+        int n = FormattedTextClock.Length;
+        for (int step = 0; step < n * 2; step++)
+        {
+            int idx = _formattedTextClockHand;
+            _formattedTextClockHand = (idx + 1) % n;
+
+            ref var slot = ref FormattedTextClock[idx];
+            if (!slot.Occupied || !slot.Referenced)
+                return idx;
+
+            slot.Referenced = false;
+        }
+
+        int fallback = _formattedTextClockHand;
+        _formattedTextClockHand = (fallback + 1) % n;
+        return fallback;
+    }
+
+    private static int AcquireComponentTransformClockSlot()
+    {
+        int n = ComponentTransformClock.Length;
+        for (int step = 0; step < n * 2; step++)
+        {
+            int idx = _componentTransformClockHand;
+            _componentTransformClockHand = (idx + 1) % n;
+
+            ref var slot = ref ComponentTransformClock[idx];
+            if (!slot.Occupied || !slot.Referenced)
+                return idx;
+
+            slot.Referenced = false;
+        }
+
+        int fallback = _componentTransformClockHand;
+        _componentTransformClockHand = (fallback + 1) % n;
+        return fallback;
+    }
+
+    private static int AcquirePartRotationClockSlot()
+    {
+        int n = PartRotationClock.Length;
+        for (int step = 0; step < n * 2; step++)
+        {
+            int idx = _partRotationClockHand;
+            _partRotationClockHand = (idx + 1) % n;
+
+            ref var slot = ref PartRotationClock[idx];
+            if (!slot.Occupied || !slot.Referenced)
+                return idx;
+
+            slot.Referenced = false;
+        }
+
+        int fallback = _partRotationClockHand;
+        _partRotationClockHand = (fallback + 1) % n;
+        return fallback;
+    }
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale) =>
+        FormatText(text, fontSize, typeface, brush, dpiScale, cacheable: true);
+
+    public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale, bool cacheable)
     {
         text ??= string.Empty;
+        if (!cacheable)
+        {
+            return new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush, dpiScale);
+        }
+
         int fontSizeKey = (int)Math.Round(fontSize * 100.0);
         int dpiScaleKey = (int)Math.Round(dpiScale * 1000.0);
 
@@ -580,13 +774,22 @@ public static partial class ComponentRenderer
         }
 
         var key = new FormattedTextKey(text, fontSizeKey, typeface, hasArgb, argb, fallbackBrush, dpiScaleKey);
-        if (FormattedTextCache.TryGetValue(key, out var cached))
-            return cached;
+        if (FormattedTextCache.TryGetValue(key, out int hitSlot))
+        {
+            FormattedTextClock[hitSlot].Referenced = true;
+            return FormattedTextClock[hitSlot].Value;
+        }
 
         var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, fontSize, brush, dpiScale);
-        if (FormattedTextCache.Count >= MaxFormattedTextCacheEntries)
-            FormattedTextCache.Clear();
-        FormattedTextCache[key] = ft;
+        int slot = AcquireFormattedTextClockSlot();
+        ref var entry = ref FormattedTextClock[slot];
+        if (entry.Occupied)
+            FormattedTextCache.Remove(entry.Key);
+        entry.Key = key;
+        entry.Value = ft;
+        entry.Referenced = true;
+        entry.Occupied = true;
+        FormattedTextCache[key] = slot;
         return ft;
     }
 
@@ -613,6 +816,24 @@ public static partial class ComponentRenderer
         };
         p.Freeze();
         PenCache[key] = p;
+        return p;
+    }
+
+    internal static Pen CreateDashedPen(string hex, double thickness, bool isDot = false)
+    {
+        var key = new DashPenCacheKey(hex, thickness, isDot);
+        if (DashedPenCache.TryGetValue(key, out var cached))
+            return cached;
+        var p = new Pen(CreateSolid(hex), thickness)
+        {
+            DashStyle = isDot ? CachedDotDashStyle : CachedStandardDashStyle,
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            DashCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        p.Freeze();
+        DashedPenCache[key] = p;
         return p;
     }
 

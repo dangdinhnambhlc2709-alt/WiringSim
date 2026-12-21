@@ -5,6 +5,7 @@ using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Components.Loads;
@@ -268,6 +269,188 @@ public sealed class UiStabilizationTests
         Assert.DoesNotContain("AnalyzeWireTopology", avaFlushDragBody);
         Assert.DoesNotContain("Take(2).ToArray()", avaCanvasStripped);
         Assert.Contains("_dragFlushRafCallback", avaSchedDragBody);
+    }
+
+    [Fact]
+    public void S55_ComponentRenderer_NoRotateTransformAlloc_AndDraftPenCached()
+    {
+        string root = FindSolutionRoot();
+        string wpfControlsDir = Path.Combine(root, "WiringSim", "UI", "Controls");
+        string avaControlsDir = Path.Combine(root, "WiringSim.Avalonia", "Controls");
+
+        string[] wpfRendererFiles = Directory.GetFiles(wpfControlsDir, "ComponentRenderer*.cs");
+        string[] avaRendererFiles = Directory.GetFiles(avaControlsDir, "ComponentRenderer*.cs");
+        Assert.Equal(10, wpfRendererFiles.Length);
+        Assert.Equal(10, avaRendererFiles.Length);
+
+        // 1. Đủ 20/20 tệp ComponentRenderer*.cs trên cả 2 nền có 0 `new RotateTransform` (và 0 sử dụng kiểu RotateTransform)
+        foreach (string filePath in wpfRendererFiles.Concat(avaRendererFiles))
+        {
+            string stripped = StripCommentsAndStrings(File.ReadAllText(filePath));
+            Assert.DoesNotContain("new RotateTransform", stripped);
+            Assert.False(
+                Regex.IsMatch(stripped, @"\bRotateTransform\b"),
+                $"Unexpected RotateTransform usage in {Path.GetFileName(filePath)}");
+        }
+
+        // 2. Xác nhận 8 điểm xoay trên 5 partial WPF đã chuyển sang GetCachedRotateTransform(...) và đóng băng MatrixTransform
+        var expectedWpfRotateCounts = new (string FileName, int ExpectedCount)[]
+        {
+            ("ComponentRenderer.Loads.cs", 2),
+            ("ComponentRenderer.Meters.cs", 1),
+            ("ComponentRenderer.Relays.cs", 1),
+            ("ComponentRenderer.Sensors.cs", 1),
+            ("ComponentRenderer.Switches.cs", 3)
+        };
+
+        int totalRotateHelperCalls = 0;
+        foreach ((string fileName, int expectedCount) in expectedWpfRotateCounts)
+        {
+            string partialStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, fileName)));
+            int actualCount = CountOccurrences(partialStripped, "GetCachedRotateTransform(");
+            Assert.Equal(expectedCount, actualCount);
+            totalRotateHelperCalls += actualCount;
+        }
+        Assert.Equal(8, totalRotateHelperCalls);
+
+        string wpfRootStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, "ComponentRenderer.cs")));
+        string rotateHelperBody = ExtractMethodBody(wpfRootStripped, "private static Transform GetCachedRotateTransform(");
+        Assert.Contains("PartRotationCache.TryGetValue(", rotateHelperBody);
+        Assert.Contains("mt.Freeze()", rotateHelperBody);
+
+        // Xác nhận DashedPenCache đối xứng trên WPF ComponentRenderer.cs với Pen & DashStyle đã Freeze()
+        Assert.Contains("static readonly Dictionary<DashPenCacheKey, Pen> DashedPenCache", wpfRootStripped);
+        string wpfDashedPenBody = ExtractMethodBody(wpfRootStripped, "internal static Pen CreateDashedPen(");
+        Assert.Contains("DashedPenCache.TryGetValue(", wpfDashedPenBody);
+        Assert.Contains("p.Freeze()", wpfDashedPenBody);
+
+        // 3. WiringCanvasControl.cs: DrawDraftPolylinePreview dùng DraftDashPenCache (0 new Pen / 0 new DashStyle)
+        //    và DrawShortCircuitMarker dùng static readonly Typeface (0 new Typeface)
+        string wpfCanvasPath = Path.Combine(wpfControlsDir, "WiringCanvasControl.cs");
+        string wpfCanvasStripped = StripCommentsAndStrings(File.ReadAllText(wpfCanvasPath));
+
+        Assert.Contains("static readonly DashStyle DraftWireDashStyle", wpfCanvasStripped);
+        Assert.Contains("static readonly Dictionary<(string Hex, int ThicknessTenths), Pen> DraftDashPenCache", wpfCanvasStripped);
+        Assert.Contains("static readonly Typeface ShortCircuitBoltTypeface", wpfCanvasStripped);
+        Assert.Contains("static readonly Typeface ShortCircuitTagTypeface", wpfCanvasStripped);
+
+        string draftPreviewBody = ExtractMethodBody(wpfCanvasStripped, "private void DrawDraftPolylinePreview(");
+        Assert.DoesNotContain("new Pen", draftPreviewBody);
+        Assert.DoesNotContain("new DashStyle", draftPreviewBody);
+        Assert.Contains("GetCachedDraftDashPen(", draftPreviewBody);
+
+        string cachedDraftPenBody = ExtractMethodBody(wpfCanvasStripped, "private static Pen GetCachedDraftDashPen(");
+        Assert.Contains("DraftDashPenCache.TryGetValue(", cachedDraftPenBody);
+        Assert.Contains("DraftWireDashStyle", cachedDraftPenBody);
+        Assert.Contains("p.Freeze()", cachedDraftPenBody);
+
+        string shortMarkerBody = ExtractMethodBody(wpfCanvasStripped, "private void DrawShortCircuitMarker(");
+        Assert.DoesNotContain("new Typeface", shortMarkerBody);
+        Assert.Contains("ShortCircuitBoltTypeface", shortMarkerBody);
+        Assert.Contains("ShortCircuitTagTypeface", shortMarkerBody);
+    }
+
+    [Fact]
+    public void S56_ComponentRenderer_NoFlushAllCache_AndZeroAllocStaticHit()
+    {
+        string root = FindSolutionRoot();
+        string wpfCrPath = Path.Combine(root, "WiringSim", "UI", "Controls", "ComponentRenderer.cs");
+        string avaCrPath = Path.Combine(root, "WiringSim.Avalonia", "Controls", "ComponentRenderer.cs");
+        string wpfMetersPath = Path.Combine(root, "WiringSim", "UI", "Controls", "ComponentRenderer.Meters.cs");
+
+        string wpfStripped = StripCommentsAndStrings(File.ReadAllText(wpfCrPath));
+        string avaStripped = StripCommentsAndStrings(File.ReadAllText(avaCrPath));
+        string wpfMetersStripped = StripCommentsAndStrings(File.ReadAllText(wpfMetersPath));
+
+        // 1. Nhánh tĩnh / cache-hit và vòng trục xuất Clock không bao giờ gọi .Clear() flush-all
+        foreach ((string platform, string src, string format6Prefix) in new[]
+        {
+            ("WPF", wpfStripped, "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale, bool cacheable)"),
+            ("Avalonia", avaStripped, "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale, bool cacheable)")
+        })
+        {
+            // FormattedTextCache.Clear() chỉ được phép tồn tại duy nhất trong hàm công khai ClearFormattedTextCache()
+            Assert.Equal(1, CountOccurrences(src, "FormattedTextCache.Clear()"));
+            string clearMethodBody = ExtractMethodBody(src, "public static void ClearFormattedTextCache()");
+            Assert.Contains("FormattedTextCache.Clear()", clearMethodBody);
+
+            string formatBody = ExtractMethodBody(src, format6Prefix);
+            Assert.DoesNotContain(".Clear()", formatBody);
+            Assert.True(formatBody.Contains("FormattedTextCache.TryGetValue(", StringComparison.Ordinal), $"{platform}: FormatText missing cache hit lookup.");
+            Assert.True(formatBody.Contains("FormattedTextClock[hitSlot].Referenced = true", StringComparison.Ordinal), $"{platform}: FormatText missing clock reference bit update.");
+
+            string clockBody = ExtractMethodBody(src, "private static int AcquireFormattedTextClockSlot()");
+            Assert.DoesNotContain(".Clear()", clockBody);
+
+            // 2. DrawAuxPairColumn không nối chuỗi "#55" + colorHex[1..] mỗi frame, chuyển sang GetOrCreateAuxGlowPen(colorHex)
+            string auxBody = ExtractMethodBody(src, "private static void DrawAuxPairColumn(");
+            Assert.DoesNotContain("colorHex[1..]", auxBody);
+            Assert.DoesNotContain("string.Concat", auxBody);
+            Assert.Contains("GetOrCreateAuxGlowPen(colorHex)", auxBody);
+        }
+
+        // Các cache transform trên WPF cũng dùng Clock eviction, không gọi .Clear() khi chạm ngưỡng
+        string wpfCompTransformBody = ExtractMethodBody(wpfStripped, "private static MatrixTransform GetOrCreateComponentTransform(");
+        string wpfRotTransformBody = ExtractMethodBody(wpfStripped, "private static Transform GetCachedRotateTransform(");
+        Assert.DoesNotContain(".Clear()", wpfCompTransformBody);
+        Assert.DoesNotContain(".Clear()", wpfRotTransformBody);
+
+        // Quầng LED đồng hồ số trên WPF cũng không còn cắt/nối digitColor[1..] mỗi frame
+        Assert.DoesNotContain("digitColor[1..]", wpfMetersStripped);
+    }
+
+    [Fact]
+    public void S57_FormattedTextCache_LruEviction_PreservesHotLabels()
+    {
+        string root = FindSolutionRoot();
+        string wpfControlsDir = Path.Combine(root, "WiringSim", "UI", "Controls");
+        string avaControlsDir = Path.Combine(root, "WiringSim.Avalonia", "Controls");
+
+        string wpfStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, "ComponentRenderer.cs")));
+        string avaStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(avaControlsDir, "ComponentRenderer.cs")));
+
+        // 1. Ràng buộc N4 (G4): giữ nguyên overload 5 tham số + thêm đối xứng overload 6 tham số `bool cacheable` KHÔNG có giá trị mặc định
+        const string wpfSig5 = "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale)";
+        const string wpfSig6 = "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, Brush brush, double dpiScale, bool cacheable)";
+        const string avaSig5 = "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale = 1.0)";
+        const string avaSig6 = "public static FormattedText FormatText(string text, double fontSize, Typeface typeface, IBrush brush, double dpiScale, bool cacheable)";
+
+        Assert.Contains(wpfSig5, wpfStripped);
+        Assert.Contains(wpfSig6, wpfStripped);
+        Assert.DoesNotContain("bool cacheable =", wpfStripped);
+
+        Assert.Contains(avaSig5, avaStripped);
+        Assert.Contains(avaSig6, avaStripped);
+        Assert.DoesNotContain("bool cacheable =", avaStripped);
+
+        // 2. Xác nhận giới hạn LRU/Clock đúng 1024 entries nóng trên cả 2 nền và trục xuất đơn mục (Remove) thay vì Clear
+        foreach (string src in new[] { wpfStripped, avaStripped })
+        {
+            Assert.Contains("private const int MaxFormattedTextCacheEntries = 1024;", src);
+            Assert.DoesNotContain("MaxFormattedTextCacheEntries = 2048", src);
+            Assert.Contains("FormattedTextClock = new FormattedTextClockSlot[MaxFormattedTextCacheEntries]", src);
+            Assert.Contains("if (!cacheable)", src);
+            Assert.Contains("FormattedTextCache.Remove(entry.Key)", src);
+
+            string clockSlotBody = ExtractMethodBody(src, "private static int AcquireFormattedTextClockSlot()");
+            Assert.Contains("!slot.Occupied || !slot.Referenced", clockSlotBody);
+            Assert.Contains("slot.Referenced = false", clockSlotBody);
+        }
+
+        // 3. Xác nhận các điểm vẽ chuỗi số đo / đếm thời gian động trên WPF truyền `cacheable: false` để bảo vệ nhãn tĩnh nóng
+        string loadsStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, "ComponentRenderer.Loads.cs")));
+        string metersStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, "ComponentRenderer.Meters.cs")));
+        string relaysStripped = StripCommentsAndStrings(File.ReadAllText(Path.Combine(wpfControlsDir, "ComponentRenderer.Relays.cs")));
+
+        Assert.Equal(1, CountOccurrences(loadsStripped, "cacheable: false"));  // CarriagePosition %
+        Assert.Equal(4, CountOccurrences(metersStripped, "cacheable: false")); // Digital valStr, Analog subRead, CT Primary & Secondary
+        Assert.Equal(3, CountOccurrences(relaysStripped, "cacheable: false")); // Thermal relay Amps, H3CR secStr, AH3-3 timeText
+
+        // Nhãn chân tĩnh và tên thiết bị vẫn dùng đường cacheable mặc định
+        string pinLabelBody = ExtractMethodBody(wpfStripped, "private static void DrawPinLabel(");
+        string nameTagBody = ExtractMethodBody(wpfStripped, "private static void DrawComponentNameTag(");
+        Assert.DoesNotContain("cacheable: false", pinLabelBody);
+        Assert.DoesNotContain("cacheable: false", nameTagBody);
     }
 
     private void VerifyAnalyzeWireTopologyFunctionalAndBenchmark(string platformName, MethodInfo analyzeMethod)

@@ -616,7 +616,7 @@ public static partial class ComponentRenderer
         dc.DrawEllipse(CreateSolid("#64748B"), CreatePen("#CBD5E1", 0.7), anchorPt, 3.2, 3.2);
 
         double ballAngle = fs.IsWaterFull ? -22.0 : 28.0;
-        dc.PushTransform(new RotateTransform(ballAngle, ballCenter.X, ballCenter.Y));
+        dc.PushTransform(GetCachedRotateTransform(ballAngle, ballCenter.X, ballCenter.Y));
         Rect floatFull = new(ballCenter.X - 14, ballCenter.Y - 8.5, 28, 17);
         // Nửa trên màu vàng công nghiệp & nửa dưới màu xanh dương đậm (chuẩn phao công nghiệp Mac3 / Radar)
         dc.DrawRoundedRectangle(CreateVerticalGradient("#FDE047", "#EAB308"), CreatePen("#854D0E", 0.9), floatFull, 7, 7);
