@@ -2387,6 +2387,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             dc.DrawEllipse(ComponentRenderer.CreateSolid("#22D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.8), sp, 5.5, 5.5);
         }
 
+        // _hitZones chỉ lưu thiết bị trong viewport +100px đệm (DEV-12, [VERIFY-20](a))
         _hitZones.Clear();
         bool isSimMode = CurrentMode == AppMode.Simulation;
         for (int i = 0; i < _components.Count; i++)

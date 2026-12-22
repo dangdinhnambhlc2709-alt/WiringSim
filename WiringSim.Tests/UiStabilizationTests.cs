@@ -420,6 +420,71 @@ public sealed class UiStabilizationTests
     }
 
     [Fact]
+    public void S53_UiParity_StaticCircuitNoUnconditionalInvalidate()
+    {
+        string root = FindSolutionRoot();
+        string mainWinPath = Path.Combine(root, "WiringSim", "UI", "MainWindow.xaml.cs");
+        string wpfCanvasPath = Path.Combine(root, "WiringSim", "UI", "Controls", "WiringCanvasControl.cs");
+        string avaCanvasPath = Path.Combine(root, "WiringSim.Avalonia", "Controls", "AvaloniaWiringCanvas.cs");
+
+        string mainWinStripped = StripCommentsAndStrings(File.ReadAllText(mainWinPath));
+        string wpfCanvasRaw = File.ReadAllText(wpfCanvasPath);
+        string avaCanvasRaw = File.ReadAllText(avaCanvasPath);
+        string wpfCanvasStripped = StripCommentsAndStrings(wpfCanvasRaw);
+        string avaCanvasStripped = StripCommentsAndStrings(avaCanvasRaw);
+
+        // 1. P2 (REQ-04): MainWindow.xaml.cs không gọi WiringCanvas.InvalidateVisual() vô điều kiện trong SimulationTickCompleted
+        string tickHandlerBody = ExtractMethodBody(mainWinStripped, "_simEngine.SimulationTickCompleted +=");
+        Assert.Contains("WiringCanvas.NotifySimulationTickCompleted()", tickHandlerBody);
+        Assert.DoesNotContain("WiringCanvas.InvalidateVisual()", tickHandlerBody);
+
+        string wpfNotifyBody = ExtractMethodBody(wpfCanvasStripped, "public void NotifySimulationTickCompleted()");
+        Assert.Contains("ComputeDiscreteSimVisualHash()", wpfNotifyBody);
+        Assert.Contains("if (stateChanged)", wpfNotifyBody);
+
+        // 2. P9 (BH-09, REQ-04): AvaloniaWiringCanvas.DrawGrid dùng DrawingBrush tile cache (1 draw call, 0 DrawRectangle từng chấm)
+        Assert.Contains("private const double GridStep = 20.0;", avaCanvasStripped);
+        Assert.Contains("GridBrushCache", avaCanvasStripped);
+
+        string getGridBrushBody = ExtractMethodBody(avaCanvasStripped, "private static DrawingBrush GetCachedGridBrush(");
+        Assert.Contains("GridBrushCache.TryGetValue(", getGridBrushBody);
+        Assert.Contains("new DrawingBrush(", getGridBrushBody);
+        Assert.Contains("TileMode.Tile", getGridBrushBody);
+
+        string drawGridBody = ExtractMethodBody(avaCanvasStripped, "private void DrawGrid(");
+        Assert.Equal(0, CountOccurrences(drawGridBody, "DrawRectangle("));
+        Assert.Equal(1, CountOccurrences(drawGridBody, "dc.FillRectangle("));
+        Assert.False(Regex.IsMatch(drawGridBody, @"\b(for|foreach|while)\s*\("),
+            "AvaloniaWiringCanvas.DrawGrid must not iterate per-dot in a loop.");
+        Assert.Contains("GetCachedGridBrush(", drawGridBody);
+
+        // 3. Đồng bộ ngưỡng ẩn lưới 0.42 & minor 12 px giữa Avalonia DrawGrid và WPF DrawDotGrid
+        Assert.Contains("ZoomScale < 0.42", drawGridBody);
+        Assert.Contains(">= 12.0", drawGridBody);
+        Assert.DoesNotContain("< 8.0", drawGridBody);
+        Assert.DoesNotContain(">= 14.0", drawGridBody);
+
+        string wpfDrawDotGridBody = ExtractMethodBody(wpfCanvasStripped, "private void DrawDotGrid(");
+        Assert.Contains("ZoomScale < 0.42", wpfDrawDotGridBody);
+        Assert.Contains(">= 12.0", wpfDrawDotGridBody);
+
+        // 4. DEV-12: comment xác nhận _hitZones viewport +100px đệm tại Render/OnRender của cả 2 canvas
+        const string dev12Comment = "// _hitZones chỉ lưu thiết bị trong viewport +100px đệm (DEV-12, [VERIFY-20](a))";
+
+        int avaRenderIdx = avaCanvasRaw.IndexOf("public override void Render(DrawingContext dc)", StringComparison.Ordinal);
+        int avaHitClearIdx = avaCanvasRaw.IndexOf("_hitZones.Clear();", avaRenderIdx, StringComparison.Ordinal);
+        Assert.True(avaRenderIdx >= 0 && avaHitClearIdx > avaRenderIdx, "Avalonia Render/_hitZones.Clear not found.");
+        string avaRenderBeforeHitClear = avaCanvasRaw[avaRenderIdx..avaHitClearIdx];
+        Assert.Contains(dev12Comment, avaRenderBeforeHitClear);
+
+        int wpfOnRenderIdx = wpfCanvasRaw.IndexOf("protected override void OnRender(DrawingContext dc)", StringComparison.Ordinal);
+        int wpfHitClearIdx = wpfCanvasRaw.IndexOf("_hitZones.Clear();", wpfOnRenderIdx, StringComparison.Ordinal);
+        Assert.True(wpfOnRenderIdx >= 0 && wpfHitClearIdx > wpfOnRenderIdx, "WPF OnRender/_hitZones.Clear not found.");
+        string wpfRenderBeforeHitClear = wpfCanvasRaw[wpfOnRenderIdx..wpfHitClearIdx];
+        Assert.Contains(dev12Comment, wpfRenderBeforeHitClear);
+    }
+
+    [Fact]
     public void S54_WireRouter_AnalyzeWireTopology_AabbPrunedAndParity()
     {
         string root = FindSolutionRoot();
@@ -701,6 +766,63 @@ public sealed class UiStabilizationTests
         string nameTagBody = ExtractMethodBody(wpfStripped, "private static void DrawComponentNameTag(");
         Assert.DoesNotContain("cacheable: false", pinLabelBody);
         Assert.DoesNotContain("cacheable: false", nameTagBody);
+    }
+
+    [Fact]
+    public void S58_AvaloniaAnimationLoop_StopsWhenIdle_AndReusesDelegate()
+    {
+        string root = FindSolutionRoot();
+        string avaCanvasPath = Path.Combine(root, "WiringSim.Avalonia", "Controls", "AvaloniaWiringCanvas.cs");
+        string avaStripped = StripCommentsAndStrings(File.ReadAllText(avaCanvasPath));
+
+        // 1. P5 (BH-08, REQ-07): Tái sử dụng field Action<TimeSpan> delegate cache, không cấp phát closure `=> OnAnimationFrame(`
+        Assert.DoesNotContain("=> OnAnimationFrame(", avaStripped);
+        Assert.True(
+            Regex.IsMatch(avaStripped, @"\bAction<TimeSpan>\??\s+_animationRafCallback\b"),
+            "AvaloniaWiringCanvas must cache an Action<TimeSpan> delegate field (_animationRafCallback).");
+
+        string scheduleBody = ExtractMethodBody(avaStripped, "private void ScheduleNextAnimationFrame()");
+        Assert.Contains("if (_rafScheduled) return;", scheduleBody);
+        Assert.Contains("topLevel.RequestAnimationFrame(_animationRafCallback)", scheduleBody);
+        Assert.DoesNotContain("=>", scheduleBody);
+
+        // 2. OnAnimationFrame có chốt idle trước ScheduleNextAnimationFrame() (ngừng re-schedule khi mạch tĩnh)
+        string onAnimBody = ExtractMethodBody(avaStripped, "private void OnAnimationFrame(");
+        int schedIdx = onAnimBody.IndexOf("ScheduleNextAnimationFrame()", StringComparison.Ordinal);
+        Assert.True(schedIdx > 0, "OnAnimationFrame must schedule next frame only when animation is active.");
+        string beforeSched = onAnimBody[..schedIdx];
+        Assert.Contains("StepAnimationFrame(", beforeSched);
+        Assert.True(
+            Regex.IsMatch(beforeSched, @"if\s*\([^)]*needsRedraw[^)]*\)\s*$"),
+            "OnAnimationFrame must guard ScheduleNextAnimationFrame() behind an idle check on needsRedraw / hasActiveAnimation.");
+
+        // 3. Nhánh fallback timer (_animTimer) cũng dừng khi mạch tĩnh
+        string fallbackBody = ExtractMethodBody(avaStripped, "private void OnAnimationFallbackTick(");
+        Assert.Contains("StepAnimationFrame(", fallbackBody);
+        Assert.True(
+            Regex.IsMatch(fallbackBody, @"if\s*\([^)]*!needsRedraw[^)]*\)\s*\{[^}]*_animTimer\.Stop\(\)"),
+            "OnAnimationFallbackTick must stop _animTimer when the circuit is idle.");
+
+        // 4. Đánh thức lại vòng RAF từ 4 đường: NotifySimulationTickCompleted, UserInteracted, SetAnimationRunning, đổi CurrentMode
+        string wakeBody = ExtractMethodBody(avaStripped, "private void WakeAnimationLoop()");
+        Assert.Contains("ScheduleNextAnimationFrame()", wakeBody);
+
+        string notifyTickBody = ExtractMethodBody(avaStripped, "public void NotifySimulationTickCompleted()");
+        Assert.Contains("WakeAnimationLoop()", notifyTickBody);
+
+        string notifyInteractBody = ExtractMethodBody(avaStripped, "private void NotifyUserInteractedInSimulation()");
+        Assert.Contains("UserInteractedInSimulation?.Invoke()", notifyInteractBody);
+        Assert.Contains("WakeAnimationLoop()", notifyInteractBody);
+        Assert.True(CountOccurrences(avaStripped, "NotifyUserInteractedInSimulation()") >= 4,
+            "All simulation user-interaction sites must route through NotifyUserInteractedInSimulation().");
+
+        string setAnimBody = ExtractMethodBody(avaStripped, "public void SetAnimationRunning(");
+        Assert.Contains("WakeAnimationLoop()", setAnimBody);
+
+        string currentModeBody = ExtractMethodBody(avaStripped, "public AppMode CurrentMode");
+        Assert.Contains("AppMode.Simulation", currentModeBody);
+        Assert.Contains("WakeAnimationLoop()", currentModeBody);
+        Assert.Contains("_animTimer.Stop()", currentModeBody);
     }
 
     private void VerifyAnalyzeWireTopologyFunctionalAndBenchmark(string platformName, MethodInfo analyzeMethod)
