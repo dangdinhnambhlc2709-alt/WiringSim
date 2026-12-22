@@ -9,7 +9,7 @@ namespace WiringSim.Tests;
 
 /// <summary>
 /// Bộ kiểm thử hồi quy i18n cho FEAT-005 (English-First, Persistence hợp nhất, CultureInfo.InvariantCulture).
-/// Batch I2: S61, S62, S65 (151 + 3 = 154/154).
+/// Batch I2: S61, S62, S65 (154/154); Batch I2b: +S66 (155/155).
 /// </summary>
 public sealed class LocalizationTests
 {
@@ -232,6 +232,86 @@ public sealed class LocalizationTests
         finally
         {
             LocalizationManager.SetLanguage(originalLang);
+        }
+    }
+
+    [Fact]
+    public void S66_I18n_NumericParse_DualAccept_DotComma_OnUiInputs()
+    {
+        CultureInfo originalCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            // 1. Kiểm chức năng dưới OS culture dấu phẩy (vi-VN)
+            Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("vi-VN");
+
+            Assert.True(NumericParse.TryParseDouble("12.5", out double d1));
+            Assert.Equal(12.5, d1, precision: 6);
+
+            Assert.True(NumericParse.TryParseDouble("12,5", out double d2));
+            Assert.Equal(12.5, d2, precision: 6);
+
+            Assert.True(NumericParse.TryParseDouble("0.5", out double d3));
+            Assert.Equal(0.5, d3, precision: 6);
+
+            Assert.True(NumericParse.TryParseDouble("0,5", out double d4));
+            Assert.Equal(0.5, d4, precision: 6);
+
+            Assert.True(NumericParse.TryParseDouble(" 100 ", out double d5));
+            Assert.Equal(100.0, d5, precision: 6);
+
+            // Từ chối trộn '.' và ',', nhiều dấu ',', rỗng, không phải số, null
+            Assert.False(NumericParse.TryParseDouble("12.5,6", out _));
+            Assert.False(NumericParse.TryParseDouble("1,2,3", out _));
+            Assert.False(NumericParse.TryParseDouble("", out _));
+            Assert.False(NumericParse.TryParseDouble("   ", out _));
+            Assert.False(NumericParse.TryParseDouble("abc", out _));
+            Assert.False(NumericParse.TryParseDouble(null, out _));
+
+            // TryParseInt
+            Assert.True(NumericParse.TryParseInt("0", out int i1));
+            Assert.Equal(0, i1);
+
+            Assert.True(NumericParse.TryParseInt("500", out int i2));
+            Assert.Equal(500, i2);
+
+            Assert.False(NumericParse.TryParseInt("12.5", out _));
+            Assert.False(NumericParse.TryParseInt("12,5", out _));
+            Assert.False(NumericParse.TryParseInt("abc", out _));
+            Assert.False(NumericParse.TryParseInt("", out _));
+            Assert.False(NumericParse.TryParseInt(null, out _));
+
+            // 2. Kiểm tĩnh 5 điểm nhập liệu UI trong PlcLadderEditorControl.Tables.cs
+            string root = FindRepoRoot();
+            string tablesPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.Tables.cs");
+            string[] lines = File.ReadAllLines(tablesPath, Encoding.UTF8);
+
+            int numericParseIntCount = 0;
+            int numericParseDoubleCount = 0;
+            var bareTryParseHits = new List<string>();
+            var rawTryParseRx = new Regex(@"\b(?:int|double)\.TryParse\(", RegexOptions.Compiled);
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (line.TrimStart().StartsWith("//", StringComparison.Ordinal))
+                    continue;
+
+                if (line.Contains("NumericParse.TryParseInt(", StringComparison.Ordinal))
+                    numericParseIntCount++;
+                if (line.Contains("NumericParse.TryParseDouble(", StringComparison.Ordinal))
+                    numericParseDoubleCount++;
+
+                if (rawTryParseRx.IsMatch(line) && !line.Contains("CultureInfo.InvariantCulture", StringComparison.Ordinal))
+                    bareTryParseHits.Add($"L{i + 1}: {line.Trim()}");
+            }
+
+            Assert.Equal(3, numericParseIntCount);
+            Assert.Equal(2, numericParseDoubleCount);
+            Assert.Empty(bareTryParseHits);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = originalCulture;
         }
     }
 }

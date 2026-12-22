@@ -1048,13 +1048,13 @@ public partial class PlcLadderEditorControl
 
         bool nextEnableSys = CbEnableSysMem.IsChecked == true;
         bool nextEnableClk = CbEnableClkMem.IsChecked == true;
-        int nextSysByte = int.TryParse(TbSysMemByte.Text.Trim(), out int sb)
+        int nextSysByte = WiringSim.Core.Services.NumericParse.TryParseInt(TbSysMemByte.Text, out int sb)
             ? Math.Clamp(sb, 0, OperandResolver.MaxMemoryBytes - 1)
             : prog.SystemMemoryByte;
-        int nextClkByte = int.TryParse(TbClkMemByte.Text.Trim(), out int cb)
+        int nextClkByte = WiringSim.Core.Services.NumericParse.TryParseInt(TbClkMemByte.Text, out int cb)
             ? Math.Clamp(cb, 0, OperandResolver.MaxMemoryBytes - 1)
             : prog.ClockMemoryByte;
-        int nextWatchdogMs = int.TryParse(TbWatchdogMs.Text.Trim(), out int wd)
+        int nextWatchdogMs = WiringSim.Core.Services.NumericParse.TryParseInt(TbWatchdogMs.Text, out int wd)
             ? Math.Clamp(wd, 1, 6000)
             : prog.MaxCycleTimeMs;
         PlcStopOutputMode nextStopMode = CbStopOutputMode.SelectedIndex == 1
@@ -1645,7 +1645,7 @@ public partial class PlcLadderEditorControl
         {
             foreach (ComboBoxItem item in CbLadderZoom.Items)
             {
-                if (item.Tag is string s && double.TryParse(s, out double v) && Math.Abs(v - clamped) < 1.0)
+                if (item.Tag is string s && WiringSim.Core.Services.NumericParse.TryParseDouble(s, out double v) && Math.Abs(v - clamped) < 1.0)
                 {
                     CbLadderZoom.SelectedItem = item;
                     break;
@@ -1664,7 +1664,7 @@ public partial class PlcLadderEditorControl
     private void OnZoomComboChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingZoomUi || LadderZoomTransform is null) return;
-        if (CbLadderZoom.SelectedItem is ComboBoxItem item && item.Tag is string s && double.TryParse(s, out double v))
+        if (CbLadderZoom.SelectedItem is ComboBoxItem item && item.Tag is string s && WiringSim.Core.Services.NumericParse.TryParseDouble(s, out double v))
             SetZoomPercent(v);
     }
 
