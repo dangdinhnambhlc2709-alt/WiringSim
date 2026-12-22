@@ -2,15 +2,15 @@
 
 > **Canary UTF-8:** `» ← %DB`
 
-- **Phiên bản đặc tả (Spec Version):** `v1.1`
-- **Trạng thái (Status):** `APPROVED` *(đã nhúng đủ `K1–K5`, hoàn tất kiểm chứng G2/G3 tại Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md` và được Chủ dự án Đặng Đình Nam ký chốt Cổng G4 ngày `2026-12-22`; sẵn sàng commit spec `v1.1` và mở Batch `I1`)*
+- **Phiên bản đặc tả (Spec Version):** `v1.2`
+- **Trạng thái (Status):** `APPROVED` *(G4 gốc `v1.1` ký ngày `2026-12-22`; Chủ dự án Đặng Đình Nam ký lại Cổng G4 ngày `2026-12-22` cho amendment `v1.2` mở vi mạch **`I2b`** theo quyết định **`[VERIFY-29] = (A)`**: `NumericParse` + 5 điểm UI `Tables.cs` + `S66` → `158/158`)*
 - **Ưu tiên (Priority):** `P1`
-- **Mốc nền đầu vào (`HEAD`):** `5f52ccd` (`main...origin/main`, `[ahead 0]`) · `151/151` Unit Tests Passed (`87 + 35 + 16 + 3 + 10`) · `0 Error / 0 C# Warning` (`2` cảnh báo đóng gói Android `XA0141` đã biết) · `S30 = S49 TotalAlloc = 0 B` · `00_PROJECT_INVARIANTS.md v1.5`
-- **Mốc nền dự phóng sau FEAT-005:** **`157/157`** Unit Tests Passed (`151 + 6`, rải theo batch `I2: 154/154 → I3: 156/156 → I4: 157/157`, `S60..S65`; hoặc **`158/158`** nếu `[VERIFY-29] = (A)` mở amendment `v1.2` thêm `S66`; `0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`; `S30 = S49 = 0 B`)
+- **Mốc nền đầu vào (`HEAD`):** `5f52ccd` (`151/151`, `00_PROJECT_INVARIANTS.md v1.5`) → đã hoàn tất `I1` (`21c3820`, `Invariants v1.6`, `151/151`) và `I2` (`cb4b69f`, **`154/154`** Passed)
+- **Mốc nền dự phóng sau FEAT-005:** **`158/158`** Unit Tests Passed (`151 + 7`, lộ trình `I2: 154/154 → I2b: 155/155 → I3: 157/157 → I4: 158/158`, `S60..S66`; `0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`; `S30 = S49 = 0 B`)
 - **Phạm vi nền tảng:** `WiringSim.Core` (Services + Resources JSON), `WiringSim` (WPF), `WiringSim.Avalonia` (Cross-Platform/Mobile), `WiringSim.Tests` (xUnit). **`0` tệp `WiringSim.Android/` bị sửa** *(bảo toàn tiền lệ 5 FEAT liên tiếp)*.
 - **Tham chiếu bắt buộc:**
   - [TEMPLATE_FEATURE_SPEC.md](./TEMPLATE_FEATURE_SPEC.md) (`v1.1`, 10 mục)
-  - [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.5` → `I1` nâng lên **`v1.6`** giữ nguyên baseline `151/151` → đóng `FEAT-005` nâng lên **`v1.7`** ratchet `151 → 157/157`, hoặc `158/158` nếu `[VERIFY-29] = (A)`)
+  - [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.5` → `I1` đã nâng lên **`v1.6`** giữ nguyên baseline `151/151` → đóng `FEAT-005` nâng lên **`v1.7`** ratchet `151 → 158/158`)
   - [FEAT-004-UI-Performance-Stabilization.md](./FEAT-004-UI-Performance-Stabilization.md) (`v1.5 IMPLEMENTED`, §10.4 bàn giao `INFO-B2-2`)
   - `D:\APPS\FEAT005_Survey_Step0.md` (Báo cáo khảo sát Bước 0 chỉ đọc)
   - `D:\APPS\FEAT005_Evidence_v5.ps1` (Script kiểm chứng cơ học chỉ đọc repo)
@@ -78,6 +78,7 @@ WiringSim chuẩn bị mở rộng người dùng quốc tế và chuẩn hóa g
 | **`BH-08`** | Tính toàn vẹn & đồng nhất 2 tệp tài nguyên `Strings.en.json` và `Strings.vi.json` | UTF-8 **không BOM**, `0` khóa trùng, 1 dòng/key, tập khóa khớp 1:1 giữa `en` và `vi`, mọi placeholder `{0}`, `{1}`, `{0:0.0}` khớp hoàn toàn số lượng & chỉ số giữa cặp `en`/`vi`, không có giá trị rỗng, giữ nguyên 4 khóa bất biến `Str.Plc.*` theo key/value, giữ nguyên `44` khóa mồ côi, mọi khóa mới append ở cuối tệp. | Chuẩn hóa bản `vi` theo Phụ lục A (Glossary Annex) tuyệt đối không thay đổi tên khóa và không sửa nguyên văn 4 khóa `Str.Plc.*`. |
 | **`BH-09`** | Đóng `DEV-09`, 2 `Watermark` `.axaml`, `INFO-B2-2` và vòng đời sự kiện trên Avalonia | Toàn bộ `97` ternary inline `isVi ?` / `CurrentLanguage == "vi" ?` trên 4 tệp Avalonia giảm về **`0`**. 2 `Watermark` tại `PlcLadderView.axaml:302,313` (`TxtNewTagName`, `TxtNewTagComment`) đổi theo ngôn ngữ trong `RefreshLocalizedTexts()`. `PlcLadderView.RefreshLocalizedTexts()` cập nhật `_tagsTabDirty = true` (hoặc gọi `RebuildTagsUi()` nếu `TabTagsPanel.IsVisible`) để đóng `INFO-B2-2`. `SchematicView` hủy đăng ký `LocalizationManager.LanguageChanged`, `ThemeManager.ThemeChanged`, `SafeAreaService.InsetsChanged` trong `OnDetachedFromVisualTree` (và đăng ký lại an toàn trong `OnAttachedToVisualTree`). | Gọi `SetLanguage("en")` ↔ `SetLanguage("vi")` khi tab Tags đang ẩn rồi mở tab Tags không giữ nhãn/watermark cũ và không ném ngoại lệ khi `_plc == null`. Mở/đóng `SchematicView` nhiều lần không tích tụ subscriber trùng. |
 | **`BH-10`** | Khóa bất biến theo key/value trong `00_PROJECT_INVARIANTS.md v1.6` và quy trình `G5` / `G5-smoke-lite` | `00_PROJECT_INVARIANTS.md v1.6` kiểm chứng 4 khóa `Str.Plc.*` theo cặp `(key, value)` (bỏ ràng buộc cứng số dòng `:475/:476/:506/:507` và tổng `1007` dòng) để việc append khóa mới ở cuối tệp không phá khóa bất biến; chuẩn hóa cổng `G5` đầy đủ + tuyến kiểm toán 5 bước + `G5-smoke-lite` sau mỗi batch UI. | `S48` (`PlcBranchAndLayoutTests.cs`) và `S63` (`LocalizationTests.cs`) đều xác minh bằng `JsonDocument` theo key/value; không bị gãy khi tổng số dòng vượt `1007`. |
+| **`BH-11`** | Nhập liệu số trên UI (`MemConfig` byte/watchdog tại `Tables.cs:1051,1054,1057`, `Zoom %` tại `Tables.cs:1648,1667`) trên máy có bất kỳ `CurrentCulture` nào (`.`, `,`) | Chấp nhận cả `.` và `,` làm dấu thập phân qua helper `NumericParse.TryParseDouble` / `NumericParse.TryParseInt`, hoàn toàn độc lập với `CultureInfo.CurrentCulture` của máy. | `"12.5"`, `"12,5"`, `"0.5"`, `"0,5"` parse đúng; chuỗi trộn cả hai dấu hoặc dư dấu thập phân (vd. `"12.5,6"`) bị từ chối (`false`); chuỗi rỗng / khoảng trắng / không phải số trả `false` (không ném ngoại lệ). |
 
 ---
 
@@ -184,13 +185,29 @@ public static class AppSettingsService
   - Tái sử dụng tối đa các khóa `Str.*` hiện có trong `Strings.*.json` nếu khớp ngữ nghĩa.
   - Chỉ bổ sung các khóa `Str.Av.*` / `Str.Plc.*` / `Str.Sch.*` thực sự còn thiếu vào **cuối tệp** `Strings.en.json` và `Strings.vi.json` (đối xứng 1:1, 1 dòng/key, UTF-8 không BOM).
 
-### 4.3. Danh sách tệp được phép sửa / tạo mới (`File Allowlist` — `19` đường dẫn duy nhất, **`0` tệp Android**)
+#### 4.2.5. Helper parse số dual-accept trong `WiringSim.Core/Services/NumericParse.cs` (Vi mạch `I2b` — `[VERIFY-29] = (A)`)
 
-> **Kỷ luật SDD (`C4 / F1`):**
-> - Thứ tự thực thi bắt buộc gồm **4 batch `I1 → I2 → I3 → I4`** (`I3` được phép tách thành **`I3a`** — Glossary & JSON + **`I3b`** — Avalonia UI `DEV-09`/`INFO-B2-2`/`SchematicView` nếu diff lớn).
+```csharp
+namespace WiringSim.Core.Services;
+
+public static class NumericParse
+{
+    public static bool TryParseDouble(string s, out double v);
+    public static bool TryParseInt(string s, out int v);
+}
+```
+
+- `TryParseDouble`: chấp nhận `.` hoặc `,` làm dấu thập phân duy nhất (parse bằng `CultureInfo.InvariantCulture`), từ chối chuỗi trộn dấu/nhiều dấu thập phân (vd. `"12.5,6"`), trả `false` cho chuỗi rỗng/không phải số.
+- `TryParseInt`: parse số nguyên với `NumberStyles.Integer` và `CultureInfo.InvariantCulture`, trả `false` cho chuỗi rỗng/không phải số nguyên.
+
+### 4.3. Danh sách tệp được phép sửa / tạo mới (`File Allowlist` — `21` đường dẫn duy nhất, **`0` tệp Android**)
+
+> **Kỷ luật SDD (`C4 / F1` + Amendment `v1.2`):**
+> - Thứ tự thực thi bắt buộc: **`I1 → I2 → I2b → I3 → I4`** (`I3` được phép tách thành **`I3a`** — Glossary & JSON + **`I3b`** — Avalonia UI `DEV-09`/`INFO-B2-2`/`SchematicView` nếu diff lớn).
 > - **`I1` (docs-only) chạy ĐẦU TIÊN** trước khi chạm bất kỳ dòng mã nguồn hay tệp JSON nào.
-> - Sau mỗi batch có thay đổi UI (**`I2`**, **`I3` / `I3b`**) bắt buộc chạy **`G5-smoke-lite`** sau khi build + xUnit xanh.
+> - Sau mỗi batch có thay đổi UI (**`I2`**, **`I2b`**, **`I3` / `I3b`**) bắt buộc chạy **`G5-smoke-lite`** sau khi build + xUnit xanh.
 > - **Ngoài Allowlist (`F4`):** `WiringSim.SnapshotRunner/Program.cs` (`INFO-F5-1`) và `WiringSim/App.xaml.cs` (`INFO-F5-2`) — **CẤM sửa**.
+> - **Ghi chú `culture-immune` (ngoài Allowlist `I2b`):** `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs:3264` (`%DBn`), `WiringSim/UI/Controls/PlcLadderEditorControl.xaml.cs:1407,1415,1907,1908` (`ExtraInput:/ExtraOutput:`), và `WiringSim/UI/Services/UpdateService.cs:141-143` (semver) chỉ parse chỉ số/chuỗi nội bộ không nhận dấu thập phân từ người dùng nên giữ ngoài Allowlist.
 
 | # | Batch | Thao tác | Đường dẫn tương đối từ gốc dự án | Tầng | Mục đích thay đổi |
 |---|---|---|---|---|---|
@@ -212,28 +229,32 @@ public static class AppSettingsService
 | 16 | **`I3`** (`I3b`) | `MODIFY` | `WiringSim.Avalonia/Views/SchematicView.axaml` | Avalonia | Đổi text mặc định `.axaml` sang tiếng Anh. |
 | 17 | **`I3`** (`I3b`) | `MODIFY` | `WiringSim.Avalonia/Views/SchematicView.axaml.cs` | Avalonia | Đóng toàn bộ **`12`** điểm `DEV-09`; hủy đăng ký `LocalizationManager.LanguageChanged` (+ `ThemeChanged`, `SafeAreaService.InsetsChanged`) trong `OnDetachedFromVisualTree` (và đăng ký lại an toàn khi attach). |
 | 18 | **`I3`** (`I3b`) | `MODIFY` | `WiringSim.Avalonia/Controls/AvaloniaWiringCanvas.cs` | Avalonia | Đóng **`1`** điểm `DEV-09` (`L1349`: `"Rẽ nhánh T"` / `"T-Branch"` → `LocalizationManager.Get(...)`). |
-| 19 | **`I2` + `I3` + `I4`** *(K3)* | `CREATE` / `MODIFY` | `WiringSim.Tests/LocalizationTests.cs` | Tests (xUnit) | **`I2`** tạo với **`+S61, S62, S65`** (`154/154`); **`I3`** bổ sung **`+S60, S64`** (`156/156`); **`I4`** bổ sung **`+S63`** (`157/157` Passed). *(Nếu `[VERIFY-29] = (A)`, amendment `v1.2` bổ sung `S66` → `158/158`.)* |
+| 19 | **`I2b`** *(v1.2)* | `CREATE` | `WiringSim.Core/Services/NumericParse.cs` | Core | Helper dual-accept `NumericParse.TryParseDouble` / `NumericParse.TryParseInt` chấp nhận `.` và `,` độc lập `CurrentCulture` (`[VERIFY-29] = (A)`). |
+| 20 | **`I2b`** *(v1.2)* | `MODIFY` | `WiringSim/UI/Controls/PlcLadderEditorControl.Tables.cs` | WPF | Route đúng **5 điểm nhập liệu UI**: `L1051/1054/1057` (`MemConfig` byte/watchdog) và `L1648/1667` (`Zoom %`) sang `NumericParse.TryParse*`. |
+| 21 | **`I2` + `I2b` + `I3` + `I4`** *(K3 + v1.2)* | `CREATE` / `MODIFY` | `WiringSim.Tests/LocalizationTests.cs` | Tests (xUnit) | **`I2`** tạo với **`+S61, S62, S65`** (`154/154`); **`I2b`** bổ sung **`+S66`** (`155/155`, giữ nguyên 3 test `I2`); **`I3`** bổ sung **`+S60, S64`** (`157/157`); **`I4`** bổ sung **`+S63`** (**`158/158`** Passed). |
 
 ---
 
-## 5. Ma trận kiểm thử bắt buộc (Test Matrix — `S60..S65`, `6 [Fact]` rải theo batch `K3`)
+## 5. Ma trận kiểm thử bắt buộc (Test Matrix — `S60..S66`, `7 [Fact]` rải theo batch `K3 + v1.2`)
 
-> **Quy tắc đếm chuẩn (`00_PROJECT_INVARIANTS.md §5`) & Lộ trình xanh theo từng batch (`K3`):**
-> - `I1` (docs-only, `00_PROJECT_INVARIANTS.md v1.6`): **baseline giữ nguyên `151/151`**.
-> - `I2`: tạo `WiringSim.Tests/LocalizationTests.cs` với **`+S61, S62, S65`** → mốc trung gian **`154/154` Passed**.
-> - `I3`: bổ sung **`+S60, S64`** → mốc trung gian **`156/156` Passed**.
-> - `I4`: bổ sung **`+S63`** → mốc đạt **`157/157` Passed** *(hoặc **`158/158`** nếu `[VERIFY-29] = (A)` mở amendment `v1.2` thêm `S66`)*.
-> - Đóng `FEAT-005`: nâng `00_PROJECT_INVARIANTS.md` lên **`v1.7`** (`151 → 157/157`, hoặc `158/158` nếu `[VERIFY-29] = (A)`).
+> **Quy tắc đếm chuẩn (`00_PROJECT_INVARIANTS.md §5`) & Lộ trình xanh theo từng batch (`K3 + v1.2`):**
+> - `I1` (docs-only, `00_PROJECT_INVARIANTS.md v1.6`): **baseline giữ nguyên `151/151`** *(đã hoàn tất `21c3820`)*.
+> - `I2`: tạo `WiringSim.Tests/LocalizationTests.cs` với **`+S61, S62, S65`** → mốc trung gian **`154/154` Passed** *(đã hoàn tất `cb4b69f`)*.
+> - `I2b` *(v1.2 — `[VERIFY-29] = (A)`)*: bổ sung **`+S66`** → mốc trung gian **`155/155` Passed**.
+> - `I3`: bổ sung **`+S60, S64`** → mốc trung gian **`157/157` Passed**.
+> - `I4`: bổ sung **`+S63`** → mốc đạt **`158/158` Passed**.
+> - Đóng `FEAT-005`: nâng `00_PROJECT_INVARIANTS.md` lên **`v1.7`** (ratchet **`151 → 158/158`**).
 > - Biên dịch toàn Solution **`0 Error / 0 C# Warning`** (giữ `2` cảnh báo đóng gói Android `XA0141` đã biết). Không sửa/xóa/skip bất kỳ test nào trong `151` test nền.
 
-| Mã | Batch (`K3`) | Tên `[Fact]` chính xác trong `WiringSim.Tests/LocalizationTests.cs` | Nhóm | Kịch bản đầu vào (Given / When) | Kết quả kỳ vọng (Then) |
+| Mã | Batch (`K3 + v1.2`) | Tên `[Fact]` chính xác trong `WiringSim.Tests/LocalizationTests.cs` | Nhóm | Kịch bản đầu vào (Given / When) | Kết quả kỳ vọng (Then) |
 |---|---|---|---|---|---|
-| **`S60`** | **`I3`** (`156/156`) | `S60_I18n_KeyParity_EnVi_Placeholders_AndUtf8NoBom` | Tài nguyên JSON | Đọc raw bytes & parse bằng `Utf8JsonReader` hai tệp `Strings.en.json` và `Strings.vi.json`. | Cả 2 tệp là UTF-8 **không BOM**; **`0` khóa trùng**; tập khóa khớp **1:1** (`en \ vi = 0`, `vi \ en = 0`); không có giá trị rỗng; mọi placeholder `{0}`, `{1}`, `{0:0.0}` khớp 100% giữa `en` và `vi`; vẫn bảo toàn đủ `44` khóa mồ côi (`[VERIFY-27]`). |
+| **`S60`** | **`I3`** (`157/157`) | `S60_I18n_KeyParity_EnVi_Placeholders_AndUtf8NoBom` | Tài nguyên JSON | Đọc raw bytes & parse bằng `Utf8JsonReader` hai tệp `Strings.en.json` và `Strings.vi.json`. | Cả 2 tệp là UTF-8 **không BOM**; **`0` khóa trùng**; tập khóa khớp **1:1** (`en \ vi = 0`, `vi \ en = 0`); không có giá trị rỗng; mọi placeholder `{0}`, `{1}`, `{0:0.0}` khớp 100% giữa `en` và `vi`; vẫn bảo toàn đủ `44` khóa mồ côi (`[VERIFY-27]`). |
 | **`S61`** | **`I2`** (`154/154`) | `S61_I18n_OneTimeMigration_DefaultEn_ThenRespectsUserChoice` | Persistence & Migration (`DEV-15`) | Dùng tệp JSON tạm cô lập (không chạm `%LocalAppData%` thật) chạy 4 tình huống: (1) cài mới chưa có tệp; (2) tệp cũ `{"Language":"vi","Theme":1,"UpdateFeedUrl":"https://x"}` không có `LanguageSchemaVersion`; (3) mở lại lần 2 sau khi đã di trú; (4) người dùng chọn lại `"vi"` lưu bằng `SaveLanguagePreference("vi")` rồi mở lại lần 3. | (1) `Language == "en"`, `Version == 2`, `MigratedToEnglishDefault == false`; (2) di trú sang `"en"`, `Version == 2`, `MigratedToEnglishDefault == true`, bảo toàn nguyên vẹn `Theme` & `UpdateFeedUrl` qua `[JsonExtensionData]`; (3) giữ `"en"`, `MigratedToEnglishDefault == false`; (4) giữ `"vi"`, `Version == 2`, `MigratedToEnglishDefault == false`, vẫn bảo toàn `Theme` & `UpdateFeedUrl`. |
-| **`S62`** | **`I2`** (`154/154`) | `S62_I18n_NumericCultureInvariant_UnderLanguageSwitch` | Culture số (`C3` + `K1/C8a`) | Đặt `Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("vi-VN")` (hoặc `"de-DE"` dùng dấu phẩy `,`), gọi `SetLanguage("vi")` rồi `SetLanguage("en")`, gọi `LocalizationManager.Format(...)` với số thực (vd. `0.25`, `12.5`), kiểm tra đối xứng parse số (`C8a` theo `[VERIFY-29]`), và quét tĩnh mã nguồn `*.cs`. | Chuỗi định dạng luôn chứa dấu chấm `.` (`0.25`, `12.5`) nhờ `CultureInfo.InvariantCulture`; `Thread.CurrentThread.CurrentCulture` không bị thay đổi sau `SetLanguage`; quét tĩnh xác nhận **`0`** lệnh gán `CurrentCulture`, `DefaultThreadCurrentCulture`, `DefaultThreadCurrentUICulture` trên toàn repo; và **assert tĩnh `0` lệnh `TryParse(` trần không provider trên đường nhập liệu UI** *(áp dụng đối xứng qua helper dual-accept hoặc `InvariantCulture` theo `[VERIFY-29]`)*. |
-| **`S63`** | **`I4`** (`157/157`) | `S63_I18n_InvariantKeysLocked_ByKeyValue_NotLineNumbers` | Khóa bất biến (`I1`) | Parse `Strings.en.json` & `Strings.vi.json` bằng `JsonDocument` và đọc `specs/00_PROJECT_INVARIANTS.md`. | 4 khóa `Str.Plc.OpenBranch`, `Str.Plc.CloseBranch`, `Str.Plc.ErrOpenBranchNoOutput`, `Str.Plc.ErrEmptyParallel` khớp nguyên văn cả `vi` và `en` theo **key/value** (độc lập với số dòng và cho phép tổng số dòng `> 1007`); `00_PROJECT_INVARIANTS.md` ở phiên bản `>= v1.6` và đã bỏ khóa cứng theo số dòng. |
-| **`S64`** | **`I3`** (`156/156`) | `S64_I18n_Dev09Closure_ZeroInlineIsViStrings_Remain` | Đóng `DEV-09` + `INFO-B2-2` | Quét tĩnh 4 tệp Avalonia (`MainView.axaml.cs`, `PlcLadderView.axaml.cs`, `SchematicView.axaml.cs`, `AvaloniaWiringCanvas.cs`), `PlcLadderView.axaml` và `SchematicView.axaml.cs`. | **`0`** biểu thức inline `isVi ?` / `CurrentLanguage == "vi" ?` (trừ dòng toggle `"en" : "vi"`); `PlcLadderView.RefreshLocalizedTexts` có đánh dấu `_tagsTabDirty` & cập nhật 2 `Watermark` (`TxtNewTagName`, `TxtNewTagComment`); `SchematicView.axaml.cs` có `LocalizationManager.LanguageChanged -= RefreshLocalizedTexts` trong `OnDetachedFromVisualTree`. |
+| **`S62`** | **`I2`** (`154/154`) | `S62_I18n_NumericCultureInvariant_UnderLanguageSwitch` | Culture số (`C3`) | Đặt `Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("vi-VN")` (hoặc `"de-DE"` dùng dấu phẩy `,`), gọi `SetLanguage("vi")` rồi `SetLanguage("en")`, gọi `LocalizationManager.Format(...)` với số thực (vd. `0.25`, `12.5`), và quét tĩnh mã nguồn `*.cs`. | Chuỗi định dạng luôn chứa dấu chấm `.` (`0.25`, `12.5`) nhờ `CultureInfo.InvariantCulture`; `Thread.CurrentThread.CurrentCulture` không bị thay đổi sau `SetLanguage`; quét tĩnh xác nhận **`0`** lệnh gán `CurrentCulture`, `DefaultThreadCurrentCulture`, `DefaultThreadCurrentUICulture` trên toàn repo. *(Kiểm tĩnh 5 điểm parse UI `Tables.cs` do `S66` đảm nhiệm tại `I2b`.)* |
+| **`S63`** | **`I4`** (`158/158`) | `S63_I18n_InvariantKeysLocked_ByKeyValue_NotLineNumbers` | Khóa bất biến (`I1`) | Parse `Strings.en.json` & `Strings.vi.json` bằng `JsonDocument` và đọc `specs/00_PROJECT_INVARIANTS.md`. | 4 khóa `Str.Plc.OpenBranch`, `Str.Plc.CloseBranch`, `Str.Plc.ErrOpenBranchNoOutput`, `Str.Plc.ErrEmptyParallel` khớp nguyên văn cả `vi` và `en` theo **key/value** (độc lập với số dòng và cho phép tổng số dòng `> 1007`); `00_PROJECT_INVARIANTS.md` ở phiên bản `>= v1.6` và đã bỏ khóa cứng theo số dòng. |
+| **`S64`** | **`I3`** (`157/157`) | `S64_I18n_Dev09Closure_ZeroInlineIsViStrings_Remain` | Đóng `DEV-09` + `INFO-B2-2` | Quét tĩnh 4 tệp Avalonia (`MainView.axaml.cs`, `PlcLadderView.axaml.cs`, `SchematicView.axaml.cs`, `AvaloniaWiringCanvas.cs`), `PlcLadderView.axaml` và `SchematicView.axaml.cs`. | **`0`** biểu thức inline `isVi ?` / `CurrentLanguage == "vi" ?` (trừ dòng toggle `"en" : "vi"`); `PlcLadderView.RefreshLocalizedTexts` có đánh dấu `_tagsTabDirty` & cập nhật 2 `Watermark` (`TxtNewTagName`, `TxtNewTagComment`); `SchematicView.axaml.cs` có `LocalizationManager.LanguageChanged -= RefreshLocalizedTexts` trong `OnDetachedFromVisualTree`. |
 | **`S65`** | **`I2`** (`154/154`) | `S65_I18n_DefaultEnglish_Fallback_MissingKey_En_Then_KeyId` | Mặc định & Fallback (`F3`) | Kiểm tra mã nguồn khởi tạo mặc định `"en"` của `LocalizationManager`, gọi `SetLanguage("unknown")` / `SetLanguage("")` / `SetLanguage(null!)`, gọi `GetDictionary("unknown")`, kiểm tra `Get("Str.NonExistent.Key.S65")` và xác minh luồng fallback cấp 2 sang `_dictionaries["en"]`. | Mọi mã lạ/null đều chuẩn hóa về `"en"`; `GetDictionary("unknown")` trả từ điển `"en"`; khóa không tồn tại trả `"[Str.NonExistent.Key.S65]"`; luồng fallback cấp 2 trong `LocalizationManager.cs` tham chiếu `_dictionaries["en"]` (không còn `_dictionaries["vi"]`). *(Khôi phục `SetLanguage("en")` trong `finally` để không rò trạng thái sang test khác.)* |
+| **`S66`** | **`I2b`** (`155/155`) | `S66_I18n_NumericParse_DualAccept_DotComma_OnUiInputs` | Đối xứng parse UI (`K1/C8a`, `v1.2`) | (1) Kiểm tĩnh tệp `WiringSim/UI/Controls/PlcLadderEditorControl.Tables.cs` tại 5 điểm nhập liệu UI (`MemConfig` byte/watchdog & `Zoom %`); (2) kiểm chức năng `NumericParse.TryParseDouble` & `NumericParse.TryParseInt` dưới nhiều `CurrentCulture` (`vi-VN`, `en-US`). | (1) Cả 5 điểm UI trong `Tables.cs` đều gọi `NumericParse.TryParse*`, **không còn `int.TryParse(...)` / `double.TryParse(...)` trần**; (2) parse đúng `"12.5"`, `"12,5"`, `"0.5"`, `"0,5"` (ra `12.5` / `0.5`); từ chối `"12.5,6"` (`false`); trả `false` cho chuỗi rỗng, khoảng trắng hoặc không phải số. |
 
 ---
 
@@ -266,7 +287,7 @@ public static class AppSettingsService
   - *Bối cảnh:* Khi `LocalizationManager.Format` dùng `CultureInfo.InvariantCulture` (`C3`) hiển thị dấu `.` thống nhất, cần kiểm kê các điểm parse số đầu vào UI (`TryParse(` trần thiếu provider trên MemConfig, VFD keypad, bảng thông số...) để bảo đảm đối xứng `C8a`.
   - *Phương án `(A)` (khuyến nghị nếu kiểm kê read-only đầu `I2` ≤ `3` tệp ngoài Allowlist):* Bổ sung helper Core `NumericParse` (dual-accept: chấp nhận cả `.` và `,`) + route các điểm parse từ kiểm kê read-only của `I2`; lập amendment `v1.2` mở tối đa **`+3` tệp** Allowlist và thêm test **`S66`** → mốc đạt **`158/158`**.
   - *Phương án `(B)` (nếu kiểm kê > `3` tệp ngoài Allowlist):* Hoãn chuẩn hóa các điểm parse ngoài Allowlist sang `FEAT-006` kèm ghi nhận **`WARN-PARSE-1`**.
-  - *Trạng thái chốt:* **Chốt nhánh `(A)` hoặc `(B)` ngay sau kiểm kê read-only ở đầu Batch `I2`.**
+  - *Trạng thái chốt:* **ĐÃ CHỐT NHÁNH `(A)`** (`2026-12-22`, sau kiểm kê `C-I2-1` trong `D:\APPS\FEAT005_I2_Report.md`: chỉ `1` tệp đường nhập liệu UI `PlcLadderEditorControl.Tables.cs` có 5 điểm `L1051/1054/1057` + `L1648/1667`; mở vi mạch **`I2b`** trong amendment `v1.2`: `NumericParse.cs`, `Tables.cs`, `LocalizationTests.cs` + `S66` → **`158/158`**; các điểm `GraphCanvas.cs:3264`, `xaml.cs:1407,1415,1907,1908`, `UpdateService.cs:141-143` được ghi nhận `culture-immune` ngoài Allowlist).
 
 ---
 
@@ -277,10 +298,10 @@ public static class AppSettingsService
 | **`REQ-01`** | Mặc định & fallback English-First tường minh (`F3`) | `BH-01`, `BH-02` | `S65` | `I2` |
 | **`REQ-02`** | Persistence hợp nhất `AppSettingsService` + `[JsonExtensionData]` + WPF wrapper (`F2 / C2`) | `BH-04`, `BH-07` | `S61` | `I2` |
 | **`REQ-03`** | Di trú 1 lần `vi → en` (`DEV-15`, `LanguageSchemaVersion = 2`) & Banner parity 2 nền (`<800dp` + `SafeArea`) | `BH-05`, `BH-06`, `BH-07` | `S61`, `S60` | `I2` |
-| **`REQ-04`** | Tách biệt Culture số (`InvariantCulture` ở `L55`, cấm gán `CurrentCulture*` — `C3`) & đối xứng parse số (`K1/C8a`, `[VERIFY-29]`) | `BH-03` | `S62` *(+ `S66` nếu `[VERIFY-29]=(A)`)* | `I2` |
+| **`REQ-04`** | Tách biệt Culture số (`InvariantCulture` ở `L55`, cấm gán `CurrentCulture*` — `C3`) & đối xứng parse số (`K1/C8a`, `[VERIFY-29]=(A)`) | `BH-03`, `BH-11` | `S62`, `S66` | `I2`, `I2b` |
 | **`REQ-05`** | Chuẩn hóa bản `vi` theo Glossary Annex, giữ 4 khóa `Str.Plc.*` & `44` khóa mồ côi | `BH-08` | `S60`, `S63` | `I3` (`I3a`), `I4` |
 | **`REQ-06`** | Đóng 100% `97` điểm `DEV-09` + 2 `Watermark` + `INFO-B2-2` + `SchematicView` unsubscribe | `BH-09` | `S64` | `I3` (`I3b`) |
-| **`REQ-07`** | `00_PROJECT_INVARIANTS.md` (`I1 = v1.6` giữ `151/151`; đóng `= v1.7` ratchet `157/157`) & test rải batch `S60..S65` (`K3`) | `BH-10` | `S60..S65` | `I1` (`v1.6`), `I2` (`+S61,S62,S65`), `I3` (`+S60,S64`), `I4` (`+S63`, `v1.7`) |
+| **`REQ-07`** | `00_PROJECT_INVARIANTS.md` (`I1 = v1.6` giữ `151/151`; đóng `= v1.7` ratchet `158/158`) & test rải batch `S60..S66` (`K3 + v1.2`) | `BH-10` | `S60..S66` | `I1` (`v1.6`), `I2` (`+S61,S62,S65`), `I2b` (`+S66`), `I3` (`+S60,S64`), `I4` (`+S63`, `v1.7`) |
 
 ---
 
@@ -291,7 +312,8 @@ public static class AppSettingsService
 | Vòng quét PLC (`S30`) & Drag-Close (`S49`) | **`0 B`** *(bất biến tuyệt đối)* | `< 1 ms / scan` | xUnit hồi quy nền (`151/151`, không chạm mã PLC) |
 | `TextSanitizer.Clean` (Avalonia renderer) | **`0 B`** trên fast-path ASCII / English / Tiếng Việt chuẩn (`<= 0x22FF`) | `60–120 FPS` | Giữ nguyên fast-path hiện có; không thay đổi `TextSanitizer.cs` |
 | `AppSettingsService` (File I/O JSON) | **`0` I/O** trong vòng mô phỏng / `OnRender` / `PointerMoved` | Chỉ chạy 1 lần lúc khởi động và khi người dùng chủ động bấm đổi ngôn ngữ/cài đặt | Kiểm chứng mã nguồn + `S61` |
-| Đổi ngôn ngữ runtime (`SetLanguage`) | Cập nhật từ điển tại chỗ, xóa `FormattedTextCache` 1 lần, đánh dấu `_tagsTabDirty`/`_dataBlocksTabDirty` lazy | `< 50 ms` phản hồi UI, `0` crash `.cctor()`/runtime | `S64`, `S65` + **`G5-smoke-lite`** bắt buộc sau mỗi batch UI (`I2`, `I3`) |
+| `NumericParse` (`TryParseDouble` / `TryParseInt`, `I2b`) | Nằm trên đường nhập liệu UI (không nằm trong hot-path render/scan) ⇒ **không ảnh hưởng `S30 = 0 B`** | Chỉ gọi khi người dùng commit giá trị `MemConfig` / chọn `Zoom %` | `S66` + `S30 = 0 B` |
+| Đổi ngôn ngữ runtime (`SetLanguage`) | Cập nhật từ điển tại chỗ, xóa `FormattedTextCache` 1 lần, đánh dấu `_tagsTabDirty`/`_dataBlocksTabDirty` lazy | `< 50 ms` phản hồi UI, `0` crash `.cctor()`/runtime | `S64`, `S65` + **`G5-smoke-lite`** bắt buộc sau mỗi batch UI (`I2`, `I2b`, `I3`) |
 
 ---
 
@@ -320,11 +342,11 @@ public static class AppSettingsService
 | **`[VERIFY-26]`** | **`(A)`** — Banner parity 2 nền (`GuideBanner` WPF + Info Banner Avalonia `HudLayerGrid` mọi kích thước `<800dp` + `SafeArea`) | Lớp 1 (Qwen Web) / Đặng Đình Nam | `2026-12-22` | Khóa mới append cuối `Strings.*.json` |
 | **`[VERIFY-27]`** | **`(A)`** — Giữ nguyên đủ `44` khóa mồ côi (Phụ lục B) | Lớp 1 (Qwen Web) / Đặng Đình Nam | `2026-12-22` | Không xóa hàng loạt |
 | **`[VERIFY-28]`** | **`(A)`** — Đóng 100% `97` điểm `DEV-09` + 2 `Watermark` + `INFO-B2-2` + `SchematicView` unsubscribe; giữ `INFO-F5-1/2` ngoài Allowlist | Lớp 1 (Qwen Web) / Đặng Đình Nam | `2026-12-22` | `F4` |
-| **`[VERIFY-29]`** | **Điều kiện `K2 (C8b)`:** `(A)` nếu kiểm kê ≤ 3 tệp ngoài Allowlist (Core `NumericParse` + amendment `v1.2` tối đa +3 tệp + `S66` → `158/158`); `(B)` nếu > 3 tệp (hoãn `FEAT-006` + `WARN-PARSE-1`) | Lớp 1 (Qwen Web) / Đặng Đình Nam | `2026-12-22` | Chốt nhánh `(A)` hoặc `(B)` ngay sau kiểm kê read-only đầu `I2` |
+| **`[VERIFY-29]`** | **`(A)` ĐÃ CHỐT (`v1.2`, vi mạch `I2b`):** Core `NumericParse.cs` + route 5 điểm UI `Tables.cs` (`L1051/1054/1057`, `L1648/1667`) + `S66` → **`158/158`** | Lớp 1 (Qwen Web) / Đặng Đình Nam | `2026-12-22` | `GraphCanvas.cs:3264`, `xaml.cs:1407,1415,1907,1908`, `UpdateService.cs:141-143` là `culture-immune` ngoài Allowlist |
 
 ### 10.2. Khóa bất biến bắt buộc bảo toàn
 
-- **Bộ kiểm thử nền & lộ trình ratchet (`K3`):** **`151/151` Unit Tests Passed** (`0 Failed`, `0 Skipped`) — không sửa/xóa/skip test cũ; `I1` (`00_PROJECT_INVARIANTS.md v1.6`) **giữ nguyên baseline `151/151`**; `I2` đạt **`154/154`** (`+S61, S62, S65`); `I3` đạt **`156/156`** (`+S60, S64`); `I4` đạt **`157/157`** (`+S63`); đóng `FEAT-005` nâng `00_PROJECT_INVARIANTS.md` lên **`v1.7`** (`157/157`, hoặc **`158/158`** nếu `[VERIFY-29] = (A)`).
+- **Bộ kiểm thử nền & lộ trình ratchet (`K3 + v1.2`):** **`151/151` Unit Tests Passed** (`0 Failed`, `0 Skipped`) — không sửa/xóa/skip test cũ; `I1` (`00_PROJECT_INVARIANTS.md v1.6`) **giữ nguyên baseline `151/151`**; `I2` = **`154/154`** (`+S61, S62, S65`); **`I2b` = `155/155`** (`+S66`); **`I3` = `157/157`** (`+S60, S64`); **`I4` = `158/158`** (`+S63`); đóng `FEAT-005` nâng `00_PROJECT_INVARIANTS.md` lên **`v1.7`** (ratchet **`151 → 158/158`**).
 - **Hiệu năng lõi:** **`S30 = S49 TotalAlloc = 0 B`**.
 - **`AdvanceForScan`:** giữ nguyên **`1` định nghĩa** (`WiringSim.Core/Models/Plc/PlcScanScheduler.cs:41`) + **`1` điểm gọi** (`WiringSim.Core/Models/Plc/PlcCompilerAndRuntime.cs:1400`).
 - **`PlcBranchAndLayoutTests.cs`:** bảo toàn nguyên vẹn **`12 [Fact]`** (`S47..S49` tại `:480, :531, :618`).
@@ -342,13 +364,13 @@ public static class AppSettingsService
 - [x] **`G1`** — Đã chốt đủ `[VERIFY-22..28]` + `[VERIFY-29]` (`K2`), `C1–C6`, `F1–F8`, `DEV-15`, thứ tự `I1 → I2 → I3 → I4` và ma trận `S60..S65` (`2026-12-22`).
 - [x] **`G2`** — Kiểm chứng mã nguồn thật & Allowlist (`2026-12-22`, Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md`: `Test-Path` đủ `19` đường dẫn duy nhất — `17` tệp tồn tại + `2` tệp mới `AppSettingsService.cs`, `LocalizationTests.cs` chưa tồn tại; `0` tệp Android; `INFO-F5-1/2` ngoài Allowlist).
 - [x] **`G3`** — Kiểm chứng hồi quy nền & va chạm tên (`2026-12-22`, Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md`: `0` va chạm tên `S60..S65` & `LocalizationTests`; `dotnet build WiringSim.sln -m:1` đạt `0 Error / 0 C# Warning`, giữ `2` cảnh báo Android `XA0141`; `dotnet test WiringSim.sln --no-build -m:1` đạt **`151/151` Passed**; đối soát `D:\APPS\FEAT005_Evidence_v5.ps1` `SHA256: 55FBEA4DF0505211A59CEEEF39D85A18E9465C2EF948B14B03CC760FB3289AD1`).
-- [x] **`G4`** — Chủ dự án Đặng Đình Nam ký chốt **`APPROVED`** ngày `2026-12-22` (`v1.1`), khóa cứng Allowlist §4.3 (`19` đường dẫn duy nhất / `0` tệp Android) → **được phép commit spec `v1.1` và mở Batch `I1 → I2 → I3 → I4`**.
-- [ ] **`G5`** — Cổng `G5` đầy đủ + tuyến kiểm toán 5 bước + `G5-smoke-lite` sau mỗi batch UI (chính thức hóa vào `00_PROJECT_INVARIANTS.md v1.6` ở Batch `I1` theo `INFO-RATCHET-1`):
-  1. Kiểm tra cơ học `Evidence v5` (`git diff`, Allowlist, JSON parity/UTF-8 no BOM, `DEV-09 = 0`, `CultureInfo` write `= 0`, `4 Str.Plc.*` key/value, `0` Android).
-  2. Build toàn Solution `0 Error / 0 C# Warning` + `dotnet test` `157/157 Passed` *(hoặc `158/158` nếu `[VERIFY-29] = (A)`)*, bảo toàn `S30 = S49 = 0 B`.
-  3. Chạy `G5-smoke-lite` sau mỗi batch UI (`I2`, `I3`).
+- [x] **`G4`** — Chủ dự án Đặng Đình Nam ký chốt **`APPROVED`** ngày `2026-12-22` (`v1.1`), và **ký lại Cổng G4 ngày `2026-12-22` cho amendment `v1.2`** (mở vi mạch `I2b`: `NumericParse.cs`, `PlcLadderEditorControl.Tables.cs`, `LocalizationTests.cs` + `S66`; khóa cứng Allowlist §4.3 `21` đường dẫn duy nhất / `0` tệp Android) → **sẵn sàng commit docs `v1.2` và mở vi mạch `I2b`**.
+- [ ] **`G5`** — Cổng `G5` đầy đủ + tuyến kiểm toán 5 bước + `G5-smoke-lite` sau mỗi batch UI (đã chính thức hóa vào `00_PROJECT_INVARIANTS.md v1.6` ở Batch `I1` theo `INFO-RATCHET-1`):
+  1. Kiểm tra cơ học `Evidence v5+` (`git diff`, Allowlist, JSON parity/UTF-8 no BOM, `DEV-09 = 0`, `CultureInfo` write `= 0`, `4 Str.Plc.*` key/value, `0` Android).
+  2. Build toàn Solution `0 Error / 0 C# Warning` + `dotnet test` **`158/158 Passed`**, bảo toàn `S30 = S49 = 0 B`.
+  3. Chạy `G5-smoke-lite` sau mỗi batch UI (`I2`, `I2b`, `I3`).
   4. Kiểm thử tương tác thực tế PC (WPF) & Android/Avalonia: (a) cài mới không banner, nâng cấp `< 2` hiện banner + bấm `"Tiếng Việt"` + mở lại giữ `"vi"`, Phone `<800dp` thấy banner tôn trọng `SafeArea`, đổi ngôn ngữ tab Tags/DB/Schematic không sót nhãn/watermark; (b) **`K1 / C8a`:** nhãn số hiển thị dấu `.` thống nhất trên máy `vi-VN` cả WPF lẫn Android; nhập `0.5` / `12.5` vào MemConfig & VFD keypad nhận đúng giá trị.
-  5. Ký đóng `FEAT-005` (`APPROVED → IMPLEMENTED`) và nâng `00_PROJECT_INVARIANTS.md` từ `v1.6 → v1.7` (ratchet `151 → 157/157`, hoặc `158/158` nếu `[VERIFY-29] = (A)`).
+  5. Ký đóng `FEAT-005` (`APPROVED → IMPLEMENTED`) và nâng `00_PROJECT_INVARIANTS.md` từ `v1.6 → v1.7` (ratchet **`151 → 158/158`**).
 
 ### 10.4. Ghi nhận ngoài Allowlist (`F4`) & Lộ trình bàn giao (`C6`)
 
@@ -371,6 +393,10 @@ public static class AppSettingsService
 
 ### 10.5. Changelog
 
+- **`v1.2` (`2026-12-22`):** Amendment `v1.1 → v1.2` (ký lại Cổng G4 bởi Đặng Đình Nam sau khi commit `I2` `cb4b69f`, `154/154` Passed) để chốt **`[VERIFY-29] = (A)`** và mở vi mạch **`I2b`**:
+  - Bổ sung **`BH-11`** (§3), hợp đồng **`WiringSim.Core/Services/NumericParse.cs`** (`TryParseDouble`, `TryParseInt` — §4.2.5), và hàng **`I2b`** trong Allowlist §4.3 (`21` đường dẫn duy nhất, `0` tệp Android): `NumericParse.cs` (Core, Mới), `PlcLadderEditorControl.Tables.cs` (WPF, Sửa — route đúng 5 điểm UI `L1051/1054/1057` MemConfig & `L1648/1667` Zoom `%`), `LocalizationTests.cs` (Tests, thêm `1 [Fact] S66`, giữ nguyên 3 test `I2`).
+  - Ghi nhận `culture-immune` ngoài Allowlist: `GraphCanvas.cs:3264` (`%DBn`), `xaml.cs:1407,1415,1907,1908` (`ExtraInput:/ExtraOutput:`), `UpdateService.cs:141-143` (semver).
+  - Bổ sung **`S66_I18n_NumericParse_DualAccept_DotComma_OnUiInputs`** (§5), cập nhật truy vết `REQ-04 ↔ BH-03, BH-11 ↔ S62, S66` (§7), ngân sách §8 (`NumericParse` nằm trên đường nhập liệu UI, không ảnh hưởng `S30 = 0 B`), giữ nguyên duy nhất `DEV-15` (không thêm `DEV-16`), và chốt lộ trình milestone **`I2 = 154/154 → I2b = 155/155 → I3 = 157/157 (+S60, S64) → I4 = 158/158 (+S63)`** (ratchet Hiến pháp `v1.7` khi đóng `FEAT-005`).
 - **`v1.1` (`2026-12-22`):** Nâng trạng thái `IN_REVIEW → APPROVED` sau khi nhúng đủ **`K1–K5`** và hoàn tất kiểm chứng G2/G3 (Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md`):
   - **`K1 (C8a)`:** Bổ sung đối xứng parse số đầu vào UI (helper dual-accept `.` / `,` hoặc `InvariantCulture` theo `[VERIFY-29]`) vào `REQ-04`, `BH-03`, `S62` (kèm assert tĩnh `0` `TryParse(` trần không provider trên đường nhập liệu UI) và `§10.3 G5` (kiểm hiển thị dấu `.` trên `vi-VN` WPF & Android, nhập `0.5`/`12.5` vào MemConfig & VFD keypad).
   - **`K2`:** Thêm `[VERIFY-29]` (`§6`, `§10.1`) định nghĩa nhánh `(A)` (≤ 3 tệp ngoài Allowlist → Core `NumericParse` + amendment `v1.2` tối đa +3 tệp + `S66` → `158/158`) và `(B)` (> 3 tệp → hoãn `FEAT-006` + `WARN-PARSE-1`), chốt ngay sau kiểm kê read-only ở đầu `I2`.
@@ -381,6 +407,11 @@ public static class AppSettingsService
 ### Biên bản ký chốt Cổng `G4` (`v1.1 APPROVED`)
 
 > **Tuyên bố ký chốt:** "Tôi ký chốt Cổng G4 ngày 2026-12-22: chuyển `specs/FEAT-005-I18N-English-First.md` từ `v1.0 IN_REVIEW` sang **`v1.1 APPROVED`** sau khi nhúng đủ `K1–K5` (đối xứng parse số `C8a`, `[VERIFY-29]` cho `C8b`, rải test `I2: 154/154 → I3: 156/156 → I4: 157/157`, tách rõ `00_PROJECT_INVARIANTS.md` `I1 = v1.6` giữ `151/151` và đóng `FEAT-005 = v1.7` ratchet `157/157` hoặc `158/158`) và hoàn tất kiểm chứng G2/G3 (`19` đường dẫn Allowlist, `0` tệp Android, `0` va chạm tên `S60..S65`, `0 Error / 0 C# Warning`, `151/151` Passed). Khóa cứng Allowlist §4.3 — sẵn sàng commit spec `v1.1` và mở Batch `I1`."
+> — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
+
+### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.2 APPROVED` (Vi mạch `I2b`, `[VERIFY-29] = (A)`)
+
+> **Tuyên bố ký chốt lại:** "Tôi ký lại Cổng G4 ngày 2026-12-22 cho amendment `specs/FEAT-005-I18N-English-First.md` **`v1.2 APPROVED`** (sau commit `I2` `cb4b69f`, `154/154` Passed): chốt **`[VERIFY-29] = (A)`**, mở vi mạch **`I2b`** gồm 3 tệp (`WiringSim.Core/Services/NumericParse.cs`, `WiringSim/UI/Controls/PlcLadderEditorControl.Tables.cs` đúng 5 điểm UI `L1051/1054/1057` & `L1648/1667`, `WiringSim.Tests/LocalizationTests.cs` thêm `S66`), ghi nhận `GraphCanvas.cs:3264`, `xaml.cs:1407,1415,1907,1908`, `UpdateService.cs:141-143` là `culture-immune` ngoài Allowlist; không thêm `DEV-16`; khóa mốc `I2 = 154/154 → I2b = 155/155 → I3 = 157/157 → I4 = 158/158` (`0` tệp Android, `S30 = S49 = 0 B`). Sẵn sàng commit docs `v1.2` và mở vi mạch `I2b`."
 > — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
 
 ---
