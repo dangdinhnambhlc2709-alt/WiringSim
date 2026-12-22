@@ -46,12 +46,13 @@ public partial class MainWindow : Window
     private bool _startupUpdateCheckScheduled;
     private int _plcMonitorTickDivider;
     private string? _openedFileName;
+    private bool _isShowingLanguageMigrationBanner;
 
     public PlcLadderWindow? ActivePlcLadderWindow => _plcLadderWindow;
 
     public MainWindow()
     {
-        _settings = AppSettingsStore.Load();
+        _settings = AppSettingsStore.LoadWithMigration(out bool showLanguageMigrationBanner);
 
         InitializeComponent();
         _isUiInitialized = true;
@@ -89,6 +90,11 @@ public partial class MainWindow : Window
         _isDirty = false;
         UpdateProjectTitleDisplay();
         _history.Reset(WiringCanvas.Components, WiringCanvas.Wires, _schematicDoc.Symbols, _schematicDoc.Wires);
+
+        if (showLanguageMigrationBanner)
+        {
+            ShowLanguageMigrationBanner();
+        }
     }
 
     private void WireUpEvents()
@@ -187,6 +193,19 @@ public partial class MainWindow : Window
         TxtModeBadge.Text = WiringCanvas.CurrentMode == AppMode.Simulation
             ? LocalizationManager.Get("Str.Badge.Simulate")
             : LocalizationManager.Get("Str.Badge.Design");
+
+        if (_isShowingLanguageMigrationBanner)
+        {
+            if (string.Equals(LocalizationManager.CurrentLanguage, "vi", StringComparison.OrdinalIgnoreCase))
+            {
+                HideGuideBanner();
+            }
+            else
+            {
+                TxtGuideBanner.Text = LocalizationManager.Get("Str.I18n.MigratedBanner");
+                BtnGuideSwitchVi.Content = LocalizationManager.Get("Str.I18n.SwitchToVietnameseBtn");
+            }
+        }
 
         WiringCanvas.InvalidateVisual();
     }
@@ -770,6 +789,8 @@ public partial class MainWindow : Window
                 _schematicWindow.SchematicCanvas.ResetOrFitView();
         }
 
+        _isShowingLanguageMigrationBanner = false;
+        BtnGuideSwitchVi.Visibility = Visibility.Collapsed;
         TxtGuideBanner.Text = $"📘 {preset.Name}: {preset.GuideSummary}";
         GuideBanner.Visibility = Visibility.Visible;
         TxtStatusMessage.Text = LocalizationManager.Format("Str.Status.PresetLoaded", preset.Name);
@@ -1082,8 +1103,33 @@ public partial class MainWindow : Window
         WiringCanvas.SetFaultOverlay(null);
     }
 
+    private void ShowLanguageMigrationBanner()
+    {
+        _isShowingLanguageMigrationBanner = true;
+        TxtGuideBanner.Text = LocalizationManager.Get("Str.I18n.MigratedBanner");
+        BtnGuideSwitchVi.Content = LocalizationManager.Get("Str.I18n.SwitchToVietnameseBtn");
+        BtnGuideSwitchVi.Visibility = Visibility.Visible;
+        GuideBanner.Visibility = Visibility.Visible;
+    }
+
+    private void HideGuideBanner()
+    {
+        _isShowingLanguageMigrationBanner = false;
+        BtnGuideSwitchVi.Visibility = Visibility.Collapsed;
+        GuideBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnGuideSwitchToVietnameseClick(object sender, RoutedEventArgs e)
+    {
+        _settings.Language = "vi";
+        _settings.LanguageSchemaVersion = WiringSim.Core.Services.AppSettingsData.CurrentLanguageSchemaVersion;
+        LocalizationManager.SetLanguage("vi");
+        AppSettingsStore.Save(_settings);
+        HideGuideBanner();
+    }
+
     private void OnDismissFaultClick(object sender, RoutedEventArgs e) => HideShortCircuitBanner();
-    private void OnCloseGuideBannerClick(object sender, RoutedEventArgs e) => GuideBanner.Visibility = Visibility.Collapsed;
+    private void OnCloseGuideBannerClick(object sender, RoutedEventArgs e) => HideGuideBanner();
 
     private void OnSnapGridChanged(object sender, RoutedEventArgs e)
     {

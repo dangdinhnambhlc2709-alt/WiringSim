@@ -1,0 +1,237 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WiringSim.Core.Services;
+using Xunit;
+
+namespace WiringSim.Tests;
+
+/// <summary>
+/// Bộ kiểm thử hồi quy i18n cho FEAT-005 (English-First, Persistence hợp nhất, CultureInfo.InvariantCulture).
+/// Batch I2: S61, S62, S65 (151 + 3 = 154/154).
+/// </summary>
+public sealed class LocalizationTests
+{
+    private static string FindRepoRoot()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (!string.IsNullOrEmpty(dir))
+        {
+            if (File.Exists(Path.Combine(dir, "WiringSim.sln")))
+                return dir;
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate WiringSim.sln from test base directory.");
+    }
+
+    [Fact]
+    public void S61_I18n_OneTimeMigration_DefaultEn_ThenRespectsUserChoice()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"WiringSim_S61_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string settingsPath = Path.Combine(tempDir, "wiringsim.settings.json");
+
+        try
+        {
+            // 1. Cài mới (chưa có tệp settings): mặc định "en", SchemaVersion = 2, KHÔNG hiện banner
+            var fresh = AppSettingsService.LoadAndMigrate(settingsPath);
+            Assert.False(fresh.FileExisted);
+            Assert.False(fresh.MigratedToEnglishDefault);
+            Assert.Equal("en", fresh.Settings.Language);
+            Assert.Equal(AppSettingsData.CurrentLanguageSchemaVersion, fresh.Settings.LanguageSchemaVersion);
+
+            // 2. Nâng cấp từ tệp settings cũ (< 2, không có LanguageSchemaVersion) có Language = "vi"
+            const string legacyJson = """
+            {
+              "Theme": 1,
+              "Language": "vi",
+              "UpdateFeedUrl": "https://example.invalid/custom/releases",
+              "SkippedUpdateVersion": "v1.4.0",
+              "CustomAvaloniaFlag": true
+            }
+            """;
+            File.WriteAllText(settingsPath, legacyJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            var upgraded = AppSettingsService.LoadAndMigrate(settingsPath);
+            Assert.True(upgraded.FileExisted);
+            Assert.True(upgraded.MigratedToEnglishDefault);
+            Assert.Equal("en", upgraded.Settings.Language);
+            Assert.Equal(2, upgraded.Settings.LanguageSchemaVersion);
+            Assert.NotNull(upgraded.Settings.ExtensionData);
+            Assert.Equal(1, upgraded.Settings.ExtensionData!["Theme"].GetInt32());
+            Assert.Equal("https://example.invalid/custom/releases", upgraded.Settings.ExtensionData["UpdateFeedUrl"].GetString());
+            Assert.Equal("v1.4.0", upgraded.Settings.ExtensionData["SkippedUpdateVersion"].GetString());
+            Assert.True(upgraded.Settings.ExtensionData["CustomAvaloniaFlag"].GetBoolean());
+
+            // Tệp đã lưu phải là UTF-8 không BOM
+            byte[] persistedBytes = File.ReadAllBytes(settingsPath);
+            bool hasBom = persistedBytes.Length >= 3 &&
+                          persistedBytes[0] == 0xEF &&
+                          persistedBytes[1] == 0xBB &&
+                          persistedBytes[2] == 0xBF;
+            Assert.False(hasBom);
+
+            // 3. Mở lại lần 2 sau di trú: giữ "en", KHÔNG hiện lại banner
+            var secondLaunch = AppSettingsService.LoadAndMigrate(settingsPath);
+            Assert.True(secondLaunch.FileExisted);
+            Assert.False(secondLaunch.MigratedToEnglishDefault);
+            Assert.Equal("en", secondLaunch.Settings.Language);
+            Assert.Equal(2, secondLaunch.Settings.LanguageSchemaVersion);
+
+            // 4. Người dùng chủ động chọn lại "vi" -> mở lại lần 3 phải tôn trọng "vi" và bảo toàn ExtensionData
+            AppSettingsService.SaveLanguagePreference("vi", settingsPath);
+            var thirdLaunch = AppSettingsService.LoadAndMigrate(settingsPath);
+            Assert.True(thirdLaunch.FileExisted);
+            Assert.False(thirdLaunch.MigratedToEnglishDefault);
+            Assert.Equal("vi", thirdLaunch.Settings.Language);
+            Assert.Equal(2, thirdLaunch.Settings.LanguageSchemaVersion);
+            Assert.NotNull(thirdLaunch.Settings.ExtensionData);
+            Assert.Equal(1, thirdLaunch.Settings.ExtensionData!["Theme"].GetInt32());
+            Assert.Equal("https://example.invalid/custom/releases", thirdLaunch.Settings.ExtensionData["UpdateFeedUrl"].GetString());
+            Assert.True(thirdLaunch.Settings.ExtensionData["CustomAvaloniaFlag"].GetBoolean());
+
+            // 5. Tệp JSON hỏng cú pháp -> rơi về mặc định an toàn ("en", SchemaVersion = 2, không banner, không ném ngoại lệ)
+            string corruptPath = Path.Combine(tempDir, "corrupt.settings.json");
+            File.WriteAllText(corruptPath, "{ invalid json :::", new UTF8Encoding(false));
+            var corruptResult = AppSettingsService.LoadAndMigrate(corruptPath);
+            Assert.False(corruptResult.FileExisted);
+            Assert.False(corruptResult.MigratedToEnglishDefault);
+            Assert.Equal("en", corruptResult.Settings.Language);
+            Assert.Equal(2, corruptResult.Settings.LanguageSchemaVersion);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void S62_I18n_NumericCultureInvariant_UnderLanguageSwitch()
+    {
+        CultureInfo originalCulture = Thread.CurrentThread.CurrentCulture;
+        CultureInfo originalUiCulture = Thread.CurrentThread.CurrentUICulture;
+        string originalLang = LocalizationManager.CurrentLanguage;
+
+        try
+        {
+            var commaCulture = CultureInfo.GetCultureInfo("vi-VN");
+            Thread.CurrentThread.CurrentCulture = commaCulture;
+
+            LocalizationManager.SetLanguage("vi");
+            Assert.Equal("vi-VN", Thread.CurrentThread.CurrentCulture.Name);
+            string formattedVi = LocalizationManager.Format("Str.Status.StatsFormat", 0.25, 12.5);
+            Assert.Contains("0.25", formattedVi, StringComparison.Ordinal);
+            Assert.Contains("12.5", formattedVi, StringComparison.Ordinal);
+            Assert.DoesNotContain("0,25", formattedVi, StringComparison.Ordinal);
+            Assert.DoesNotContain("12,5", formattedVi, StringComparison.Ordinal);
+
+            LocalizationManager.SetLanguage("en");
+            Assert.Equal("vi-VN", Thread.CurrentThread.CurrentCulture.Name);
+            string formattedEn = LocalizationManager.Format("Str.Status.StatsFormat", 0.25, 12.5);
+            Assert.Contains("0.25", formattedEn, StringComparison.Ordinal);
+            Assert.Contains("12.5", formattedEn, StringComparison.Ordinal);
+            Assert.DoesNotContain("0,25", formattedEn, StringComparison.Ordinal);
+            Assert.DoesNotContain("12,5", formattedEn, StringComparison.Ordinal);
+
+            // Quét tĩnh toàn mã nguồn production *.cs: cấm gán CurrentCulture / DefaultThreadCurrentCulture / DefaultThreadCurrentUICulture
+            string root = FindRepoRoot();
+            var forbiddenAssignRx = new Regex(
+                @"\b(?:CultureInfo\.)?(?:CurrentCulture|DefaultThreadCurrentCulture|DefaultThreadCurrentUICulture)\s*=[^=]",
+                RegexOptions.Compiled);
+
+            var violations = new List<string>();
+            foreach (string csFile in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(root, csFile).Replace('\\', '/');
+                if (rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
+                    rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase) ||
+                    rel.StartsWith("WiringSim.Tests/", StringComparison.OrdinalIgnoreCase) ||
+                    rel.StartsWith("WiringSim.SnapshotRunner/", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string[] lines = File.ReadAllLines(csFile, Encoding.UTF8);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string trimmed = lines[i].TrimStart();
+                    if (trimmed.StartsWith("//", StringComparison.Ordinal))
+                        continue;
+
+                    if (forbiddenAssignRx.IsMatch(lines[i]))
+                        violations.Add($"{rel}:{i + 1}: {trimmed}");
+                }
+            }
+
+            Assert.Empty(violations);
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = originalCulture;
+            Thread.CurrentThread.CurrentUICulture = originalUiCulture;
+            LocalizationManager.SetLanguage(originalLang);
+        }
+    }
+
+    [Fact]
+    public void S65_I18n_DefaultEnglish_Fallback_MissingKey_En_Then_KeyId()
+    {
+        string originalLang = LocalizationManager.CurrentLanguage;
+        try
+        {
+            // Kiểm chứng mã nguồn mặc định & fallback cấp 2 của LocalizationManager.cs
+            string root = FindRepoRoot();
+            string locPath = Path.Combine(root, "WiringSim.Core", "Services", "LocalizationManager.cs");
+            string src = File.ReadAllText(locPath, Encoding.UTF8);
+            Assert.Contains("_activeDict = _dictionaries[\"en\"];", src, StringComparison.Ordinal);
+            Assert.Contains("public static string CurrentLanguage { get; private set; } = \"en\";", src, StringComparison.Ordinal);
+            Assert.Contains("if (_dictionaries[\"en\"].TryGetValue(key, out string? fallback))", src, StringComparison.Ordinal);
+            Assert.Contains("string.Format(CultureInfo.InvariantCulture, pattern, args)", src, StringComparison.Ordinal);
+
+            // Mọi mã ngôn ngữ lạ / rỗng / null đều chuẩn hóa về "en"
+            LocalizationManager.SetLanguage("vi");
+            Assert.Equal("vi", LocalizationManager.CurrentLanguage);
+
+            LocalizationManager.SetLanguage("fr");
+            Assert.Equal("en", LocalizationManager.CurrentLanguage);
+
+            LocalizationManager.SetLanguage("");
+            Assert.Equal("en", LocalizationManager.CurrentLanguage);
+
+            LocalizationManager.SetLanguage(null!);
+            Assert.Equal("en", LocalizationManager.CurrentLanguage);
+
+            // GetDictionary với mã lạ rơi về "en"
+            var fallbackDict = LocalizationManager.GetDictionary("unknown-locale");
+            Assert.Equal("Open Branch »", fallbackDict["Str.Plc.OpenBranch"]);
+
+            // Khóa banner mới tồn tại hợp lệ ở cả en và vi
+            LocalizationManager.SetLanguage("en");
+            string enBanner = LocalizationManager.Get("Str.I18n.MigratedBanner");
+            string enBtn = LocalizationManager.Get("Str.I18n.SwitchToVietnameseBtn");
+            Assert.False(string.IsNullOrWhiteSpace(enBanner));
+            Assert.False(enBanner.StartsWith('['));
+            Assert.Equal("Tiếng Việt", enBtn);
+
+            LocalizationManager.SetLanguage("vi");
+            string viBanner = LocalizationManager.Get("Str.I18n.MigratedBanner");
+            Assert.False(string.IsNullOrWhiteSpace(viBanner));
+            Assert.False(viBanner.StartsWith('['));
+
+            // Fallback cấp 3 khi thiếu khóa ở cả 2 từ điển -> "[KeyId]"
+            const string missingKey = "Str.NonExistent.Key.S65";
+            LocalizationManager.SetLanguage("en");
+            Assert.Equal($"[{missingKey}]", LocalizationManager.Get(missingKey));
+
+            LocalizationManager.SetLanguage("vi");
+            Assert.Equal($"[{missingKey}]", LocalizationManager.Get(missingKey));
+        }
+        finally
+        {
+            LocalizationManager.SetLanguage(originalLang);
+        }
+    }
+}

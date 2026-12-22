@@ -177,6 +177,47 @@
                 </Grid>
             </Border>
 
+            <!-- Biểu ngữ thông báo di trú ngôn ngữ 1 lần (hiển thị mọi kích thước kể cả Phone <800dp, tôn trọng SafeArea) -->
+            <Border x:Name="LanguageMigrationBanner"
+                    IsVisible="False"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Center"
+                    Margin="0,50,0,0"
+                    Padding="12,8"
+                    MaxWidth="540"
+                    CornerRadius="11"
+                    Background="#EE172554"
+                    BorderBrush="#3B82F6"
+                    BorderThickness="1.5">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock x:Name="TxtLangMigrationBanner"
+                               Grid.Column="0"
+                               FontSize="11.8"
+                               Foreground="#E0F2FE"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button x:Name="BtnLangMigrationSwitchVi"
+                            Grid.Column="1"
+                            Classes="HudBtn HudAccent"
+                            Height="32"
+                            MinWidth="84"
+                            Padding="10,0"
+                            FontSize="11.5"
+                            Content="Tiếng Việt"
+                            Click="OnLangMigrationSwitchViClick"
+                            VerticalAlignment="Center" />
+                    <Button x:Name="BtnLangMigrationClose"
+                            Grid.Column="2"
+                            Classes="CloseIconBtn"
+                            Width="32"
+                            Height="32"
+                            Click="OnDismissLangMigrationBannerClick"
+                            VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="14" Height="14" Foreground="#E0F2FE" />
+                    </Button>
+                </Grid>
+            </Border>
+
             <!-- Cụm 4 nút thao tác nhanh góc dưới-trái -->
             <StackPanel Orientation="Horizontal"
                         Spacing="8"

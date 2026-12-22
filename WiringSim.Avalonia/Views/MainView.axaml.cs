@@ -49,7 +49,11 @@ public partial class MainView : UserControl
         MimeTypes = ["application/json", "text/plain", "*/*"]
     };
 
-    public MainView()
+    public MainView() : this(showLanguageMigrationBanner: false)
+    {
+    }
+
+    public MainView(bool showLanguageMigrationBanner)
     {
         InitializeComponent();
 
@@ -86,6 +90,11 @@ public partial class MainView : UserControl
 
         // Khởi động với bản vẽ TRỐNG sạch sẽ ("Mạch mới")
         ResetToBlankProject();
+
+        if (showLanguageMigrationBanner)
+        {
+            ShowLanguageMigrationBanner();
+        }
 
         // Tự động kiểm tra cập nhật ngầm từ GitHub Releases sau 3 giây
         _ = RunStartupUpdateCheckAsync();
@@ -678,6 +687,28 @@ public partial class MainView : UserControl
     {
         string next = LocalizationManager.CurrentLanguage == "vi" ? "en" : "vi";
         LocalizationManager.SetLanguage(next);
+        AppSettingsService.SaveLanguagePreference(next);
+        if (LanguageMigrationBanner.IsVisible && string.Equals(next, "vi", StringComparison.OrdinalIgnoreCase))
+            LanguageMigrationBanner.IsVisible = false;
+    }
+
+    private void ShowLanguageMigrationBanner()
+    {
+        TxtLangMigrationBanner.Text = LocalizationManager.Get("Str.I18n.MigratedBanner");
+        BtnLangMigrationSwitchVi.Content = LocalizationManager.Get("Str.I18n.SwitchToVietnameseBtn");
+        LanguageMigrationBanner.IsVisible = true;
+    }
+
+    private void OnLangMigrationSwitchViClick(object? sender, RoutedEventArgs e)
+    {
+        LocalizationManager.SetLanguage("vi");
+        AppSettingsService.SaveLanguagePreference("vi");
+        LanguageMigrationBanner.IsVisible = false;
+    }
+
+    private void OnDismissLangMigrationBannerClick(object? sender, RoutedEventArgs e)
+    {
+        LanguageMigrationBanner.IsVisible = false;
     }
 
     // =========================================================================

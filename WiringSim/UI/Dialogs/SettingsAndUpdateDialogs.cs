@@ -67,8 +67,8 @@ public sealed class SettingsDialog : Window
         // 2. Chọn Ngôn ngữ (Language)
         root.Children.Add(CreateFieldLabel("Str.Settings.LangLabel"));
         _langCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 14) };
+        _langCombo.Items.Add(new ComboBoxItem { Content = "English", Tag = "en" });
         _langCombo.Items.Add(new ComboBoxItem { Content = "Tiếng Việt (Vietnamese)", Tag = "vi" });
-        _langCombo.Items.Add(new ComboBoxItem { Content = "English (Tiếng Anh)", Tag = "en" });
         _langCombo.SelectionChanged += OnLanguageSelectionChanged;
         root.Children.Add(_langCombo);
 
@@ -164,7 +164,7 @@ public sealed class SettingsDialog : Window
             AppThemePreference.System => 2,
             _ => 0
         };
-        _langCombo.SelectedIndex = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _langCombo.SelectedIndex = string.Equals(_settings.Language, "vi", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         _suppressEvents = false;
     }
 
@@ -186,6 +186,7 @@ public sealed class SettingsDialog : Window
         if (_langCombo.SelectedItem is ComboBoxItem { Tag: string code })
         {
             _settings.Language = code;
+            _settings.LanguageSchemaVersion = WiringSim.Core.Services.AppSettingsData.CurrentLanguageSchemaVersion;
             LocalizationManager.SetLanguage(code);
             AppSettingsStore.Save(_settings);
         }

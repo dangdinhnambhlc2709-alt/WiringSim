@@ -17,12 +17,13 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        LocalizationManager.SetLanguage("vi");
+        var settingsResult = AppSettingsService.LoadAndMigrate();
+        LocalizationManager.SetLanguage(settingsResult.Settings.Language);
         ThemeManager.ApplyTheme(useDark: true);
 
         if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
         {
-            singleView.MainView = new MainView();
+            singleView.MainView = new MainView(settingsResult.MigratedToEnglishDefault);
         }
         else if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -31,7 +32,7 @@ public partial class App : Application
                 Title = "WiringSim",
                 Width = 1180,
                 Height = 680,
-                Content = new MainView()
+                Content = new MainView(settingsResult.MigratedToEnglishDefault)
             };
         }
 

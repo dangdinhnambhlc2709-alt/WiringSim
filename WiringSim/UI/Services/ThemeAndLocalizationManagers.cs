@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -20,9 +21,13 @@ public enum AppThemePreference
 public sealed class UserSettingsModel
 {
     public AppThemePreference Theme { get; set; } = AppThemePreference.Dark;
-    public string Language { get; set; } = "vi";
+    public string Language { get; set; } = "en";
+    public int LanguageSchemaVersion { get; set; } = WiringSim.Core.Services.AppSettingsData.CurrentLanguageSchemaVersion;
     public string UpdateFeedUrl { get; set; } = UpdateService.DefaultApiUrl;
     public string? SkippedUpdateVersion { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 /// <summary>
@@ -310,62 +315,64 @@ public static class LocalizationManager
 /// </summary>
 public static class AppSettingsStore
 {
-    public static string AppDataDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiringSim");
+    public static string AppDataDirectory => WiringSim.Core.Services.AppSettingsService.DefaultAppDataDirectory;
 
-    public static string SettingsPath => Path.Combine(AppDataDirectory, "wiringsim.settings.json");
+    public static string SettingsPath => WiringSim.Core.Services.AppSettingsService.DefaultSettingsPath;
 
     public static string LogsDirectory => Path.Combine(AppDataDirectory, "Logs");
 
-    public static UserSettingsModel Load()
+    public static UserSettingsModel Load() => LoadWithMigration(out _);
+
+    public static UserSettingsModel LoadWithMigration(out bool migratedToEnglishDefault)
     {
+        migratedToEnglishDefault = false;
         try
         {
-            string? sourcePath = File.Exists(SettingsPath) ? SettingsPath : null;
-            bool migratedFromLegacy = false;
+            string? legacyPath = UpdateService.IsRunningAsUwpOrMsix()
+                ? null
+                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wiringsim.settings.json");
 
-            if (sourcePath is null && !UpdateService.IsRunningAsUwpOrMsix())
+            var coreResult = WiringSim.Core.Services.AppSettingsService.LoadAndMigrate(SettingsPath, legacyPath);
+            migratedToEnglishDefault = coreResult.MigratedToEnglishDefault;
+
+            string rawJson = JsonSerializer.Serialize(coreResult.Settings);
+            var loaded = JsonSerializer.Deserialize<UserSettingsModel>(rawJson) ?? new UserSettingsModel();
+            loaded.Language = coreResult.Settings.Language;
+            loaded.LanguageSchemaVersion = coreResult.Settings.LanguageSchemaVersion;
+
+            // Tự động cập nhật URL mẫu cũ sang Repository chính thức dangdinhnambhlc2709-alt/WiringSim
+            if (string.IsNullOrWhiteSpace(loaded.UpdateFeedUrl) ||
+                loaded.UpdateFeedUrl.Contains("wiringsim/wiringsim", StringComparison.OrdinalIgnoreCase))
             {
-                string legacyPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wiringsim.settings.json");
-                if (File.Exists(legacyPath))
-                {
-                    sourcePath = legacyPath;
-                    migratedFromLegacy = true;
-                }
+                loaded.UpdateFeedUrl = UpdateService.DefaultApiUrl;
             }
 
-            if (sourcePath is not null)
-            {
-                string json = File.ReadAllText(sourcePath);
-                var loaded = JsonSerializer.Deserialize<UserSettingsModel>(json) ?? new UserSettingsModel();
-                // Tự động cập nhật URL mẫu cũ sang Repository chính thức dangdinhnambhlc2709-alt/WiringSim
-                if (string.IsNullOrWhiteSpace(loaded.UpdateFeedUrl) ||
-                    loaded.UpdateFeedUrl.Contains("wiringsim/wiringsim", StringComparison.OrdinalIgnoreCase))
-                {
-                    loaded.UpdateFeedUrl = UpdateService.DefaultApiUrl;
-                }
-
-                if (migratedFromLegacy)
-                {
-                    Save(loaded);
-                }
-
-                return loaded;
-            }
+            return loaded;
         }
         catch
         {
+            return new UserSettingsModel();
         }
-        return new UserSettingsModel();
     }
 
     public static void Save(UserSettingsModel settings)
     {
         try
         {
-            Directory.CreateDirectory(AppDataDirectory);
-            string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(SettingsPath, json);
+            settings.Language = WiringSim.Core.Services.AppSettingsService.NormalizeLanguage(settings.Language);
+            settings.LanguageSchemaVersion = Math.Max(
+                settings.LanguageSchemaVersion,
+                WiringSim.Core.Services.AppSettingsData.CurrentLanguageSchemaVersion);
+
+            string rawJson = JsonSerializer.Serialize(settings);
+            var coreData = JsonSerializer.Deserialize<WiringSim.Core.Services.AppSettingsData>(rawJson)
+                ?? new WiringSim.Core.Services.AppSettingsData
+                {
+                    Language = settings.Language,
+                    LanguageSchemaVersion = settings.LanguageSchemaVersion
+                };
+
+            WiringSim.Core.Services.AppSettingsService.Save(coreData, SettingsPath);
         }
         catch
         {

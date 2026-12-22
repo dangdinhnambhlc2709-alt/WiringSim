@@ -17,9 +17,9 @@ public static class LocalizationManager
             ["en"] = LoadEmbeddedDictionary("en")
         };
 
-    private static IReadOnlyDictionary<string, string> _activeDict = _dictionaries["vi"];
+    private static IReadOnlyDictionary<string, string> _activeDict = _dictionaries["en"];
 
-    public static string CurrentLanguage { get; private set; } = "vi";
+    public static string CurrentLanguage { get; private set; } = "en";
 
     /// <summary>
     /// Sự kiện nội bộ cho phép lớp UI (WPF / Avalonia) đồng bộ ResourceDictionary trước khi LanguageChanged kích hoạt.
@@ -30,7 +30,7 @@ public static class LocalizationManager
 
     public static void SetLanguage(string langCode)
     {
-        string normalized = string.Equals(langCode, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "vi";
+        string normalized = string.Equals(langCode, "vi", StringComparison.OrdinalIgnoreCase) ? "vi" : "en";
         CurrentLanguage = normalized;
         _activeDict = _dictionaries[normalized];
 
@@ -43,7 +43,7 @@ public static class LocalizationManager
         if (_activeDict.TryGetValue(key, out string? value))
             return value;
 
-        if (_dictionaries["vi"].TryGetValue(key, out string? fallback))
+        if (_dictionaries["en"].TryGetValue(key, out string? fallback))
             return fallback;
 
         return $"[{key}]";
@@ -52,12 +52,12 @@ public static class LocalizationManager
     public static string Format(string key, params object[] args)
     {
         string pattern = Get(key);
-        return string.Format(CultureInfo.CurrentCulture, pattern, args);
+        return string.Format(CultureInfo.InvariantCulture, pattern, args);
     }
 
     public static IReadOnlyDictionary<string, string> GetDictionary(string langCode)
     {
-        string normalized = string.Equals(langCode, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "vi";
+        string normalized = string.Equals(langCode, "vi", StringComparison.OrdinalIgnoreCase) ? "vi" : "en";
         return _dictionaries[normalized];
     }
 

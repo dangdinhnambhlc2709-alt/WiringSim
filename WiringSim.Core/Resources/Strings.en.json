@@ -1003,5 +1003,7 @@
   "Str.Plc.DbErrInvalidInitialValue": "Initial value '{0}' is invalid for data type {1}.",
   "Str.Plc.DbErrStringTooLong": "String exceeds S7-1200 maximum length of {0} characters.",
   "Str.Plc.DbErrOffsetOutOfRange": "Offset is out of valid bounds ({0}..{1} bytes, bit 0..7).",
-  "Str.Plc.DbErrOffsetOverlap": "Field '{0}' offset overlaps memory region of field '{1}'."
+  "Str.Plc.DbErrOffsetOverlap": "Field '{0}' offset overlaps memory region of field '{1}'.",
+  "Str.I18n.MigratedBanner": "Default language is now English. You can switch back to Tiếng Việt anytime.",
+  "Str.I18n.SwitchToVietnameseBtn": "Tiếng Việt"
 }

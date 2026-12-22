@@ -1003,5 +1003,7 @@
   "Str.Plc.DbErrInvalidInitialValue": "Giá trị khởi tạo '{0}' không hợp lệ cho kiểu {1}.",
   "Str.Plc.DbErrStringTooLong": "Chuỗi vượt quá độ dài tối đa {0} ký tự của S7-1200.",
   "Str.Plc.DbErrOffsetOutOfRange": "Offset vượt ngoài phạm vi hợp lệ ({0}..{1} byte, bit 0..7).",
-  "Str.Plc.DbErrOffsetOverlap": "Offset của trường '{0}' bị chồng lấn vùng nhớ với trường '{1}'."
+  "Str.Plc.DbErrOffsetOverlap": "Offset của trường '{0}' bị chồng lấn vùng nhớ với trường '{1}'.",
+  "Str.I18n.MigratedBanner": "Ngôn ngữ mặc định đã chuyển sang tiếng Anh. Bạn có thể chuyển lại Tiếng Việt bất cứ lúc nào.",
+  "Str.I18n.SwitchToVietnameseBtn": "Tiếng Việt"
 }
