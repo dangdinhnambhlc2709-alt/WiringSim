@@ -65,6 +65,24 @@ public partial class PlcLadderEditorControl
     // Trạng thái In-Place Overlay trực tiếp trên Canvas (Contact Switcher Ảnh 7 & Ô nhập tham số PT/PV tại chỗ)
     private string? _inPlaceSwitcherNodeId;
     private (string NodeId, string PinName)? _inPlaceParamEditorTarget;
+    private Popup? _inPlaceContactSwitcherPopup;
+    private string? _inPlaceSwitcherPopupNodeId;
+    private Window? _closeBranchEscWindow;
+
+    // Brush tĩnh đóng băng dùng lại tại chỗ (tránh tra cứu / cấp phát trong UpdateGraphSelectionInPlace & overlay)
+    private static readonly SolidColorBrush GraphInlineSelLightBrush = CreateBrush("#182563EB");
+    private static readonly SolidColorBrush GraphInlineSelDarkBrush = CreateBrush("#2238BDF8");
+    private static readonly SolidColorBrush GraphParamSelLightBrush = CreateBrush("#242563EB");
+    private static readonly SolidColorBrush GraphParamSelDarkBrush = CreateBrush("#3338BDF8");
+    private static readonly SolidColorBrush GraphClosingCyanBrush = CreateBrush("#22D3EE");
+    private static readonly SolidColorBrush GraphHitTransparentBrush = CreateBrush("#01000000");
+    private static readonly SolidColorBrush GraphClosingBorderBrush = CreateBrush("#0284C7");
+    private static readonly SolidColorBrush GraphClosingDotBorderBrush = CreateBrush("#0369A1");
+    private static readonly SolidColorBrush GraphPinIdleBorderBrush = CreateBrush("#94A3B8");
+    private static readonly SolidColorBrush GraphCloseArrowActiveBgBrush = CreateBrush("#1D4ED8");
+    private static readonly SolidColorBrush GraphCloseArrowIdleBgBrush = CreateBrush("#2563EB");
+    private static readonly SolidColorBrush GraphCloseArrowActiveBorderBrush = CreateBrush("#FACC15");
+    private static readonly SolidColorBrush GraphCloseArrowIdleBorderBrush = CreateBrush("#1E40AF");
 
     // Bộ nhớ đệm bố cục theo (StructureVersion, widthBucket) & tham chiếu phần tử vẽ để cập nhật chọn tại chỗ (không dựng lại Visual Tree)
     private sealed record CachedGraphLayout(int StructureVersion, int WidthBucket, LadderNetworkLayout Layout);
@@ -73,6 +91,8 @@ public partial class PlcLadderEditorControl
     private sealed record GraphBoxVisual(LadderGraphNode Node, Rectangle BoxRect);
     private sealed record GraphBoolPinVisual(int NetIdx, string NodeId, string PinName, double AnchorX, double AnchorY, bool HasWire, Border Dot);
     private sealed record GraphParamPinVisual(string NodeId, string PinName, Border Wrap);
+    private sealed record GraphCloseArrowVisual(int NetIdx, string TailNodeId, Border ArrowHandle);
+    private sealed record GraphInlineCloseTargetSlot(int NetIdx, Canvas Canvas, LadderNetwork Net, double X, double Y, string NodeId, string OutPin);
 
     // Trạng thái phiên kéo thả tự do từ nút mũi tên » để đóng nhánh (Zero-GC trong lúc di chuyển chuột 60-120 FPS)
     private const double DragCloseThresholdPx = 4.0;
@@ -118,6 +138,10 @@ public partial class PlcLadderEditorControl
     private readonly Dictionary<string, GraphBoxVisual> _graphBoxVisuals = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<GraphBoolPinVisual> _graphBoolPinDots = new();
     private readonly List<GraphParamPinVisual> _graphParamPinWraps = new();
+    private readonly Dictionary<int, Border> _graphCloseBranchBanners = new();
+    private readonly List<GraphCloseArrowVisual> _graphCloseArrowVisuals = new();
+    private readonly List<GraphInlineCloseTargetSlot> _graphInlineCloseTargetSlots = new();
+    private readonly List<(Canvas Canvas, UIElement Dot)> _activeCloseBranchTargetDots = new();
 
     private LadderNetworkLayout GetOrComputeGraphLayout(LadderNetworkGraph graph, double targetWidth)
     {
@@ -147,7 +171,6 @@ public partial class PlcLadderEditorControl
     }
 
     private bool HasActiveInPlaceGraphOverlay() =>
-        _closingBranchSource is not null ||
         !string.IsNullOrWhiteSpace(_inPlaceSwitcherNodeId) ||
         _inPlaceParamEditorTarget is not null;
 
@@ -155,6 +178,142 @@ public partial class PlcLadderEditorControl
     {
         _inPlaceSwitcherNodeId = null;
         _inPlaceParamEditorTarget = null;
+        CloseInPlaceContactSwitcherPopup();
+        bool needCloseSync = _closingBranchSource is not null ||
+                             _activeCloseBranchTargetDots.Count > 0 ||
+                             HasVisibleCloseBranchBanner();
+        if (needCloseSync)
+        {
+            _closingBranchSource = null;
+            UpdateCloseBranchEscapeHook();
+            UpdateCloseBranchOverlayInPlace(updateSelection: false);
+        }
+    }
+
+    private bool HasVisibleCloseBranchBanner()
+    {
+        foreach (var banner in _graphCloseBranchBanners.Values)
+        {
+            if (banner.Visibility == Visibility.Visible)
+                return true;
+        }
+        return false;
+    }
+
+    private void CloseInPlaceContactSwitcherPopup()
+    {
+        if (_inPlaceContactSwitcherPopup is { } popup)
+        {
+            _inPlaceContactSwitcherPopup = null;
+            _inPlaceSwitcherPopupNodeId = null;
+            if (popup.IsOpen)
+                popup.IsOpen = false;
+        }
+        else
+        {
+            _inPlaceSwitcherPopupNodeId = null;
+        }
+    }
+
+    private void SetClosingBranchSourceInPlace((int NetIndex, string TailNodeId, string TailPin)? source)
+    {
+        CloseInPlaceContactSwitcherPopup();
+        _closingBranchSource = source;
+        UpdateCloseBranchEscapeHook();
+        UpdateCloseBranchOverlayInPlace(updateSelection: true);
+    }
+
+    private void UpdateCloseBranchEscapeHook()
+    {
+        if (_closingBranchSource is not null)
+        {
+            var win = Window.GetWindow(this);
+            if (win is not null && !ReferenceEquals(_closeBranchEscWindow, win))
+            {
+                if (_closeBranchEscWindow is not null)
+                    _closeBranchEscWindow.PreviewKeyDown -= OnWindowPreviewKeyDownForInPlaceOverlay;
+                _closeBranchEscWindow = win;
+                _closeBranchEscWindow.PreviewKeyDown += OnWindowPreviewKeyDownForInPlaceOverlay;
+            }
+        }
+        else if (_closeBranchEscWindow is not null)
+        {
+            _closeBranchEscWindow.PreviewKeyDown -= OnWindowPreviewKeyDownForInPlaceOverlay;
+            _closeBranchEscWindow = null;
+        }
+    }
+
+    private void OnWindowPreviewKeyDownForInPlaceOverlay(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return;
+        if (_dragCloseSession is not null ||
+            !string.IsNullOrWhiteSpace(_inPlaceSwitcherNodeId) ||
+            _inPlaceParamEditorTarget is not null)
+        {
+            return;
+        }
+
+        if (_inPlaceContactSwitcherPopup is { IsOpen: true })
+        {
+            CloseInPlaceContactSwitcherPopup();
+            e.Handled = true;
+            return;
+        }
+
+        if (_closingBranchSource is not null)
+        {
+            SetClosingBranchSourceInPlace(null);
+            e.Handled = true;
+        }
+    }
+
+    private void UpdateCloseBranchOverlayInPlace(bool updateSelection)
+    {
+        // 1. Dọn các chấm đích inline cũ trên Canvas
+        for (int i = 0; i < _activeCloseBranchTargetDots.Count; i++)
+        {
+            var (canvas, dot) = _activeCloseBranchTargetDots[i];
+            canvas.Children.Remove(dot);
+        }
+        _activeCloseBranchTargetDots.Clear();
+
+        // 2. Bật/tắt banner đóng nhánh tại chỗ trên từng Network card
+        foreach (var (netIdx, banner) in _graphCloseBranchBanners)
+        {
+            bool show = _closingBranchSource is { } closing && closing.NetIndex == netIdx;
+            banner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // 3. Cập nhật viền sáng nút mũi tên đóng nhánh » tại chỗ
+        for (int i = 0; i < _graphCloseArrowVisuals.Count; i++)
+        {
+            var av = _graphCloseArrowVisuals[i];
+            bool active = _closingBranchSource is { } c &&
+                          c.NetIndex == av.NetIdx &&
+                          c.TailNodeId.Equals(av.TailNodeId, StringComparison.OrdinalIgnoreCase);
+            av.ArrowHandle.Background = active ? GraphCloseArrowActiveBgBrush : GraphCloseArrowIdleBgBrush;
+            av.ArrowHandle.BorderBrush = active ? GraphCloseArrowActiveBorderBrush : GraphCloseArrowIdleBorderBrush;
+            av.ArrowHandle.BorderThickness = new Thickness(active ? 1.8 : 1.0);
+        }
+
+        // 4. Thêm chấm đích inline mới nếu đang ở chế độ Đóng nhánh
+        if (_closingBranchSource is { } cb)
+        {
+            for (int i = 0; i < _graphInlineCloseTargetSlots.Count; i++)
+            {
+                var slot = _graphInlineCloseTargetSlots[i];
+                if (slot.NetIdx == cb.NetIndex &&
+                    !cb.TailNodeId.Equals(slot.NodeId, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddCloseBranchTargetDot(slot.Canvas, slot.Net, cb, slot.X, slot.Y, slot.NodeId, slot.OutPin, isOutputPin: true);
+                }
+            }
+        }
+
+        // 5. Đồng bộ highlight chấm Boolean pin tại chỗ
+        if (updateSelection)
+            UpdateGraphSelectionInPlace();
     }
 
     private void RefreshGraphSelectionVisuals(bool forceRebuildIfOverlayCleared = false)
@@ -177,8 +336,10 @@ public partial class PlcLadderEditorControl
         var canvasBorderBrush = CreateBrush(pal.CanvasBorder);
         var wireOfflineBrush = CreateBrush(pal.WireOffline);
         var wireOnlineTrueBrush = CreateBrush(pal.WireOnlineTrue);
-        var inlineSelBg = CreateBrush(pal.IsLight ? "#182563EB" : "#2238BDF8");
-        var paramSelBg = CreateBrush(pal.IsLight ? "#242563EB" : "#3338BDF8");
+        var wireOnlineFalseBrush = CreateBrush(pal.WireOnlineFalse);
+        var boxBorderOfflineBrush = CreateBrush(pal.BoxBorderOffline);
+        var inlineSelBg = pal.IsLight ? GraphInlineSelLightBrush : GraphInlineSelDarkBrush;
+        var paramSelBg = pal.IsLight ? GraphParamSelLightBrush : GraphParamSelDarkBrush;
 
         foreach (var (netIdx, card) in _networkCardBorders)
         {
@@ -205,7 +366,7 @@ public partial class PlcLadderEditorControl
             bool wireSel = string.Equals(_selectedConnectionId, wv.ConnectionId, StringComparison.OrdinalIgnoreCase);
             bool wireAct = isOnline && _plc.Runtime.LiveConnectionStates.GetValueOrDefault(wv.ConnectionId);
             wv.Poly.StrokeThickness = wireSel ? 2.6 : 1.9;
-            ApplyTiaWireBrush(wv.Poly, isOnline, wireAct, wireSel, pal);
+            ApplyTiaWireBrush(wv.Poly, isOnline, wireAct, wireSel, wireOnlineTrueBrush, wireOnlineFalseBrush, selBlueBrush, wireOfflineBrush);
             wv.CursorBox.Visibility = wireSel ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -216,9 +377,9 @@ public partial class PlcLadderEditorControl
             bool pOut = isOnline && _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(iv.Node.Id);
             iv.SelBox.BorderThickness = new Thickness(isSel ? 1.4 : 0);
             iv.SelBox.Background = isSel ? inlineSelBg : Brushes.Transparent;
-            ApplyTiaWireBrush(iv.LeftStub, isOnline, pIn, isSel, pal);
+            ApplyTiaWireBrush(iv.LeftStub, isOnline, pIn, isSel, wireOnlineTrueBrush, wireOnlineFalseBrush, selBlueBrush, wireOfflineBrush);
             if (iv.RightStub is not null)
-                ApplyTiaWireBrush(iv.RightStub, isOnline, pOut, isSel, pal);
+                ApplyTiaWireBrush(iv.RightStub, isOnline, pOut, isSel, wireOnlineTrueBrush, wireOnlineFalseBrush, selBlueBrush, wireOfflineBrush);
             if (iv.SwitchBtn is not null)
                 iv.SwitchBtn.Opacity = isSel ? 1.0 : 0.72;
         }
@@ -229,7 +390,7 @@ public partial class PlcLadderEditorControl
             bool active = isOnline &&
                           (_plc.Runtime.LiveNodePowerIn.GetValueOrDefault(bv.Node.Id) ||
                            _plc.Runtime.LiveNodePowerOut.GetValueOrDefault(bv.Node.Id));
-            ApplyBoxBorderOnline(bv.BoxRect, isOnline, active, isSel, pal);
+            ApplyBoxBorderOnline(bv.BoxRect, isOnline, active, isSel, wireOnlineTrueBrush, wireOnlineFalseBrush, selBlueBrush, boxBorderOfflineBrush);
         }
 
         foreach (var bp in _graphBoolPinDots)
@@ -246,8 +407,8 @@ public partial class PlcLadderEditorControl
             bp.Dot.Height = size;
             Canvas.SetLeft(bp.Dot, bp.AnchorX - size * 0.5);
             Canvas.SetTop(bp.Dot, bp.AnchorY - size * 0.5);
-            bp.Dot.Background = CreateBrush(isPinSel ? pal.SelectionBlue : (isClosingTarget ? "#22D3EE" : "#01000000"));
-            bp.Dot.BorderBrush = CreateBrush(isPinSel ? "#FFFFFF" : (isClosingTarget ? "#0284C7" : (bp.HasWire ? "Transparent" : "#94A3B8")));
+            bp.Dot.Background = isPinSel ? selBlueBrush : (isClosingTarget ? GraphClosingCyanBrush : GraphHitTransparentBrush);
+            bp.Dot.BorderBrush = isPinSel ? Brushes.White : (isClosingTarget ? GraphClosingBorderBrush : (bp.HasWire ? Brushes.Transparent : GraphPinIdleBorderBrush));
             bp.Dot.BorderThickness = new Thickness(isPinSel || isClosingTarget ? 1.6 : (bp.HasWire ? 0 : 1.0));
         }
 
@@ -338,6 +499,7 @@ public partial class PlcLadderEditorControl
     private void RenderNetworksGraph()
     {
         CancelDragCloseSession();
+        CloseInPlaceContactSwitcherPopup();
         NetworksContainer.Children.Clear();
         _renderedNodeVisuals.Clear();
         _renderedPinVisuals.Clear();
@@ -352,6 +514,11 @@ public partial class PlcLadderEditorControl
         _graphBoxVisuals.Clear();
         _graphBoolPinDots.Clear();
         _graphParamPinWraps.Clear();
+        _graphCloseBranchBanners.Clear();
+        _graphCloseArrowVisuals.Clear();
+        _graphInlineCloseTargetSlots.Clear();
+        _activeCloseBranchTargetDots.Clear();
+        UpdateCloseBranchEscapeHook();
         UpdatePlcThemeButtonLabel();
 
         if (_plc is null) return;
@@ -565,41 +732,41 @@ public partial class PlcLadderEditorControl
                 commentWrap.Children.Add(commentPlaceholder);
                 cardStack.Children.Add(commentWrap);
 
-                // Thanh thông báo khi đang ở chế độ Đóng nhánh (Close Branch Mode — Ảnh 5 & 6)
-                if (_closingBranchSource is { } closing && closing.NetIndex == netIdx)
+                // Thanh thông báo khi đang ở chế độ Đóng nhánh (Close Branch Mode — bật/tắt tại chỗ, không dựng lại cây)
+                bool showCloseBanner = _closingBranchSource is { } closing && closing.NetIndex == netIdx;
+                var closeBanner = new Border
                 {
-                    var closeBanner = new Border
-                    {
-                        Background = CreateBrush(pal.IsLight ? "#DBEAFE" : "#1E3A8A"),
-                        BorderBrush = CreateBrush("#3B82F6"),
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(4),
-                        Margin = new Thickness(18, 2, 18, 4),
-                        Padding = new Thickness(8, 4, 8, 4)
-                    };
-                    var bDock = new DockPanel();
-                    var cancelBtn = new Button
-                    {
-                        Content = "Hủy (Esc)",
-                        Padding = new Thickness(8, 1, 8, 1),
-                        FontSize = 10,
-                        Margin = new Thickness(8, 0, 0, 0)
-                    };
-                    cancelBtn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
-                    cancelBtn.Click += (_, _) => { _closingBranchSource = null; RenderNetworks(); };
-                    DockPanel.SetDock(cancelBtn, Dock.Right);
-                    bDock.Children.Add(cancelBtn);
-                    bDock.Children.Add(new TextBlock
-                    {
-                        Text = "Đang đóng nhánh song song — Bấm vào bất kỳ chân vào (IN/EN/R/S1/CU/CD/LD) hoặc chân ra (Q/QU/QD/ENO/OUT) của phần tử đích để nối mạch!",
-                        FontSize = 10.6,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = CreateBrush(pal.IsLight ? "#1D4ED8" : "#DBEAFE"),
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
-                    closeBanner.Child = bDock;
-                    cardStack.Children.Add(closeBanner);
-                }
+                    Background = CreateBrush(pal.IsLight ? "#DBEAFE" : "#1E3A8A"),
+                    BorderBrush = CreateBrush("#3B82F6"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Margin = new Thickness(18, 2, 18, 4),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Visibility = showCloseBanner ? Visibility.Visible : Visibility.Collapsed
+                };
+                var bDock = new DockPanel();
+                var cancelBtn = new Button
+                {
+                    Content = "Hủy (Esc)",
+                    Padding = new Thickness(8, 1, 8, 1),
+                    FontSize = 10,
+                    Margin = new Thickness(8, 0, 0, 0)
+                };
+                cancelBtn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
+                cancelBtn.Click += (_, _) => SetClosingBranchSourceInPlace(null);
+                DockPanel.SetDock(cancelBtn, Dock.Right);
+                bDock.Children.Add(cancelBtn);
+                bDock.Children.Add(new TextBlock
+                {
+                    Text = "Đang đóng nhánh song song — Bấm vào bất kỳ chân vào (IN/EN/R/S1/CU/CD/LD) hoặc chân ra (Q/QU/QD/ENO/OUT) của phần tử đích để nối mạch!",
+                    FontSize = 10.6,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = CreateBrush(pal.IsLight ? "#1D4ED8" : "#DBEAFE"),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                closeBanner.Child = bDock;
+                cardStack.Children.Add(closeBanner);
+                _graphCloseBranchBanners[netIdx] = closeBanner;
 
                 // 3. CANVAS VẼ ĐỒ THỊ LADDER 2D TRỰC GIAO
                 var layout = GetOrComputeGraphLayout(graph, Math.Max(680.0, viewportW - 24.0));
@@ -898,6 +1065,7 @@ public partial class PlcLadderEditorControl
                 new SimPoint(ob.X, ob.Y),
                 isStub: false, stubNode: null, pal);
             canvas.Children.Add(arrowHandle);
+            _graphCloseArrowVisuals.Add(new GraphCloseArrowVisual(netIdx, ob.TailNodeId, arrowHandle));
         }
 
         // E. IN-PLACE OVERLAYS TRÊN CANVAS (Dropdown đổi loại tiếp điểm Ảnh 7 & Ô nhập nhanh tham số PT/PV tại chỗ)
@@ -914,6 +1082,28 @@ public partial class PlcLadderEditorControl
         else
         {
             shape.Stroke = CreateBrush(isSelected ? pal.SelectionBlue : pal.WireOffline);
+            shape.StrokeDashArray = null;
+        }
+    }
+
+    private static void ApplyTiaWireBrush(
+        Shape shape,
+        bool isOnline,
+        bool isActive,
+        bool isSelected,
+        Brush wireOnlineTrueBrush,
+        Brush wireOnlineFalseBrush,
+        Brush selectionBlueBrush,
+        Brush wireOfflineBrush)
+    {
+        if (isOnline)
+        {
+            shape.Stroke = isActive ? wireOnlineTrueBrush : wireOnlineFalseBrush;
+            shape.StrokeDashArray = isActive ? null : DashedFalseWire;
+        }
+        else
+        {
+            shape.Stroke = isSelected ? selectionBlueBrush : wireOfflineBrush;
             shape.StrokeDashArray = null;
         }
     }
@@ -995,6 +1185,7 @@ public partial class PlcLadderEditorControl
             new SimPoint(nl.X + leadLen + 8.5, wireY),
             isStub: true, stubNode: node, pal);
         canvas.Children.Add(arrowHandle);
+        _graphCloseArrowVisuals.Add(new GraphCloseArrowVisual(netIdx, node.Id, arrowHandle));
     }
 
     private static Border CreateCloseBranchArrowVisual(bool isActiveClosing, string toolTip)
@@ -1004,8 +1195,8 @@ public partial class PlcLadderEditorControl
             Width = 17,
             Height = 17,
             CornerRadius = new CornerRadius(2),
-            Background = CreateBrush(isActiveClosing ? "#1D4ED8" : "#2563EB"),
-            BorderBrush = CreateBrush(isActiveClosing ? "#FACC15" : "#1E40AF"),
+            Background = isActiveClosing ? GraphCloseArrowActiveBgBrush : GraphCloseArrowIdleBgBrush,
+            BorderBrush = isActiveClosing ? GraphCloseArrowActiveBorderBrush : GraphCloseArrowIdleBorderBrush,
             BorderThickness = new Thickness(isActiveClosing ? 1.8 : 1.0),
             Cursor = Cursors.Hand,
             ToolTip = toolTip,
@@ -1031,8 +1222,7 @@ public partial class PlcLadderEditorControl
         {
             _selectedNetworkIndex = netIdx;
             _selectedGraphNode = stub;
-            _closingBranchSource = (netIdx, stub.Id, PlcPinNames.Out);
-            RenderNetworks();
+            SetClosingBranchSourceInPlace((netIdx, stub.Id, PlcPinNames.Out));
             UpdatePropertyBarForSelectedNode();
         };
         cm.Items.Add(closeItem);
@@ -1139,8 +1329,7 @@ public partial class PlcLadderEditorControl
                 bool wasActive = _closingBranchSource is { } curClose &&
                                  curClose.NetIndex == s.NetIdx &&
                                  curClose.TailNodeId.Equals(s.TailNodeId, StringComparison.OrdinalIgnoreCase);
-                _closingBranchSource = wasActive ? null : (s.NetIdx, s.TailNodeId, s.TailPin);
-                RenderNetworks();
+                SetClosingBranchSourceInPlace(wasActive ? null : (s.NetIdx, s.TailNodeId, s.TailPin));
                 UpdatePropertyBarForSelectedNode();
                 return;
             }
@@ -1695,20 +1884,158 @@ public partial class PlcLadderEditorControl
 
         _graphInlineVisuals[node.Id] = new GraphInlineVisual(node, selBox, leftStub, rightStub, switchBtn);
 
-        // 4. Điểm nối mục tiêu khi đang ở chế độ Đóng nhánh (Close Branch Mode)
+        // 4. Điểm nối mục tiêu khi đang ở chế độ Đóng nhánh (Close Branch Mode — bật/tắt tại chỗ)
+        string primaryOutPin = PlcPinSchema.GetPrimaryFlowOutputPin(node.Kind);
+        _graphInlineCloseTargetSlots.Add(new GraphInlineCloseTargetSlot(netIdx, canvas, net, nl.X + nl.Width, wireY, node.Id, primaryOutPin));
         if (_closingBranchSource is { } cb && cb.NetIndex == netIdx && !cb.TailNodeId.Equals(node.Id, StringComparison.OrdinalIgnoreCase))
         {
-            AddCloseBranchTargetDot(canvas, net, cb, nl.X + nl.Width, wireY, node.Id, PlcPinSchema.GetPrimaryFlowOutputPin(node.Kind), isOutputPin: true);
+            AddCloseBranchTargetDot(canvas, net, cb, nl.X + nl.Width, wireY, node.Id, primaryOutPin, isOutputPin: true);
         }
     }
 
     private void OpenInPlaceContactSwitcher(UIElement anchor, LadderGraphNode node)
     {
         _inPlaceParamEditorTarget = null;
-        _inPlaceSwitcherNodeId = string.Equals(_inPlaceSwitcherNodeId, node.Id, StringComparison.OrdinalIgnoreCase)
-            ? null
-            : node.Id;
-        RenderNetworks();
+        if (_inPlaceContactSwitcherPopup is { IsOpen: true } &&
+            string.Equals(_inPlaceSwitcherPopupNodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseInPlaceContactSwitcherPopup();
+            return;
+        }
+
+        CloseInPlaceContactSwitcherPopup();
+
+        var switcherPanel = new StackPanel { Width = 78, Focusable = true };
+        string curSym = node.Kind switch
+        {
+            LadderElementKind.ContactNC => "-|/|-",
+            LadderElementKind.EdgePositive => "-|P|-",
+            LadderElementKind.EdgeNegative => "-|N|-",
+            _ => "-| |-"
+        };
+
+        var hdrGrid = new Grid();
+        hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        var hdrSym = new TextBlock
+        {
+            Text = curSym,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = CreateBrush("#111827"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        var hdrArrow = new Border
+        {
+            Background = CreateBrush("#E5E7EB"),
+            BorderBrush = CreateBrush("#94A3B8"),
+            BorderThickness = new Thickness(1, 0, 0, 0),
+            Child = new TextBlock
+            {
+                Text = "▾",
+                FontSize = 11,
+                Foreground = CreateBrush("#111827"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Grid.SetColumn(hdrSym, 0);
+        Grid.SetColumn(hdrArrow, 1);
+        hdrGrid.Children.Add(hdrSym);
+        hdrGrid.Children.Add(hdrArrow);
+        switcherPanel.Children.Add(new Border
+        {
+            Height = 22,
+            Background = Brushes.White,
+            BorderBrush = CreateBrush("#3B82F6"),
+            BorderThickness = new Thickness(1.2),
+            Child = hdrGrid
+        });
+
+        var listStack = new StackPanel();
+        var opts = new (LadderElementKind Kind, string Text)[]
+        {
+            (LadderElementKind.ContactNO, "-| |-"),
+            (LadderElementKind.ContactNC, "-|/|-"),
+            (LadderElementKind.EdgePositive, "-|P|-"),
+            (LadderElementKind.EdgeNegative, "-|N|-")
+        };
+        foreach (var (ok, txt) in opts)
+        {
+            bool active = node.Kind == ok;
+            var captured = ok;
+            var rowBtn = new Border
+            {
+                Height = 20,
+                Background = active ? CreateBrush("#2563EB") : Brushes.White,
+                Padding = new Thickness(6, 1, 4, 1),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = txt,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = active ? Brushes.White : CreateBrush("#111827"),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            rowBtn.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                CloseInPlaceContactSwitcherPopup();
+                if (node.Kind == captured) return;
+                PushUndoSnapshot();
+                LadderGraphEditorService.SwitchContactKind(node, captured);
+                NotifyProgramChanged();
+                RenderNetworks();
+                UpdatePropertyBarForSelectedNode();
+            };
+            listStack.Children.Add(rowBtn);
+        }
+
+        switcherPanel.Children.Add(new Border
+        {
+            Margin = new Thickness(0, 1, 0, 0),
+            Background = Brushes.White,
+            BorderBrush = CreateBrush("#16A34A"),
+            BorderThickness = new Thickness(1.5),
+            Child = listStack
+        });
+
+        switcherPanel.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseInPlaceContactSwitcherPopup();
+                e.Handled = true;
+                Focus();
+            }
+        };
+
+        var popup = new Popup
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Bottom,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            Child = switcherPanel
+        };
+        popup.Opened += (_, _) => switcherPanel.Focus();
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_inPlaceContactSwitcherPopup, popup))
+            {
+                _inPlaceContactSwitcherPopup = null;
+                _inPlaceSwitcherPopupNodeId = null;
+            }
+        };
+
+        _inPlaceContactSwitcherPopup = popup;
+        _inPlaceSwitcherPopupNodeId = node.Id;
+        popup.IsOpen = true;
     }
 
     private void RenderFunctionBoxOnCanvas(
@@ -2301,8 +2628,8 @@ public partial class PlcLadderEditorControl
             Width = 13,
             Height = 13,
             CornerRadius = new CornerRadius(7),
-            Background = CreateBrush("#22D3EE"),
-            BorderBrush = CreateBrush("#0369A1"),
+            Background = GraphClosingCyanBrush,
+            BorderBrush = GraphClosingDotBorderBrush,
             BorderThickness = new Thickness(1.6),
             Cursor = Cursors.Hand,
             ToolTip = $"Bấm để đóng nhánh vào {targetNodeId}.{targetPin}"
@@ -2315,6 +2642,7 @@ public partial class PlcLadderEditorControl
             CompleteCloseOpenBranch(net, closing, targetNodeId, targetPin, isOutputPin);
         };
         canvas.Children.Add(dot);
+        _activeCloseBranchTargetDots.Add((canvas, dot));
     }
 
     private void CompleteCloseOpenBranch(
@@ -2344,9 +2672,8 @@ public partial class PlcLadderEditorControl
             var check = LadderBranchCloseService.Validate(graph, closing.TailNodeId, closing.TailPin, in target);
             if (!check.IsValid)
             {
-                _closingBranchSource = null;
+                SetClosingBranchSourceInPlace(null);
                 StatusMessageChanged?.Invoke($"Không thể đóng nhánh: {check.RejectReason}");
-                RenderNetworks();
                 return;
             }
 
@@ -2387,6 +2714,30 @@ public partial class PlcLadderEditorControl
         else
         {
             rect.Stroke = CreateBrush(isSelected ? pal.SelectionBlue : pal.BoxBorderOffline);
+            rect.StrokeDashArray = null;
+            rect.StrokeThickness = isSelected ? 2.0 : 1.1;
+        }
+    }
+
+    private static void ApplyBoxBorderOnline(
+        Rectangle rect,
+        bool isOnline,
+        bool isActive,
+        bool isSelected,
+        Brush wireOnlineTrueBrush,
+        Brush wireOnlineFalseBrush,
+        Brush selectionBlueBrush,
+        Brush boxBorderOfflineBrush)
+    {
+        if (isOnline)
+        {
+            rect.Stroke = isActive ? wireOnlineTrueBrush : wireOnlineFalseBrush;
+            rect.StrokeDashArray = isActive ? null : DashedFalseWire;
+            rect.StrokeThickness = 1.9;
+        }
+        else
+        {
+            rect.Stroke = isSelected ? selectionBlueBrush : boxBorderOfflineBrush;
             rect.StrokeDashArray = null;
             rect.StrokeThickness = isSelected ? 2.0 : 1.1;
         }
@@ -2726,32 +3077,29 @@ public partial class PlcLadderEditorControl
         var net = nets[idx];
         var graph = LadderGraphEditorService.EnsureEditableGraph(net);
 
-        // Nếu đang chọn 1 nút cuối nhánh hở hoặc nhánh rỗng OpenBranchStub -> vào chế độ chọn điểm đích để đóng nhánh
+        // Nếu đang chọn 1 nút cuối nhánh hở hoặc nhánh rỗng OpenBranchStub -> vào chế độ chọn điểm đích để đóng nhánh tại chỗ
         if (_selectedGraphNode is not null &&
             graph.FindNode(_selectedGraphNode.Id) is not null &&
             !_selectedGraphNode.IsOutputOrAction)
         {
             string outPin = PlcPinSchema.GetPrimaryFlowOutputPin(_selectedGraphNode.Kind);
-            _closingBranchSource = (idx, _selectedGraphNode.Id, outPin);
-            RenderNetworks();
+            SetClosingBranchSourceInPlace((idx, _selectedGraphNode.Id, outPin));
             return;
         }
 
-        // Hoặc tự tìm nhánh hở đầu tiên (OpenBranches hoặc OpenBranchStub) trong Network để kích hoạt chế độ đóng nhánh
+        // Hoặc tự tìm nhánh hở đầu tiên (OpenBranches hoặc OpenBranchStub) trong Network để kích hoạt chế độ đóng nhánh tại chỗ
         var layout = GetOrComputeGraphLayout(graph, Math.Max(680.0, ComputeFullViewportCanvasWidth() - 24.0));
         if (layout.OpenBranches.Count > 0)
         {
             var first = layout.OpenBranches[0];
-            _closingBranchSource = (idx, first.TailNodeId, first.TailPin);
-            RenderNetworks();
+            SetClosingBranchSourceInPlace((idx, first.TailNodeId, first.TailPin));
             return;
         }
 
         var firstStub = graph.Nodes.FirstOrDefault(n => n.Kind == LadderElementKind.OpenBranchStub);
         if (firstStub is not null)
         {
-            _closingBranchSource = (idx, firstStub.Id, PlcPinNames.Out);
-            RenderNetworks();
+            SetClosingBranchSourceInPlace((idx, firstStub.Id, PlcPinNames.Out));
         }
     }
 

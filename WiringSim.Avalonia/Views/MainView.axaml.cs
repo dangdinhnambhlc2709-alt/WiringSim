@@ -38,6 +38,7 @@ public partial class MainView : UserControl
     private VfdComponent? _activeVfd;
     private bool _updatingVfdSlider;
     private int _paletteColumns = 2;
+    private int _plcMonitorTickDivider;
 
     private AppUpdateCheckResult? _latestUpdateResult;
     private bool _isCheckingUpdates;
@@ -487,7 +488,7 @@ public partial class MainView : UserControl
             RefreshVfdOverlay();
         if (SchematicOverlayView.IsVisible)
             SchematicOverlayView.RefreshVisual();
-        if (PlcLadderOverlayView.IsVisible)
+        if (PlcLadderOverlayView.IsVisible && (++_plcMonitorTickDivider % 2 == 0))
             PlcLadderOverlayView.RefreshLiveState();
 
         // Không gọi WiringCanvas.InvalidateVisual() chồng chéo khi vòng animation 60-120 FPS đang tự vẽ

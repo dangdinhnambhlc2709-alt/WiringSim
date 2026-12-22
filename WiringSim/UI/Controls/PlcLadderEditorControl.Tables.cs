@@ -276,12 +276,16 @@ public partial class PlcLadderEditorControl
     // 10. BẢNG KÝ HIỆU BIẾN PLC TAGS (12 KIỂU DỮ LIỆU + SYSTEM/CLOCK PREVIEW)
     // =========================================================================
 
-    private readonly Dictionary<string, TextBlock> _tagLiveTextBlocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SolidColorBrush TagLiveTrueBrush = CreateBrush("#22C55E");
+    private static readonly SolidColorBrush TagLiveMutedBrush = CreateBrush("#94A3B8");
+    private readonly List<TextBlock> _tagLiveTextBlocks = new();
+    private readonly List<(PlcTagEntry Tag, TextBlock Tb)> _sysTagLiveEntries = new();
 
     private void RenderTagTable()
     {
         TagRowsStack.Children.Clear();
         _tagLiveTextBlocks.Clear();
+        _sysTagLiveEntries.Clear();
         if (_plc is null) return;
 
         TagRowsStack.Children.Add(BuildTagHeaderRow());
@@ -294,12 +298,12 @@ public partial class PlcLadderEditorControl
                 ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, tag.Address)
                 : "—";
             TagRowsStack.Children.Add(BuildTagDataRow(i + 1, tag, liveVal, out var liveTb));
-            _tagLiveTextBlocks[$"tag:{i}"] = liveTb;
+            _tagLiveTextBlocks.Add(liveTb);
         }
 
         TagRowsStack.Children.Add(BuildAddNewTagRow(tags.Count + 1));
 
-        // Hiển thị phần System & Clock Memory (read-only) nếu đang bật
+        // Hiển thị phần System & Clock Memory (read-only) nếu đang bật (tính 1 lần khi render, lưu sẵn cho tick 10Hz)
         var sysTags = _plc.DraftProgram.GetSystemAndClockTags();
         if (sysTags.Count > 0)
         {
@@ -320,41 +324,38 @@ public partial class PlcLadderEditorControl
                     ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, st.Address)
                     : "—";
                 TagRowsStack.Children.Add(BuildReadOnlySystemTagRow(st, liveVal, out var sysLiveTb));
-                _tagLiveTextBlocks[$"sys:{st.Address}"] = sysLiveTb;
+                _sysTagLiveEntries.Add((st, sysLiveTb));
             }
         }
     }
 
     private void RefreshTagLiveValuesInPlace()
     {
-        if (_plc is null) return;
+        if (_plc is null || TagRowsStack.Children.Count == 0) return;
         bool canMonitor = _isSimulating && _plc.IsPowered;
         var tags = _plc.DraftProgram.Tags;
-        var greenBrush = CreateBrush("#22C55E");
-        var mutedBrush = CreateBrush("#94A3B8");
 
-        for (int i = 0; i < tags.Count; i++)
+        int userCount = Math.Min(tags.Count, _tagLiveTextBlocks.Count);
+        for (int i = 0; i < userCount; i++)
         {
-            if (!_tagLiveTextBlocks.TryGetValue($"tag:{i}", out var tb)) continue;
+            var tb = _tagLiveTextBlocks[i];
             string liveVal = canMonitor
                 ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, tags[i].Address)
                 : "—";
             if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
                 tb.Text = liveVal;
-            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? greenBrush : mutedBrush;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? TagLiveTrueBrush : TagLiveMutedBrush;
         }
 
-        var sysTags = _plc.DraftProgram.GetSystemAndClockTags();
-        for (int i = 0; i < sysTags.Count; i++)
+        for (int i = 0; i < _sysTagLiveEntries.Count; i++)
         {
-            var st = sysTags[i];
-            if (!_tagLiveTextBlocks.TryGetValue($"sys:{st.Address}", out var tb)) continue;
+            var (st, tb) = _sysTagLiveEntries[i];
             string liveVal = canMonitor
                 ? _plc.Runtime.FormatLiveValueForAddress(_plc.DraftProgram, st.Address)
                 : "—";
             if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
                 tb.Text = liveVal;
-            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? greenBrush : mutedBrush;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? TagLiveTrueBrush : TagLiveMutedBrush;
         }
     }
 
@@ -1331,6 +1332,47 @@ public partial class PlcLadderEditorControl
         return res;
     }
 
+    private void NavigateToGraphDiagnosticTarget(
+        PlcCodeBlock? targetBlock,
+        int netIdx,
+        LadderNetwork targetNet,
+        LadderGraphNode? targetNode)
+    {
+        bool blockChanged = !ReferenceEquals(_activeBlock, targetBlock);
+        bool wasCollapsed = targetNet.IsCollapsed;
+        bool wasOnLadderTab = RbTabLadder.IsChecked == true;
+
+        if (blockChanged)
+        {
+            _activeBlock = targetBlock;
+            RebuildBlockSelectorCombo();
+        }
+
+        RbTabLadder.IsChecked = true;
+        _selectedNetworkIndex = netIdx;
+        targetNet.IsCollapsed = false;
+        ClearGraphSubSelection();
+        ClearInPlaceGraphOverlays();
+        _selectedGraphNode = targetNode;
+
+        bool needFullRender = blockChanged ||
+                              wasCollapsed ||
+                              !wasOnLadderTab ||
+                              !_networkCardBorders.ContainsKey(netIdx) ||
+                              (targetNode is not null && !_renderedNodeVisuals.ContainsKey(targetNode.Id));
+
+        if (needFullRender)
+            RenderNetworks();
+        else
+            RefreshGraphSelectionVisuals();
+
+        UpdatePropertyBarForSelectedNode();
+        if (targetNode is not null && _renderedNodeVisuals.TryGetValue(targetNode.Id, out var vis))
+            vis.BringIntoView();
+        else if (_networkCardBorders.TryGetValue(netIdx, out var card))
+            card.BringIntoView();
+    }
+
     private void JumpToDiagnostic(PlcDiagnostic diag)
     {
         if (_plc is null) return;
@@ -1345,37 +1387,23 @@ public partial class PlcLadderEditorControl
             return;
         }
 
-        // Nếu có NodeId, tự động tìm đúng khối (OB1 hoặc OB100 / FC / FB) chứa phần tử lỗi
+        // Nếu có NodeId, tự động tìm đúng khối (OB1 hoặc OB100 / FC / FB) chứa phần tử lỗi trong Graph mode
         if (!string.IsNullOrEmpty(diag.NodeId))
         {
             for (int i = 0; i < _plc.DraftProgram.Networks.Count; i++)
             {
-                var gNode = _plc.DraftProgram.Networks[i].ResolveEffectiveGraph().FindNode(diag.NodeId);
+                var net = _plc.DraftProgram.Networks[i];
+                var graph = net.ResolveEffectiveGraph();
+                var gNode = graph.FindNode(diag.NodeId);
                 if (gNode is not null)
                 {
-                    _activeBlock = null;
-                    RebuildBlockSelectorCombo();
-                    RbTabLadder.IsChecked = true;
-                    _selectedNetworkIndex = i;
-                    _plc.DraftProgram.Networks[i].IsCollapsed = false;
-                    ClearGraphSubSelection();
-                    _selectedGraphNode = gNode;
-                    RenderNetworks();
-                    UpdatePropertyBarForSelectedNode();
-                    if (_renderedNodeVisuals.TryGetValue(gNode.Id, out var vis))
-                        vis.BringIntoView();
+                    NavigateToGraphDiagnosticTarget(null, i, net, gNode);
                     return;
                 }
-                if (TryFindNodeById(_plc.DraftProgram.Networks[i].MainBranch, diag.NodeId, out var fb, out var fn))
+                if (TryFindNodeById(net.MainBranch, diag.NodeId, out _, out var fn))
                 {
-                    _activeBlock = null;
-                    RebuildBlockSelectorCombo();
-                    RbTabLadder.IsChecked = true;
-                    _selectedNetworkIndex = i;
-                    _plc.DraftProgram.Networks[i].IsCollapsed = false;
-                    _selectedBranch = fb;
-                    _selectedNode = fn;
-                    SelectAndScrollNode();
+                    var fallbackNode = graph.FindNode(fn.Id) ?? graph.Nodes.FirstOrDefault();
+                    NavigateToGraphDiagnosticTarget(null, i, net, fallbackNode);
                     return;
                 }
             }
@@ -1383,32 +1411,18 @@ public partial class PlcLadderEditorControl
             {
                 for (int i = 0; i < blk.Networks.Count; i++)
                 {
-                    var gNode = blk.Networks[i].ResolveEffectiveGraph().FindNode(diag.NodeId);
+                    var net = blk.Networks[i];
+                    var graph = net.ResolveEffectiveGraph();
+                    var gNode = graph.FindNode(diag.NodeId);
                     if (gNode is not null)
                     {
-                        _activeBlock = blk;
-                        RebuildBlockSelectorCombo();
-                        RbTabLadder.IsChecked = true;
-                        _selectedNetworkIndex = i;
-                        blk.Networks[i].IsCollapsed = false;
-                        ClearGraphSubSelection();
-                        _selectedGraphNode = gNode;
-                        RenderNetworks();
-                        UpdatePropertyBarForSelectedNode();
-                        if (_renderedNodeVisuals.TryGetValue(gNode.Id, out var vis))
-                            vis.BringIntoView();
+                        NavigateToGraphDiagnosticTarget(blk, i, net, gNode);
                         return;
                     }
-                    if (TryFindNodeById(blk.Networks[i].MainBranch, diag.NodeId, out var fb, out var fn))
+                    if (TryFindNodeById(net.MainBranch, diag.NodeId, out _, out var fn))
                     {
-                        _activeBlock = blk;
-                        RebuildBlockSelectorCombo();
-                        RbTabLadder.IsChecked = true;
-                        _selectedNetworkIndex = i;
-                        blk.Networks[i].IsCollapsed = false;
-                        _selectedBranch = fb;
-                        _selectedNode = fn;
-                        SelectAndScrollNode();
+                        var fallbackNode = graph.FindNode(fn.Id) ?? graph.Nodes.FirstOrDefault();
+                        NavigateToGraphDiagnosticTarget(blk, i, net, fallbackNode);
                         return;
                     }
                 }
@@ -1423,13 +1437,10 @@ public partial class PlcLadderEditorControl
             return;
         }
 
-        RbTabLadder.IsChecked = true;
-        _selectedNetworkIndex = diag.NetworkNumber - 1;
-        var net = nets[_selectedNetworkIndex];
-        net.IsCollapsed = false;
-        _selectedBranch = net.MainBranch;
-        _selectedNode = null;
-        SelectAndScrollNode();
+        int targetIdx = diag.NetworkNumber - 1;
+        var diagNet = nets[targetIdx];
+        var diagGraphNode = diagNet.ResolveEffectiveGraph().Nodes.FirstOrDefault();
+        NavigateToGraphDiagnosticTarget(_activeBlock, targetIdx, diagNet, diagGraphNode);
     }
 
     private static bool TryFindNodeById(LadderBranch branch, string nodeId, out LadderBranch foundBranch, out LadderNode foundNode)

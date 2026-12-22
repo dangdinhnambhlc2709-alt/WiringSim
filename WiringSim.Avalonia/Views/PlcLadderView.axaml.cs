@@ -91,6 +91,10 @@ public partial class PlcLadderView : UserControl
     private readonly List<MobileBoolPinVisual> _boolPinVisuals = new();
     private readonly Dictionary<int, TextBlock> _tagLiveTextBlocks = new();
     private bool _isRebuildingUi;
+    private bool _tagsTabDirty = true;
+    private bool _dataBlocksTabDirty = true;
+    private int? _lastBuiltDbNumber;
+    private bool _lastBuiltDbIsInstance;
 
     // Phiên kéo thả tự do từ nút » để đóng nhánh trên cảm ứng/chuột (Zero-GC trong lúc di chuyển 60-120 FPS)
     private const double DragCloseThresholdPx = 4.0;
@@ -277,12 +281,19 @@ public partial class PlcLadderView : UserControl
     private void OnThemeChanged()
     {
         ApplyThemeChrome();
+        _tagsTabDirty = true;
+        _dataBlocksTabDirty = true;
         if (_plc is not null && TabLadderPanel.IsVisible)
             RebuildNetworksUi();
         else if (_plc is not null && TabTagsPanel.IsVisible)
             RebuildTagsUi();
         else if (_plc is not null && TabDataBlocksPanel.IsVisible)
+        {
             RebuildDataBlocksUi();
+            _dataBlocksTabDirty = false;
+            _lastBuiltDbNumber = _selectedDbNumber;
+            _lastBuiltDbIsInstance = _selectedDbIsInstance;
+        }
     }
 
     private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
@@ -345,11 +356,12 @@ public partial class PlcLadderView : UserControl
         CloseBranchBanner.IsVisible = false;
         _selectedDbNumber = null;
         _selectedDbIsInstance = false;
+        _tagsTabDirty = true;
+        _dataBlocksTabDirty = true;
+        _lastBuiltDbNumber = null;
+        _lastBuiltDbIsInstance = false;
 
         ShowTab(0);
-        RebuildNetworksUi();
-        RebuildTagsUi();
-        RebuildDataBlocksUi();
         RefreshLiveState();
         UpdateSelectionStatusBar();
     }
@@ -416,9 +428,17 @@ public partial class PlcLadderView : UserControl
         ResyncAfterModelReplace();
         UpdateUndoRedoButtons();
         NotifyModified();
-        RebuildNetworksUi();
-        RebuildTagsUi();
-        RebuildDataBlocksUi();
+        _tagsTabDirty = true;
+        _dataBlocksTabDirty = true;
+        if (TabLadderPanel.IsVisible) RebuildNetworksUi();
+        else if (TabTagsPanel.IsVisible) RebuildTagsUi();
+        else if (TabDataBlocksPanel.IsVisible)
+        {
+            RebuildDataBlocksUi();
+            _dataBlocksTabDirty = false;
+            _lastBuiltDbNumber = _selectedDbNumber;
+            _lastBuiltDbIsInstance = _selectedDbIsInstance;
+        }
     }
 
     private void OnRedoClick(object? sender, RoutedEventArgs e)
@@ -429,9 +449,17 @@ public partial class PlcLadderView : UserControl
         ResyncAfterModelReplace();
         UpdateUndoRedoButtons();
         NotifyModified();
-        RebuildNetworksUi();
-        RebuildTagsUi();
-        RebuildDataBlocksUi();
+        _tagsTabDirty = true;
+        _dataBlocksTabDirty = true;
+        if (TabLadderPanel.IsVisible) RebuildNetworksUi();
+        else if (TabTagsPanel.IsVisible) RebuildTagsUi();
+        else if (TabDataBlocksPanel.IsVisible)
+        {
+            RebuildDataBlocksUi();
+            _dataBlocksTabDirty = false;
+            _lastBuiltDbNumber = _selectedDbNumber;
+            _lastBuiltDbIsInstance = _selectedDbIsInstance;
+        }
     }
 
     private void ResyncAfterModelReplace()
@@ -459,6 +487,8 @@ public partial class PlcLadderView : UserControl
     {
         if (_plc is not null)
             _plc.HasPendingDownload = true;
+        if (!TabTagsPanel.IsVisible) _tagsTabDirty = true;
+        if (!TabDataBlocksPanel.IsVisible) _dataBlocksTabDirty = true;
         ProgramModified?.Invoke();
     }
 
@@ -485,9 +515,31 @@ public partial class PlcLadderView : UserControl
         BtnTabIo.Classes.Set("PlcBtnActive", index == 2);
         BtnTabDataBlocks.Classes.Set("PlcBtnActive", index == 3);
 
-        if (index == 0) RebuildNetworksUi();
-        else if (index == 1) RebuildTagsUi();
-        else if (index == 3) RebuildDataBlocksUi();
+        if (index == 0)
+        {
+            RebuildNetworksUi();
+        }
+        else if (index == 1)
+        {
+            if (_tagsTabDirty)
+                RebuildTagsUi();
+            else
+                RefreshTagsLiveValuesInPlace();
+        }
+        else if (index == 3)
+        {
+            if (_dataBlocksTabDirty || _lastBuiltDbNumber != _selectedDbNumber || _lastBuiltDbIsInstance != _selectedDbIsInstance)
+            {
+                RebuildDataBlocksUi();
+                _dataBlocksTabDirty = false;
+                _lastBuiltDbNumber = _selectedDbNumber;
+                _lastBuiltDbIsInstance = _selectedDbIsInstance;
+            }
+            else
+            {
+                RefreshDbLiveValuesInPlace();
+            }
+        }
         else RefreshLiveState();
     }
 
@@ -2841,7 +2893,7 @@ public partial class PlcLadderView : UserControl
                 };
                 chip.Click += (_, _) =>
                 {
-                    if (_editingGraphNode is null) return;
+                    if (_editingGraphNode is null || _editingGraphNode.Kind == cKind) return;
                     PushUndoSnapshot();
                     LadderGraphEditorService.SwitchContactKind(_editingGraphNode, cKind);
                     NotifyModified();
@@ -3166,6 +3218,7 @@ public partial class PlcLadderView : UserControl
         TagsHost.Children.Clear();
         _tagLiveTextBlocks.Clear();
         if (_plc is null) return;
+        _tagsTabDirty = false;
 
         var pal = GetPalette();
         bool live = _onlineMonitoring && _plc.IsPowered;
@@ -3333,6 +3386,15 @@ public partial class PlcLadderView : UserControl
         RefreshDbLocalizedTexts();
         ApplyThemeChrome();
         if (_plc is not null && TabDataBlocksPanel.IsVisible)
+        {
             RebuildDataBlocksUi();
+            _dataBlocksTabDirty = false;
+            _lastBuiltDbNumber = _selectedDbNumber;
+            _lastBuiltDbIsInstance = _selectedDbIsInstance;
+        }
+        else
+        {
+            _dataBlocksTabDirty = true;
+        }
     }
 }

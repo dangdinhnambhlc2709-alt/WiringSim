@@ -167,6 +167,104 @@ public sealed class UiStabilizationTests
         // Xác nhận BuildWatchDataRow không gọi PushUndoSnapshot cho IsSelectedForModify / ModifyValue
         Assert.Equal(2, CountOccurrences(buildWatchBody, "PushUndoSnapshot()"));
         Assert.Equal(4, CountOccurrences(buildForceBody, "PushUndoSnapshot()"));
+
+        // B2 (nợ WARN #5 từ Audit B1): nhánh Key.Enter của CreateEditableCell phải gọi onChanged( TRƯỚC onEnter?.Invoke()
+        string createEditableCellBody = ExtractMethodBody(tablesStripped, "private TextBox CreateEditableCell(");
+        int keyEnterIdx = createEditableCellBody.IndexOf("Key.Enter", StringComparison.Ordinal);
+        Assert.True(keyEnterIdx > 0, "CreateEditableCell must handle Key.Enter");
+        string enterBranch = createEditableCellBody[keyEnterIdx..];
+        int onChangedEnterIdx = enterBranch.IndexOf("onChanged(", StringComparison.Ordinal);
+        int onEnterInvokeIdx = enterBranch.IndexOf("onEnter?.Invoke()", StringComparison.Ordinal);
+        Assert.True(onChangedEnterIdx > 0, "CreateEditableCell Key.Enter branch must call onChanged(");
+        Assert.True(onEnterInvokeIdx > 0, "CreateEditableCell Key.Enter branch must call onEnter?.Invoke()");
+        Assert.True(onChangedEnterIdx < onEnterInvokeIdx,
+            "CreateEditableCell Key.Enter branch must call onChanged( strictly BEFORE onEnter?.Invoke()");
+    }
+
+    [Fact]
+    public void S52_UiParity_BindPlcNoDuplicateRebuild_AndMonitor10Hz()
+    {
+        string root = FindSolutionRoot();
+
+        string plcViewPath = Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs");
+        string mainViewPath = Path.Combine(root, "WiringSim.Avalonia", "Views", "MainView.axaml.cs");
+        string mainWinPath = Path.Combine(root, "WiringSim", "UI", "MainWindow.xaml.cs");
+        string graphCanvasPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.GraphCanvas.cs");
+        string tablesPath = Path.Combine(root, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.Tables.cs");
+
+        string plcViewRaw = File.ReadAllText(plcViewPath);
+        string tablesRaw = File.ReadAllText(tablesPath);
+
+        string plcViewStripped = StripCommentsAndStrings(plcViewRaw);
+        string mainViewStripped = StripCommentsAndStrings(File.ReadAllText(mainViewPath));
+        string mainWinStripped = StripCommentsAndStrings(File.ReadAllText(mainWinPath));
+        string graphCanvasStripped = StripCommentsAndStrings(File.ReadAllText(graphCanvasPath));
+        string tablesStripped = StripCommentsAndStrings(tablesRaw);
+
+        // 1. F7 (BH-10): BindPlc chỉ dựng Ladder đúng 1 lần qua ShowTab(0), không gọi trùng RebuildNetworksUi()
+        //    và không eager-build tab ẩn Tags / DataBlocks (chỉ đánh dấu dirty cho lazy-build).
+        string bindPlcBody = ExtractMethodBody(plcViewStripped, "public void BindPlc(");
+        Assert.Contains("ShowTab(0)", bindPlcBody);
+        Assert.Equal(0, CountOccurrences(bindPlcBody, "RebuildNetworksUi()"));
+        Assert.Equal(0, CountOccurrences(bindPlcBody, "RebuildTagsUi()"));
+        Assert.Equal(0, CountOccurrences(bindPlcBody, "RebuildDataBlocksUi()"));
+        Assert.Contains("_tagsTabDirty = true", bindPlcBody);
+        Assert.Contains("_dataBlocksTabDirty = true", bindPlcBody);
+
+        // ShowTab(int index): tab ẩn Tags (1) và DataBlocks (3) chỉ dựng khi cờ dirty = true
+        string showTabBody = ExtractMethodBody(plcViewStripped, "private void ShowTab(");
+        Assert.Contains("RebuildNetworksUi()", showTabBody);
+        Assert.Contains("_tagsTabDirty", showTabBody);
+        Assert.Contains("RebuildTagsUi()", showTabBody);
+        Assert.Contains("_dataBlocksTabDirty", showTabBody);
+        Assert.Contains("RebuildDataBlocksUi()", showTabBody);
+
+        // Chip tiếp điểm đang active trên Avalonia: kiểm diff _editingGraphNode.Kind == cKind trước PushUndoSnapshot / RebuildNetworksUi
+        string openNodeEditorBody = ExtractMethodBody(plcViewStripped, "private void OpenGraphNodeEditor(");
+        int switchContactIdx = openNodeEditorBody.IndexOf("SwitchContactKind(", StringComparison.Ordinal);
+        Assert.True(switchContactIdx > 0, "OpenGraphNodeEditor must call SwitchContactKind");
+        int chipClickStart = openNodeEditorBody.LastIndexOf("chip.Click", switchContactIdx, StringComparison.Ordinal);
+        Assert.True(chipClickStart >= 0, "OpenGraphNodeEditor must wire chip.Click");
+        string chipClickBeforeSwitch = openNodeEditorBody[chipClickStart..switchContactIdx];
+        Assert.True(
+            chipClickBeforeSwitch.Contains("_editingGraphNode.Kind == cKind", StringComparison.Ordinal) ||
+            chipClickBeforeSwitch.Contains("cKind == _editingGraphNode.Kind", StringComparison.Ordinal),
+            "Active contact chip must short-circuit when cKind == _editingGraphNode.Kind before PushUndoSnapshot/RebuildNetworksUi");
+
+        // 2. F7 Parity 10 Hz: cả WPF MainWindow.xaml.cs và Avalonia MainView.axaml.cs đều chia tần số /2 cho PLC monitor
+        Assert.Contains("_plcMonitorTickDivider % 2 == 0", mainWinStripped);
+        Assert.Contains("RefreshOnlineMonitoring()", mainWinStripped);
+
+        string mainViewTickBody = ExtractMethodBody(mainViewStripped, "private void OnSimulationTickCompleted()");
+        Assert.Contains("_plcMonitorTickDivider % 2 == 0", mainViewTickBody);
+        Assert.Contains("PlcLadderOverlayView.RefreshLiveState()", mainViewTickBody);
+
+        // 3. F4/F5 WPF: overlay tại chỗ không rebuild, JumpToDiagnostic không gọi SelectAndScrollNode,
+        //    RefreshTagLiveValuesInPlace không cấp phát khóa chuỗi và không gọi GetSystemAndClockTags
+        string openSwitcherBody = ExtractMethodBody(graphCanvasStripped, "private void OpenInPlaceContactSwitcher(");
+        Assert.Contains("new Popup", openSwitcherBody);
+        Assert.Contains("Key.Escape", openSwitcherBody);
+        int switcherMutationIdx = openSwitcherBody.IndexOf("SwitchContactKind(", StringComparison.Ordinal);
+        Assert.True(switcherMutationIdx > 0, "OpenInPlaceContactSwitcher popup must support SwitchContactKind on change");
+        Assert.Equal(0, CountOccurrences(openSwitcherBody[..switcherMutationIdx], "RenderNetworks()"));
+        Assert.Contains("node.Kind == captured", openSwitcherBody[..switcherMutationIdx]);
+
+        string closeBranchBody = ExtractMethodBody(graphCanvasStripped, "private void CloseParallelBranchGraph()");
+        Assert.Equal(0, CountOccurrences(closeBranchBody, "RenderNetworks()"));
+        Assert.Contains("SetClosingBranchSourceInPlace(", closeBranchBody);
+
+        Assert.Contains("DragCloseHitRadiusPx", graphCanvasStripped);
+        Assert.Equal(6, CountOccurrences(graphCanvasStripped, "IsDoubleClickEvent("));
+
+        string jumpDiagBody = ExtractMethodBody(tablesStripped, "private void JumpToDiagnostic(");
+        Assert.Equal(0, CountOccurrences(jumpDiagBody, "SelectAndScrollNode()"));
+        Assert.Contains("NavigateToGraphDiagnosticTarget(", jumpDiagBody);
+
+        string refreshTagLiveStripped = ExtractMethodBody(tablesStripped, "private void RefreshTagLiveValuesInPlace()");
+        Assert.Equal(0, CountOccurrences(refreshTagLiveStripped, "GetSystemAndClockTags()"));
+        string refreshTagLiveRaw = ExtractMethodBody(tablesRaw, "private void RefreshTagLiveValuesInPlace()");
+        Assert.DoesNotContain("$\"tag:", refreshTagLiveRaw);
+        Assert.DoesNotContain("$\"sys:", refreshTagLiveRaw);
     }
 
     [Fact]
