@@ -2,11 +2,11 @@
 
 > **Canary UTF-8:** `» ← %DB`
 
-- **Phiên bản đặc tả (Spec Version):** `v1.3`
-- **Trạng thái (Status):** `APPROVED` *(G4 ký gốc 2026-12-18, ký lại v1.2 & v1.3 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; B2-cleanup mở rộng GraphCanvas.cs 2 dòng .Clear(); B5 mở rộng WiringCanvasControl.cs giới hạn comment-only đóng DEV-12; giữ N1–N4 và ánh xạ test N2)*
+- **Phiên bản đặc tả (Spec Version):** `v1.4`
+- **Trạng thái (Status):** `APPROVED` *(G4 ký gốc 2026-12-18, ký lại v1.2, v1.3 & v1.4 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; mở batch vá P0 `G5-fix` thêm `BH-11`/`REQ-08`/`S59`, mốc dự phóng `151/151`; giữ N1–N4 và cập nhật ánh xạ test N2)*
 - **Ưu tiên (Priority):** `P1`
 - **Mốc nền hiện hành:** `4e9e2f3` (`main...origin/main`) · `141/141` Unit Tests Passed (`87 + 35 + 16 + 3`) · `0 Error / 0 C# Warning` (`2` cảnh báo đóng gói Android `XA0141` đã biết) · `S30 = S49 TotalAlloc = 0 B`
-- **Mốc nền dự phóng sau FEAT-004:** **`150/150`** Unit Tests Passed (`141 + 9` `[Fact]` từ `S50..S58`)
+- **Mốc nền dự phóng sau FEAT-004:** **`151/151`** Unit Tests Passed (`141 + 10` `[Fact]` từ `S50..S59`)
 - **Phạm vi nền tảng:** `WiringSim.Core` (**0** sửa tệp `.cs` lõi), `WiringSim` (WPF), `WiringSim.Avalonia` (Cross-Platform/Mobile), `WiringSim.Tests` (xUnit). **`0` tệp `WiringSim.Android` bị sửa** *(bảo toàn tiền lệ `FEAT-002/003`)*.
 - **Tham chiếu bắt buộc:**
   - `specs/TEMPLATE_FEATURE_SPEC.md` (`v1.1`, 10 mục)
@@ -64,6 +64,7 @@
 | **BH-08** | Mạch đứng yên ở chế độ Simulation (Avalonia) | RAF ngừng re-schedule khi `needsRedraw == false`; tái dùng delegate, không cấp phát closure per-frame | Đánh thức lại RAF qua `NotifySimulationTickCompleted` / `UserInteracted` / đổi chế độ |
 | **BH-09** | Vẽ lưới chấm ở zoom `1.0`, `1920×1080` (Avalonia) | `1` draw call qua tile brush / cached geometry; ngưỡng ẩn `0.42`, minor `12 px` khớp WPF | `_hitZones` chỉ lưu thiết bị trong viewport + `100 px` đệm (`DEV-12`) |
 | **BH-10** | Mở editor PLC (Avalonia `BindPlc`) | Đúng `1` lần `RebuildNetworksUi()` + lazy tab ẩn; PLC monitor `10 Hz` (divider `/2`) parity WPF | Bấm chip tiếp điểm đang active (`:2842`) không push undo |
+| **BH-11** | Lần đầu chạm kiểu `PlcLadderEditorControl` (mở PLC Ladder / kéo PLC ra bàn vẽ) | Không crash `.cctor()`; mọi brush tĩnh khởi tạo an toàn bất kể thứ tự tệp `partial` | `EditorBrushCache` lazy-init (`??=`), chỉ gọi từ UI thread STA của WPF |
 
 ---
 
@@ -86,7 +87,7 @@
 
 ### 4.3. Danh sách tệp được phép sửa / tạo mới (`File Allowlist` — `21` đường dẫn duy nhất, **`0` tệp Android**, **`0` tệp `.cs` Core**)
 
-> **Thứ tự thực thi:** **`B1 → B3 → B4 → B2 → B2-cleanup → B5`** *(mỗi batch build + test xanh và kiểm toán độc lập trước khi sang batch kế tiếp).*
+> **Thứ tự thực thi:** **`B1 → B3 → B4 → B2 → B2-cleanup → B5 → G5-fix`** *(mỗi batch build + test xanh, kiểm toán độc lập và chạy `G5-smoke-lite` trước khi sang batch kế tiếp).*
 
 | Batch | Tệp | Tầng | Mới/Sửa | Lý do |
 |---|---|---|---|---|
@@ -113,17 +114,18 @@
 | **B2-cleanup** (`F4`) | `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` | Tầng 2 — WPF | Sửa (giới hạn 2 dòng) | Gỡ đúng 2 lời gọi `.Clear()` của `_nodeSelectionBorders` (`L506`) / `_emptySlotBorders` (`L508`) trong `RenderNetworksGraph()` khi xóa 2 dict Legacy theo §4.2. |
 | **B5** (`P5/P9`) | `WiringSim.Avalonia/Controls/AvaloniaWiringCanvas.cs` | Tầng 3 — Avalonia | Sửa | **P5:** dừng re-schedule RAF khi mạch tĩnh (`:359-366`), đánh thức từ `NotifySimulationTickCompleted` (`:325-338`), tái dùng delegate (`:351`). **P9:** tile brush `1` draw call cho `DrawGrid` (`:1069-1099`) + đồng bộ ngưỡng `0.42` / `12 px`. |
 | **B5** (`P5/P9`) | `WiringSim/UI/Controls/WiringCanvasControl.cs` | Tầng 2 — WPF | Sửa (CHỈ comment) | Ghi chú `DEV-12` (`_hitZones` viewport +100px đệm) tại `OnRender`; **KHÔNG** đổi logic (`WPF_COMMENT_ONLY_GATE`: mọi `+` là comment `//`/`///`, `0` dòng `-`). |
-| **Tests** | `WiringSim.Tests/UiStabilizationTests.cs` | Kiểm thử — xUnit | Mới | Bộ test hồi quy, parity tĩnh & hiệu năng **`S50..S58`** (`9` `[Fact]`). |
+| **G5-fix** (`P0`) | `WiringSim/UI/Controls/PlcLadderEditorControl.Tables.cs` | Tầng 2 — WPF | Sửa | Lazy-init `EditorBrushCache` (`??=`) + comment STA để miễn nhiễm thứ tự `.cctor()` giữa các tệp `partial` (crash P0 phát hiện tại G5 Smoke). |
+| **Tests** | `WiringSim.Tests/UiStabilizationTests.cs` | Kiểm thử — xUnit | Mới | Bộ test hồi quy, parity tĩnh & hiệu năng **`S50..S59`** (`10` `[Fact]`). |
 | **SDD** | `specs/FEAT-004-UI-Performance-Stabilization.md` | Tài liệu SDD | Sửa | Đặc tả này. |
-| **SDD** | `specs/00_PROJECT_INVARIANTS.md` | Tài liệu SDD | Sửa *(sau merge)* | Ratchet mốc nền **`141 → 150/150`**. |
+| **SDD** | `specs/00_PROJECT_INVARIANTS.md` | Tài liệu SDD | Sửa *(sau merge)* | Ratchet mốc nền **`141 → 151/151`**. |
 
 *(Ghi nhận: `WiringSim.Core/Models/Serialization/CircuitSerializer.cs` đã **LOẠI** khỏi Allowlist `v1.1` theo `G2.4` và `[VERIFY-15](a)`.)*
 
 ---
 
-## 5. Ma trận kiểm thử bắt buộc (`S50..S58` — `9` `[Fact]`, dự phóng `150/150`)
+## 5. Ma trận kiểm thử bắt buộc (`S50..S59` — `10` `[Fact]`, dự phóng `151/151`)
 
-> **Quy tắc đếm chuẩn (`00_PROJECT_INVARIANTS.md:70`):** `141 + 9 = 150/150 Passed` (`0 Failed`, `0 Skipped`).
+> **Quy tắc đếm chuẩn (`00_PROJECT_INVARIANTS.md:70`):** `141 + 10 = 151/151 Passed` (`0 Failed`, `0 Skipped`).
 
 | Mã | Tên `[Fact]` dự kiến | Mục phủ | Tiêu chí kiểm chứng |
 |---|---|---|---|
@@ -136,6 +138,7 @@
 | **S56** | `S56_ComponentRenderer_NoFlushAllCache_AndZeroAllocStaticHit` | `P4` | Kiểm tra nhánh tĩnh/cache-hit của `ComponentRenderer` không kích hoạt flush-all và không nối chuỗi `"#55" + colorHex[1..]` mỗi frame trong `DrawAuxPairColumn`. |
 | **S57** | `S57_FormattedTextCache_LruEviction_PreservesHotLabels` | `P4` | Xác nhận `FormattedTextCache` dùng LRU/clock eviction (`1024` entries nóng) + hỗ trợ `cacheable = false` cho giá trị động, không gọi `.Clear()` toàn bộ khi vượt ngưỡng. |
 | **S58** | `S58_AvaloniaAnimationLoop_StopsWhenIdle_AndReusesDelegate` | `P5` | Đọc tĩnh xác nhận `AvaloniaWiringCanvas.OnAnimationFrame` ngừng `ScheduleNextAnimationFrame()` khi `needsRedraw == false` và không cấp phát lambda closure `_ => OnAnimationFrame(gen)` mỗi frame. |
+| **S59** | `S59_PlcEditorStaticInitOrder_BrushCacheLazyInit` | `BH-11` (`P0`) | Đọc tĩnh xác nhận `EditorBrushCache` khai báo nullable không initializer, `CreateBrush` dùng `EditorBrushCache ??= new(` trước mọi truy cập, khóa counts brush tĩnh (`GraphCanvas=13`, `Tables=2`) và có comment giả định STA. |
 
 ---
 
@@ -150,7 +153,7 @@
 | **`[VERIFY-18]`** | Giữ `TopLevel.RequestAnimationFrame`, **ngừng re-schedule khi mạch tĩnh** + tái dùng delegate | Chặn vòng RAF nền 60–120 Hz & closure GC Gen0; không phụ thuộc `IRenderTimer`. | Đánh thức qua `NotifySimulationTickCompleted` / `UserInteracted` / đổi chế độ. |
 | **`[VERIFY-19]`** | **Không phá tiền lệ `0` tệp Android** (`FEAT-002/003`) | `MainActivity.cs` đã có `Egl/Vulkan/Software`, `PreferredRefreshRate`, `SetFrameRate` API 30+. | Đánh dấu `P6` đạt cấu hình nền; không thêm `ISurfaceHolderCallback`. |
 | **`[VERIFY-20]`** | **Phương án `(a)`:** Chấp nhận `_hitZones` theo viewport (`+100 px`); `DrawGrid` tile brush `1` draw call | Giảm đột biến ~`5.184` draw call xuống `1` draw call mà không động hit-test. | Đồng bộ ngưỡng ẩn lưới `0.42` / minor `12 px` với WPF. |
-| **`[VERIFY-21]`** | **`S50..S58` (`9` `[Fact]`, `150/150`)** · Thứ tự **`B1 → B3 → B4 → B2 → B2-cleanup → B5`** | Bám chuẩn ratchet `00_PROJECT_INVARIANTS.md:70`; tách test headless vs đo thiết bị thật. | Giữ `S30 = S49 = 0 B`, `0 Error / 0 C# Warning`, không sửa `AdvanceForScan` hay 4 khóa `Str.Plc.*`. |
+| **`[VERIFY-21]`** | **`S50..S59` (`10` `[Fact]`, `151/151`)** · Thứ tự **`B1 → B3 → B4 → B2 → B2-cleanup → B5 → G5-fix`** | Bám chuẩn ratchet `00_PROJECT_INVARIANTS.md:70`; tách test headless vs đo thiết bị thật + `G5-smoke-lite`. | Giữ `S30 = S49 = 0 B`, `0 Error / 0 C# Warning`, không sửa `AdvanceForScan` hay 4 khóa `Str.Plc.*`. |
 
 ---
 
@@ -165,6 +168,7 @@
 | **REQ-05** | `P1/P2` tối ưu `AnalyzeWireTopology` & parity `crossSin`/`NetRoot` | `BH-05` | `S54` |
 | **REQ-06** | `P3/P4` zero-alloc renderer, bỏ 8 `RotateTransform` & LRU `FormattedTextCache` | `BH-06`, `BH-07` | `S55`, `S56`, `S57` |
 | **REQ-07** | `P5` dừng RAF khi mạch tĩnh & tái dùng delegate | `BH-08` | `S58` |
+| **REQ-08** | An toàn thứ tự khởi tạo `static` tầng UI (chống crash `.cctor()` trên `partial class`) | `BH-11` | `S59` |
 
 ---
 
@@ -211,6 +215,7 @@
 - [x] **G2** — Kiểm chứng mã nguồn, `Single-Active-FEAT` & Allowlist (`2026-12-18`, `FEAT004_G2_G3_Report.md`: loại `CircuitSerializer.cs`, bỏ `MainWindow.xaml.cs` khỏi `B1`, xác nhận `DEV-11`).
 - [x] **G3** — Kiểm chứng hồi quy & va chạm tên (`2026-12-18`: `0 Error / 0 C# Warning`, `141/141 Passed`, `0` va chạm `S50..S58`).
 - [x] **G4** — Chủ dự án (Đặng Đình Nam) ký `APPROVED`, khóa cứng Allowlist §4.3 → **chỉ sau bước này mới sửa `.cs`/`.xaml`/`.axaml`**.
+- [ ] **G5** — Smoke thiết bị thật trên PC WPF (Lenovo LOQ 15APH8) & Android (Xiaomi 17), chạy lại trọn bộ 7 mục **SAU `G5-fix`** (kèm `G5-smoke-lite` xác nhận 0 crash khởi tạo/runtime trước khi ratchet `v1.5`).
 
 ### 10.3. Changelog
 
@@ -218,6 +223,7 @@
 - **`v1.1` (`2026-12-18`):** Dựng lại đúng khung 10 mục `specs/TEMPLATE_FEATURE_SPEC.md v1.1`; bổ sung `BH-01..BH-10`, API Contracts `§4.1/§4.2`, Ma trận truy vết `REQ → BH → S`, Ngân sách hiệu năng `§8`, Sổ lệch chuẩn `DEV-12..DEV-14` (kế thừa `DEV-01..DEV-11`); cập nhật 6 tọa độ `G2` + neo `[VERIFY-18]`; **loại `CircuitSerializer.cs`**, bỏ `MainWindow.xaml.cs` khỏi `B1` (giữ ở `B3`), chốt `21` đường dẫn duy nhất / `0` tệp Android; tích `[x] G1, G2, G3`.
 - **`v1.2` (`2026-12-22`):** Mở rộng Allowlist `B2-cleanup` trong `§4.3` thêm `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` (giới hạn đúng 2 dòng xóa `.Clear()` tại `L506` và `L508` của `_nodeSelectionBorders`/`_emptySlotBorders` trong `RenderNetworksGraph()`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên tên `S51`, `BH-03`/`BH-04`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
 - **`v1.3` (`2026-12-22`):** Mở rộng Allowlist `B5` trong `§4.3` thêm `WiringSim/UI/Controls/WiringCanvasControl.cs` giới hạn **comment-only** để đóng `DEV-12` tại cả 2 canvas (`WPF_COMMENT_ONLY_GATE`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên `S53`/`S58`, `BH-08`/`BH-09`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
+- **`v1.4` (`2026-12-22`):** Mở batch vá P0 **`G5-fix`** (Allowlist 2 tệp đã có sẵn: `PlcLadderEditorControl.Tables.cs`, `UiStabilizationTests.cs`) sau crash `.cctor()` (`NullReferenceException` tại `CreateBrush`) phát hiện ở G5 Smoke; thêm `BH-11` / `REQ-08` / `S59` (`S59_PlcEditorStaticInitOrder_BrushCacheLazyInit`); nâng mốc dự phóng `150 → 151/151` (`10` `[Fact]`); bổ sung cổng `[ ] G5` và quy tắc `G5-smoke-lite`; giữ nguyên `21` đường dẫn duy nhất (`0` tệp Android) và mọi khóa bất biến; Chủ dự án ký lại G4.
 
 ---
 
@@ -234,6 +240,7 @@
   - `B2`: `+S52` → `147/147`
   - `B2-cleanup`: `+S51` → `148/148` *(kiểm cả overlay tại chỗ `B2` lẫn dọn Legacy)*
   - `B5`: `+S53, S58` → `150/150`
+  - `G5-fix`: `+S59` → `151/151` *(vá P0 `.cctor()` lazy-init `EditorBrushCache` + quét tổng quát static-init)*
 - **`N3` (Sổ lệch chuẩn):** Giữ nguyên `DEV-12` (`_hitZones` viewport + 100 px), `DEV-13` (`SavedAt` epoch trong undo snapshot), `DEV-14` (`S50..S58` kiểm thử tĩnh/logic headless `net8.0`); không thêm `DEV-15`. Các sửa parity (`crossSin < 0.34` + `NetRoot`, đồng bộ ngưỡng lưới `0.40 → 0.42` / `14 → 12 px`) theo dõi qua `BH-05`/`BH-09` và `S54`/`S53`.
 - **`N4` (ràng buộc `FormatText` ở `B4` — tránh `CS0121`):** Giữ nguyên overload 5 tham số hiện có trên cả WPF (`WiringSim/UI/Controls/ComponentRenderer.cs:562`) và Avalonia (`WiringSim.Avalonia/Controls/ComponentRenderer.cs:540`), đồng thời thêm đối xứng overload 6 tham số **`bool cacheable` (không đặt giá trị mặc định)** để tránh lỗi biên dịch `CS0121` tại mọi điểm gọi 5 tham số.
 
@@ -245,4 +252,9 @@
 ### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.3` (`2026-12-22`)
 
 > **Tuyên bố ký chốt:** "Tôi ký chốt spec `specs/FEAT-004-UI-Performance-Stabilization.md` v1.3 (G4 lại) ngày 2026-12-22: mở rộng Allowlist `B5` thêm `WiringSim/UI/Controls/WiringCanvasControl.cs` giới hạn comment-only đóng `DEV-12`; giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android, tên `S53`/`S58`, `BH-08`/`BH-09` và mọi khóa bất biến."
+> — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
+
+### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.4` (`2026-12-22`)
+
+> **Tuyên bố ký chốt:** "Tôi ký chốt spec `specs/FEAT-004-UI-Performance-Stabilization.md` v1.4 (G4 lại) ngày 2026-12-22: mở batch vá P0 `G5-fix` (2 tệp đã có trong Allowlist §4.3), thêm `BH-11` / `REQ-08` / `S59` (`S59_PlcEditorStaticInitOrder_BrushCacheLazyInit`), nâng mốc dự phóng `150 → 151/151` (`10` `[Fact]`); giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android và mọi khóa bất biến."
 > — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
