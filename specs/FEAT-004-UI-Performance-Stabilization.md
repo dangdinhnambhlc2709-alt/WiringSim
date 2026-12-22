@@ -2,8 +2,8 @@
 
 > **Canary UTF-8:** `» ← %DB`
 
-- **Phiên bản đặc tả (Spec Version):** `v1.2`
-- **Trạng thái (Status):** `APPROVED` *(G4 ký gốc 2026-12-18, ký lại v1.2 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; mở rộng Allowlist B2-cleanup thêm GraphCanvas.cs giới hạn đúng 2 dòng .Clear() cho 2 dict Legacy; giữ N1–N4 và ánh xạ test N2)*
+- **Phiên bản đặc tả (Spec Version):** `v1.3`
+- **Trạng thái (Status):** `APPROVED` *(G4 ký gốc 2026-12-18, ký lại v1.2 & v1.3 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; B2-cleanup mở rộng GraphCanvas.cs 2 dòng .Clear(); B5 mở rộng WiringCanvasControl.cs giới hạn comment-only đóng DEV-12; giữ N1–N4 và ánh xạ test N2)*
 - **Ưu tiên (Priority):** `P1`
 - **Mốc nền hiện hành:** `4e9e2f3` (`main...origin/main`) · `141/141` Unit Tests Passed (`87 + 35 + 16 + 3`) · `0 Error / 0 C# Warning` (`2` cảnh báo đóng gói Android `XA0141` đã biết) · `S30 = S49 TotalAlloc = 0 B`
 - **Mốc nền dự phóng sau FEAT-004:** **`150/150`** Unit Tests Passed (`141 + 9` `[Fact]` từ `S50..S58`)
@@ -112,6 +112,7 @@
 | **B2-cleanup** (`F4`) | `WiringSim/UI/Controls/PlcLadderEditorControl.xaml.cs` | Tầng 2 — WPF | Sửa | Xóa khối Legacy chết (`RenderNetworksLegacy`, `BuildElementVisual`, `NavigateHorizontal`, `NavigateVertical`, `UpdateSelectionVisualsInPlace`, `SelectAndScrollNode`, `_nodeSelectionBorders`, `_emptySlotBorders`, 3 điểm chết `IsDoubleClickEvent`). |
 | **B2-cleanup** (`F4`) | `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` | Tầng 2 — WPF | Sửa (giới hạn 2 dòng) | Gỡ đúng 2 lời gọi `.Clear()` của `_nodeSelectionBorders` (`L506`) / `_emptySlotBorders` (`L508`) trong `RenderNetworksGraph()` khi xóa 2 dict Legacy theo §4.2. |
 | **B5** (`P5/P9`) | `WiringSim.Avalonia/Controls/AvaloniaWiringCanvas.cs` | Tầng 3 — Avalonia | Sửa | **P5:** dừng re-schedule RAF khi mạch tĩnh (`:359-366`), đánh thức từ `NotifySimulationTickCompleted` (`:325-338`), tái dùng delegate (`:351`). **P9:** tile brush `1` draw call cho `DrawGrid` (`:1069-1099`) + đồng bộ ngưỡng `0.42` / `12 px`. |
+| **B5** (`P5/P9`) | `WiringSim/UI/Controls/WiringCanvasControl.cs` | Tầng 2 — WPF | Sửa (CHỈ comment) | Ghi chú `DEV-12` (`_hitZones` viewport +100px đệm) tại `OnRender`; **KHÔNG** đổi logic (`WPF_COMMENT_ONLY_GATE`: mọi `+` là comment `//`/`///`, `0` dòng `-`). |
 | **Tests** | `WiringSim.Tests/UiStabilizationTests.cs` | Kiểm thử — xUnit | Mới | Bộ test hồi quy, parity tĩnh & hiệu năng **`S50..S58`** (`9` `[Fact]`). |
 | **SDD** | `specs/FEAT-004-UI-Performance-Stabilization.md` | Tài liệu SDD | Sửa | Đặc tả này. |
 | **SDD** | `specs/00_PROJECT_INVARIANTS.md` | Tài liệu SDD | Sửa *(sau merge)* | Ratchet mốc nền **`141 → 150/150`**. |
@@ -216,6 +217,7 @@
 - **`v1.0` (`2026-12-18`):** Khởi tạo từ `FEAT004_Survey_Step0_v2.md`; G1 chốt `[VERIFY-14..21]`.
 - **`v1.1` (`2026-12-18`):** Dựng lại đúng khung 10 mục `specs/TEMPLATE_FEATURE_SPEC.md v1.1`; bổ sung `BH-01..BH-10`, API Contracts `§4.1/§4.2`, Ma trận truy vết `REQ → BH → S`, Ngân sách hiệu năng `§8`, Sổ lệch chuẩn `DEV-12..DEV-14` (kế thừa `DEV-01..DEV-11`); cập nhật 6 tọa độ `G2` + neo `[VERIFY-18]`; **loại `CircuitSerializer.cs`**, bỏ `MainWindow.xaml.cs` khỏi `B1` (giữ ở `B3`), chốt `21` đường dẫn duy nhất / `0` tệp Android; tích `[x] G1, G2, G3`.
 - **`v1.2` (`2026-12-22`):** Mở rộng Allowlist `B2-cleanup` trong `§4.3` thêm `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` (giới hạn đúng 2 dòng xóa `.Clear()` tại `L506` và `L508` của `_nodeSelectionBorders`/`_emptySlotBorders` trong `RenderNetworksGraph()`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên tên `S51`, `BH-03`/`BH-04`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
+- **`v1.3` (`2026-12-22`):** Mở rộng Allowlist `B5` trong `§4.3` thêm `WiringSim/UI/Controls/WiringCanvasControl.cs` giới hạn **comment-only** để đóng `DEV-12` tại cả 2 canvas (`WPF_COMMENT_ONLY_GATE`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên `S53`/`S58`, `BH-08`/`BH-09`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
 
 ---
 
@@ -238,4 +240,9 @@
 ### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.2` (`2026-12-22`)
 
 > **Tuyên bố ký chốt:** "Tôi ký chốt spec `specs/FEAT-004-UI-Performance-Stabilization.md` v1.2 (G4 lại) ngày 2026-12-22: mở rộng Allowlist `B2-cleanup` thêm `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` giới hạn đúng 2 dòng `.Clear()` cho `_nodeSelectionBorders`/`_emptySlotBorders`; giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android, tên `S51`, `BH-03`/`BH-04` và mọi khóa bất biến."
+> — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
+
+### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.3` (`2026-12-22`)
+
+> **Tuyên bố ký chốt:** "Tôi ký chốt spec `specs/FEAT-004-UI-Performance-Stabilization.md` v1.3 (G4 lại) ngày 2026-12-22: mở rộng Allowlist `B5` thêm `WiringSim/UI/Controls/WiringCanvasControl.cs` giới hạn comment-only đóng `DEV-12`; giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android, tên `S53`/`S58`, `BH-08`/`BH-09` và mọi khóa bất biến."
 > — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
