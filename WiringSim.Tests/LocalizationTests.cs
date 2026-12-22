@@ -9,7 +9,7 @@ namespace WiringSim.Tests;
 
 /// <summary>
 /// Bộ kiểm thử hồi quy i18n cho FEAT-005 (English-First, Persistence hợp nhất, CultureInfo.InvariantCulture).
-/// Batch I2: S61, S62, S65 (154/154); Batch I2b: +S66 (155/155); Batch I3: +S60, S64 (157/157).
+/// Batch I2: S61, S62, S65 (154/154); Batch I2b: +S66 (155/155); Batch I3: +S60, S64 (157/157); Batch I4: +S63 (158/158).
 /// </summary>
 public sealed class LocalizationTests
 {
@@ -470,6 +470,60 @@ public sealed class LocalizationTests
         finally
         {
             Thread.CurrentThread.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public void S63_I18n_InvariantKeysLocked_ByKeyValue_NotLineNumbers()
+    {
+        string root = FindRepoRoot();
+        string enPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.en.json");
+        string viPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.vi.json");
+        string invariantsPath = Path.Combine(root, "specs", "00_PROJECT_INVARIANTS.md");
+
+        // 1. Parse JSON theo tên khóa (độc lập vị trí dòng và tổng số dòng > 1007)
+        Assert.True(File.ReadAllLines(enPath, Encoding.UTF8).Length > 1007);
+        Assert.True(File.ReadAllLines(viPath, Encoding.UTF8).Length > 1007);
+
+        using JsonDocument enDoc = JsonDocument.Parse(File.ReadAllBytes(enPath));
+        using JsonDocument viDoc = JsonDocument.Parse(File.ReadAllBytes(viPath));
+
+        (string Key, string ExpectedVi, string ExpectedEn)[] invariantKeys =
+        [
+            ("Str.Plc.OpenBranch", "Mở nhánh »", "Open Branch »"),
+            ("Str.Plc.CloseBranch", "Đóng nhánh", "Close Branch"),
+            ("Str.Plc.ErrOpenBranchNoOutput",
+                "Network {0}: Nhánh hở — thiếu cuộn hút đầu ra hoặc khối hàm thực thi ở cuối nhánh!",
+                "Network {0}: Open branch — missing output coil or execution block at branch end!"),
+            ("Str.Plc.ErrEmptyParallel",
+                "Network {0}: Nhánh rẽ song song đang bị để trống!",
+                "Network {0}: Parallel branch contains an empty rung!")
+        ];
+
+        foreach (var (key, expectedVi, expectedEn) in invariantKeys)
+        {
+            Assert.True(viDoc.RootElement.TryGetProperty(key, out JsonElement viEl), $"Missing {key} in Strings.vi.json");
+            Assert.True(enDoc.RootElement.TryGetProperty(key, out JsonElement enEl), $"Missing {key} in Strings.en.json");
+            Assert.Equal(expectedVi, viEl.GetString());
+            Assert.Equal(expectedEn, enEl.GetString());
+        }
+
+        // 2. Xác minh 00_PROJECT_INVARIANTS.md >= v1.6 và điều khoản hiệu lực không còn khóa cứng theo số dòng
+        string invariantsText = File.ReadAllText(invariantsPath, Encoding.UTF8);
+        Match verMatch = Regex.Match(invariantsText, @"Phiên bản \(Version\):\*\*\s*`v(\d+)\.(\d+)`");
+        Assert.True(verMatch.Success, "Could not parse version header in specs/00_PROJECT_INVARIANTS.md.");
+        int major = int.Parse(verMatch.Groups[1].Value, CultureInfo.InvariantCulture);
+        int minor = int.Parse(verMatch.Groups[2].Value, CultureInfo.InvariantCulture);
+        Assert.True(major > 1 || (major == 1 && minor >= 6), $"Expected 00_PROJECT_INVARIANTS.md >= v1.6, found v{major}.{minor}.");
+
+        int changelogIdx = invariantsText.IndexOf("### Changelog", StringComparison.Ordinal);
+        Assert.True(changelogIdx > 0, "Expected Changelog heading in specs/00_PROJECT_INVARIANTS.md.");
+        string activeNormativeText = invariantsText[..changelogIdx];
+
+        Assert.Contains("KEY/VALUE", activeNormativeText, StringComparison.Ordinal);
+        foreach (string forbiddenLineLock in new[] { ":475", ":476", ":506", ":507", "1007" })
+        {
+            Assert.DoesNotContain(forbiddenLineLock, activeNormativeText, StringComparison.Ordinal);
         }
     }
 }
