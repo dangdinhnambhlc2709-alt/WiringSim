@@ -9,7 +9,7 @@ namespace WiringSim.Tests;
 
 /// <summary>
 /// Bộ kiểm thử hồi quy i18n cho FEAT-005 (English-First, Persistence hợp nhất, CultureInfo.InvariantCulture).
-/// Batch I2: S61, S62, S65 (154/154); Batch I2b: +S66 (155/155).
+/// Batch I2: S61, S62, S65 (154/154); Batch I2b: +S66 (155/155); Batch I3: +S60, S64 (157/157).
 /// </summary>
 public sealed class LocalizationTests
 {
@@ -24,6 +24,164 @@ public sealed class LocalizationTests
         }
 
         throw new DirectoryNotFoundException("Could not locate WiringSim.sln from test base directory.");
+    }
+
+    private static (Dictionary<string, string> Map, List<string> Duplicates, List<string> EmptyValues, bool HasBom)
+        ReadLocalizationJsonStrict(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        bool hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        ReadOnlySpan<byte> span = hasBom ? bytes.AsSpan(3) : bytes.AsSpan();
+
+        var options = new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Disallow,
+            AllowTrailingCommas = false
+        };
+
+        var reader = new Utf8JsonReader(span, options);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var duplicates = new List<string>();
+        var emptyValues = new List<string>();
+
+        int depth = 0;
+        string? currentKey = null;
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    depth++;
+                    break;
+                case JsonTokenType.EndObject:
+                    depth--;
+                    break;
+                case JsonTokenType.PropertyName when depth == 1:
+                    currentKey = reader.GetString();
+                    break;
+                case JsonTokenType.String when depth == 1 && currentKey is not null:
+                    string val = reader.GetString() ?? string.Empty;
+                    if (!map.TryAdd(currentKey, val))
+                        duplicates.Add(currentKey);
+                    if (string.IsNullOrWhiteSpace(val))
+                        emptyValues.Add(currentKey);
+                    currentKey = null;
+                    break;
+            }
+        }
+
+        return (map, duplicates, emptyValues, hasBom);
+    }
+
+    [Fact]
+    public void S60_I18n_KeyParity_EnVi_Placeholders_AndUtf8NoBom()
+    {
+        string root = FindRepoRoot();
+        string enPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.en.json");
+        string viPath = Path.Combine(root, "WiringSim.Core", "Resources", "Strings.vi.json");
+
+        var en = ReadLocalizationJsonStrict(enPath);
+        var vi = ReadLocalizationJsonStrict(viPath);
+
+        Assert.False(en.HasBom);
+        Assert.False(vi.HasBom);
+        Assert.Empty(en.Duplicates);
+        Assert.Empty(vi.Duplicates);
+        Assert.Empty(en.EmptyValues);
+        Assert.Empty(vi.EmptyValues);
+
+        var enOnly = en.Map.Keys.Except(vi.Map.Keys, StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var viOnly = vi.Map.Keys.Except(en.Map.Keys, StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        Assert.Empty(enOnly);
+        Assert.Empty(viOnly);
+
+        var placeholderRx = new Regex(@"\{(\d+)(?:[:][^}]*)?\}", RegexOptions.Compiled);
+        var placeholderMismatches = new List<string>();
+        foreach (string key in en.Map.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            string[] enPh = placeholderRx.Matches(en.Map[key]).Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal).ToArray();
+            string[] viPh = placeholderRx.Matches(vi.Map[key]).Select(m => m.Value).OrderBy(v => v, StringComparer.Ordinal).ToArray();
+            if (!enPh.SequenceEqual(viPh, StringComparer.Ordinal))
+            {
+                placeholderMismatches.Add($"{key}: en=[{string.Join(",", enPh)}] vs vi=[{string.Join(",", viPh)}]");
+            }
+        }
+        Assert.Empty(placeholderMismatches);
+
+        // Bảo toàn đủ 44 khóa mồ côi ([VERIFY-27], Phụ lục B)
+        string[] orphan44 =
+        [
+            "Str.Wire.Red", "Str.Wire.Yellow", "Str.Wire.Blue", "Str.Wire.Black", "Str.Wire.Green",
+            "Str.Vis.ObjectDetected", "Str.Vis.NoObject", "Str.Vis.EStopLocked", "Str.Vis.FuseBlown",
+            "Str.Update.DownloadBtn", "Str.Update.DirectDownloadBtn", "Str.Update.DownloadSuccess", "Str.Vfd.SavedMsg",
+            "Str.Plc.AddNetwork", "Str.Plc.DelNode", "Str.Plc.OnlineMonitor", "Str.Plc.GrpBit", "Str.Plc.GrpTimer",
+            "Str.Plc.GrpCounter", "Str.Plc.GrpCompare", "Str.Plc.GrpMath", "Str.Plc.PropBarHint", "Str.Plc.TagName",
+            "Str.Plc.TagAddr", "Str.Plc.TagType", "Str.Plc.EmptyBoxBtn", "Str.Plc.InsertInputBtn", "Str.Plc.CompactBtn",
+            "Str.Plc.ClickAssignDbTip", "Str.Plc.FavoritesLabel", "Str.Plc.SysClkBtn", "Str.Plc.UndefinedTagTip",
+            "Str.Plc.CtxInlineEdit", "Str.Plc.CtxDefineTag", "Str.Plc.CtxChangeCallType", "Str.Plc.CtxInsertInputPin",
+            "Str.Plc.CtxRemoveInputPin", "Str.Plc.CtxCut", "Str.Plc.CtxCopy", "Str.Plc.CtxPaste", "Str.Plc.CtxRenameNet",
+            "Str.Plc.CtxRenameNetPrompt", "Str.Plc.CtxInsertOutPin", "Str.Plc.CtxRemoveOutPin"
+        ];
+        Assert.Equal(44, orphan44.Length);
+        foreach (string key in orphan44)
+        {
+            Assert.True(en.Map.ContainsKey(key), $"Missing orphan key in Strings.en.json: {key}");
+            Assert.True(vi.Map.ContainsKey(key), $"Missing orphan key in Strings.vi.json: {key}");
+        }
+    }
+
+    [Fact]
+    public void S64_I18n_Dev09Closure_ZeroInlineIsViStrings_Remain()
+    {
+        string root = FindRepoRoot();
+        string[] avaloniaFiles =
+        [
+            Path.Combine(root, "WiringSim.Avalonia", "Views", "MainView.axaml.cs"),
+            Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"),
+            Path.Combine(root, "WiringSim.Avalonia", "Views", "SchematicView.axaml.cs"),
+            Path.Combine(root, "WiringSim.Avalonia", "Controls", "AvaloniaWiringCanvas.cs")
+        ];
+
+        // Khớp mọi ternary inline `isVi ?` hoặc `CurrentLanguage == "vi" ?` trừ logic đảo mã `"en" : "vi"`
+        var dev09Rx = new Regex(
+            @"(?:(?<![\w.])isVi\s*\?|(?:LocalizationManager\.)?CurrentLanguage\s*==\s*""vi""\s*\?(?!\s*""en""\s*:\s*""vi""))",
+            RegexOptions.Compiled);
+
+        var remaining = new List<string>();
+        foreach (string file in avaloniaFiles)
+        {
+            string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            string content = File.ReadAllText(file, Encoding.UTF8);
+            foreach (Match m in dev09Rx.Matches(content))
+            {
+                int lineNo = content[..m.Index].Count(c => c == '\n') + 1;
+                remaining.Add($"{rel}:{lineNo}");
+            }
+        }
+        Assert.Empty(remaining);
+
+        // Kiểm tra đóng INFO-B2-2 & 2 Watermark trên PlcLadderView
+        string plcAxaml = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8);
+        Assert.Contains("x:Name=\"TxtNewTagName\" Width=\"135\" Watermark=\"Tag name (e.g. TIME 1)\"", plcAxaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"TxtNewTagComment\" Width=\"150\" Watermark=\"Comment...\"", plcAxaml, StringComparison.Ordinal);
+
+        string plcCs = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8);
+        int refreshIdx = plcCs.IndexOf("private void RefreshLocalizedTexts()", StringComparison.Ordinal);
+        Assert.True(refreshIdx >= 0);
+        string refreshBlock = plcCs[refreshIdx..];
+        Assert.Contains("TxtNewTagName.Watermark = LocalizationManager.Get(\"Str.Plc.AvTagNameWatermark\")", refreshBlock, StringComparison.Ordinal);
+        Assert.Contains("TxtNewTagComment.Watermark = LocalizationManager.Get(\"Str.Plc.AvTagCommentWatermark\")", refreshBlock, StringComparison.Ordinal);
+        Assert.Contains("_tagsTabDirty = true;", refreshBlock, StringComparison.Ordinal);
+        Assert.Contains("RebuildTagsUi();", refreshBlock, StringComparison.Ordinal);
+
+        // Kiểm tra SchematicView hủy đăng ký LanguageChanged / ThemeChanged / SafeAreaService khi detach
+        string schCs = File.ReadAllText(Path.Combine(root, "WiringSim.Avalonia", "Views", "SchematicView.axaml.cs"), Encoding.UTF8);
+        int detachIdx = schCs.IndexOf("OnDetachedFromVisualTree", StringComparison.Ordinal);
+        Assert.True(detachIdx >= 0);
+        string detachBlock = schCs.Substring(detachIdx, Math.Min(450, schCs.Length - detachIdx));
+        Assert.Contains("LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;", detachBlock, StringComparison.Ordinal);
+        Assert.Contains("ThemeManager.ThemeChanged -= RefreshTheme;", detachBlock, StringComparison.Ordinal);
+        Assert.Contains("SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;", detachBlock, StringComparison.Ordinal);
     }
 
     [Fact]

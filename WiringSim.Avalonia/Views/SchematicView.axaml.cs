@@ -36,14 +36,32 @@ public partial class SchematicView : UserControl
         SchematicCanvas.SelectionChanged += UpdateButtons;
         SchematicCanvas.UserInteractedInSimulation += () => UserInteractedInSimulation?.Invoke();
 
-        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
-        ThemeManager.ThemeChanged += RefreshTheme;
-        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         SizeChanged += OnViewSizeChanged;
 
         ApplySafeAreaInsets(SafeAreaService.Insets);
         BuildIecPalette();
         RefreshLocalizedTexts();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        LocalizationManager.LanguageChanged += RefreshLocalizedTexts;
+        ThemeManager.ThemeChanged -= RefreshTheme;
+        ThemeManager.ThemeChanged += RefreshTheme;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
+        SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
+        ApplySafeAreaInsets(SafeAreaService.Insets);
+        RefreshLocalizedTexts();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        LocalizationManager.LanguageChanged -= RefreshLocalizedTexts;
+        ThemeManager.ThemeChanged -= RefreshTheme;
+        SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
     }
 
     private void OnViewSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -264,14 +282,13 @@ public partial class SchematicView : UserControl
     private void BuildIecPalette()
     {
         IecPaletteHost.Children.Clear();
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         var accentBrush = ComponentRenderer.CreateSolid("#38BDF8");
 
         (SchematicSymbolCategory Cat, string Title, string IconKey)[] groups =
         [
-            (SchematicSymbolCategory.PowerAndProtection, isVi ? "1. NGUỒN & BẢO VỆ" : "1. POWER & PROTECTION", "Icon.CatPower"),
-            (SchematicSymbolCategory.ControlContacts, isVi ? "2. TIẾP ĐIỂM ĐIỀU KHIỂN" : "2. CONTROL CONTACTS", "Icon.CatSwitch"),
-            (SchematicSymbolCategory.CoilsAndLoads, isVi ? "3. CUỘN HÚT & TẢI" : "3. COILS & LOADS", "Icon.CatLoad")
+            (SchematicSymbolCategory.PowerAndProtection, LocalizationManager.Get("Str.Sch.AvCatPower"), "Icon.CatPower"),
+            (SchematicSymbolCategory.ControlContacts, LocalizationManager.Get("Str.Sch.AvCatControl"), "Icon.CatSwitch"),
+            (SchematicSymbolCategory.CoilsAndLoads, LocalizationManager.Get("Str.Sch.AvCatCoils"), "Icon.CatLoad")
         ];
 
         foreach (var (cat, title, iconKey) in groups)
@@ -376,16 +393,15 @@ public partial class SchematicView : UserControl
 
     private void RefreshLocalizedTexts()
     {
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
-        TxtBtnBack.Text = isVi ? "Mạch đi dây" : "Wiring";
-        TxtToggleIec.Text = isVi ? "Ký hiệu IEC" : "IEC Symbols";
-        TxtNetlistBtn.Text = isVi ? "Kiểm tra đấu dây" : "Netlist Check";
-        TxtSchRotate.Text = isVi ? "Xoay" : "Rotate";
-        TxtSchDelete.Text = isVi ? "Xóa" : "Delete";
-        TxtIecHeader.Text = isVi ? "KÝ HIỆU IEC 60617" : "IEC 60617 SYMBOLS";
-        TxtIecSub.Text = isVi ? "Chạm để đặt vào sơ đồ nguyên lý" : "Tap to place onto schematic";
-        TxtNetlistTitle.Text = isVi ? "KIỂM TRA ĐẤU DÂY (NETLIST)" : "WIRING NETLIST CHECK";
-        TxtUnlink.Text = isVi ? "Gỡ" : "Unlink";
+        TxtBtnBack.Text = LocalizationManager.Get("Str.Plc.AvBack");
+        TxtToggleIec.Text = LocalizationManager.Get("Str.Sch.AvToggleIec");
+        TxtNetlistBtn.Text = LocalizationManager.Get("Str.Sch.AvNetlistBtn");
+        TxtSchRotate.Text = LocalizationManager.Get("Str.Av.Rotate");
+        TxtSchDelete.Text = LocalizationManager.Get("Str.Toolbar.Delete");
+        TxtIecHeader.Text = LocalizationManager.Get("Str.Sch.AvIecHeader");
+        TxtIecSub.Text = LocalizationManager.Get("Str.Sch.AvIecSub");
+        TxtNetlistTitle.Text = LocalizationManager.Get("Str.Sch.AvNetlistTitle");
+        TxtUnlink.Text = LocalizationManager.Get("Str.Sch.AvUnlink");
         BuildIecPalette();
     }
 }

@@ -313,10 +313,7 @@ public partial class PlcLadderView : UserControl
         PlcFooterBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
         TxtPlcStatusBar.Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#334155" : "#94A3B8");
         IconPlcTheme.Data = AppIcon.ResolveGeometry(pal.IsLight ? "Icon.ThemeLight" : "Icon.ThemeDark");
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
-        TxtPlcTheme.Text = pal.IsLight
-            ? (isVi ? "Sáng TIA" : "Light TIA")
-            : (isVi ? "Tối" : "Dark");
+        TxtPlcTheme.Text = LocalizationManager.Get(pal.IsLight ? "Str.Plc.AvThemeLight" : "Str.Plc.AvThemeDark");
     }
 
     private void ApplySafeAreaInsets(Thickness insets)
@@ -573,10 +570,9 @@ public partial class PlcLadderView : UserControl
         var res = PlcProgramCompiler.Compile(_plc.DraftProgram);
         _plc.HasCompileError = !res.Success;
         RenderDiagnostics(res);
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         TxtPlcStatusBar.Text = res.Success
-            ? (isVi ? $"[OK] Biên dịch thành công: 0 lỗi, {res.WarningCount} cảnh báo." : $"[OK] Compile succeeded: 0 errors, {res.WarningCount} warnings.")
-            : (isVi ? $"[ERR] Biên dịch lỗi: {res.ErrorCount} lỗi - {res.Diagnostics.FirstOrDefault()?.Message}" : $"[ERR] Compile failed: {res.ErrorCount} errors - {res.Diagnostics.FirstOrDefault()?.Message}");
+            ? LocalizationManager.Format("Str.Plc.AvCompileOk", res.WarningCount)
+            : LocalizationManager.Format("Str.Plc.AvCompileFail", res.ErrorCount, res.Diagnostics.FirstOrDefault()?.Message ?? string.Empty);
     }
 
     private void OnDownloadClick(object? sender, RoutedEventArgs e)
@@ -586,12 +582,9 @@ public partial class PlcLadderView : UserControl
         _plc.HasCompileError = !res.Success;
         RenderDiagnostics(res);
 
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         if (!res.Success)
         {
-            TxtPlcStatusBar.Text = isVi
-                ? $"[ERR] Không thể nạp vì có {res.ErrorCount} lỗi: {res.Diagnostics.FirstOrDefault()?.Message}"
-                : $"[ERR] Download blocked ({res.ErrorCount} errors): {res.Diagnostics.FirstOrDefault()?.Message}";
+            TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvDownloadBlocked", res.ErrorCount, res.Diagnostics.FirstOrDefault()?.Message ?? string.Empty);
             ShowTab(2);
             return;
         }
@@ -601,9 +594,7 @@ public partial class PlcLadderView : UserControl
         PlcStateChanged?.Invoke();
         RebuildNetworksUi();
         RefreshLiveState();
-        TxtPlcStatusBar.Text = isVi
-            ? $"[OK] Đã nạp {_plc.LoadedProgram.Networks.Count} Network xuống {_plc.DisplayName} (CPU RUN)."
-            : $"[OK] Downloaded {_plc.LoadedProgram.Networks.Count} networks to {_plc.DisplayName} (CPU RUN).";
+        TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvDownloadOk", _plc.LoadedProgram.Networks.Count, _plc.DisplayName);
     }
 
     private void RenderDiagnostics(PlcCompileResult res)
@@ -868,9 +859,7 @@ public partial class PlcLadderView : UserControl
             return;
         }
 
-        TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
-            ? "Không có nhánh hở nào cần đóng trong Network hiện tại."
-            : "No open branch found to close in the selected network.";
+        TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvNoOpenBranch");
     }
 
     private void BeginCloseBranchTargeting(int netIdx, string tailNodeId, string tailPin)
@@ -981,16 +970,12 @@ public partial class PlcLadderView : UserControl
             }
             NotifyModified();
             RebuildNetworksUi();
-            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
-                ? "[OK] Đã đóng nhánh song song thành công."
-                : "[OK] Closed parallel branch.";
+            TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvClosedBranch");
         }
         else
         {
             RebuildNetworksUi();
-            TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
-                ? "[WARN] Không thể nối nhánh tại vị trí này (có thể gây vòng lặp)."
-                : "[WARN] Cannot close branch at this target (would create a cycle).";
+            TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvCannotCloseBranch");
         }
     }
 
@@ -1816,9 +1801,7 @@ public partial class PlcLadderView : UserControl
                         _selectedGraphNode = s.Graph.FindNode(s.HoveredTarget.TargetNodeId);
                     NotifyModified();
                     RebuildNetworksUi();
-                    TxtPlcStatusBar.Text = LocalizationManager.CurrentLanguage == "vi"
-                        ? "[OK] Đã đóng nhánh song song thành công."
-                        : "[OK] Closed parallel branch.";
+                    TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvClosedBranch");
                 }
             }
         };
@@ -2767,37 +2750,27 @@ public partial class PlcLadderView : UserControl
     private void UpdateSelectionStatusBar()
     {
         if (_plc is null) return;
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         if (_closingBranchSource is not null)
         {
-            TxtPlcStatusBar.Text = isVi
-                ? "Đang đóng nhánh: chạm vào chấm xanh trên chân bất kỳ (hoặc sau chân Q/ENO)."
-                : "Closing branch: tap a blue target dot on any input pin or after Q/ENO.";
+            TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvClosingBranchHint");
         }
         else if (_selectedPinTarget is { } pt)
         {
-            TxtPlcStatusBar.Text = isVi
-                ? $"Con trỏ chân: {pt.PinName} ({(pt.Side == LadderPinVisualSide.Left ? "Đầu vào" : "Đầu ra")}) — Chạm lệnh phía dưới để nối trực tiếp."
-                : $"Pin selected: {pt.PinName} — Tap an instruction below to connect.";
+            string sideText = LocalizationManager.Get(pt.Side == LadderPinVisualSide.Left ? "Str.Plc.AvPinSideInput" : "Str.Plc.AvPinSideOutput");
+            TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvPinSelectedHint", pt.PinName, sideText);
         }
         else if (!string.IsNullOrWhiteSpace(_selectedConnectionId))
         {
-            TxtPlcStatusBar.Text = isVi
-                ? "Đang chọn đoạn dây dẫn — Chạm lệnh để chèn giữa dây, bấm Mở nhánh hoặc Xóa."
-                : "Wire selected — Tap an instruction to insert on wire, Open Branch, or Delete.";
+            TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvWireSelectedHint");
         }
         else if (_selectedGraphNode is { Kind: LadderElementKind.OpenBranchStub })
         {
-            TxtPlcStatusBar.Text = isVi
-                ? "Nhánh rỗng đang hở — chèn lệnh hoặc đóng nhánh bằng »."
-                : "Empty open branch — insert an instruction or drag » to close branch.";
+            TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.AvEmptyStubHint");
         }
         else if (_selectedGraphNode is not null)
         {
             var meta = PlcInstructionCatalog.Get(_selectedGraphNode.Kind);
-            TxtPlcStatusBar.Text = isVi
-                ? $"Đang chọn [{meta?.Symbol ?? _selectedGraphNode.Kind.ToString()}] {_selectedGraphNode.Operand} — Chạm lần nữa để sửa/gán Tag."
-                : $"Selected [{meta?.Symbol ?? _selectedGraphNode.Kind.ToString()}] {_selectedGraphNode.Operand} — Tap again to edit/pick Tag.";
+            TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvNodeSelectedHint", meta?.Symbol ?? _selectedGraphNode.Kind.ToString(), _selectedGraphNode.Operand);
         }
         else
         {
@@ -2983,9 +2956,7 @@ public partial class PlcLadderView : UserControl
             tb.BorderBrush = ComponentRenderer.CreateSolid(k == _activePickerPinKey ? "#38BDF8" : "#334155");
 
         string dispPin = _activePickerPinKey == "__OPERAND__" ? "Address / DB" : _activePickerPinKey;
-        TxtActivePinPickerHint.Text = LocalizationManager.CurrentLanguage == "vi"
-            ? $"Chạm Tag hoặc hằng số để điền vào [{dispPin}]:"
-            : $"Tap a Tag or constant to fill [{dispPin}]:";
+        TxtActivePinPickerHint.Text = LocalizationManager.Format("Str.Plc.AvPinPickerHint", dispPin);
     }
 
     private void BuildQuickTagAndConstChips()
@@ -3370,21 +3341,31 @@ public partial class PlcLadderView : UserControl
 
     private void RefreshLocalizedTexts()
     {
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
-        TxtBack.Text = isVi ? "Mạch đi dây" : "Wiring";
-        TxtCompile.Text = isVi ? "Biên dịch" : "Compile";
-        TxtDownload.Text = isVi ? "Nạp PLC" : "Download";
-        TxtOpenBranch.Text = isVi ? "⑂ Mở nhánh" : "⑂ Open Br";
-        TxtCloseBranch.Text = isVi ? "» Đóng nhánh" : "» Close Br";
-        TxtBlocksBtn.Text = isVi ? "Khối hàm..." : "Blocks...";
-        TxtDeleteSel.Text = isVi ? "Xóa" : "Delete";
-        TxtAddTag.Text = isVi ? "Thêm Tag" : "Add Tag";
-        TxtDelNode.Text = isVi ? "Xóa lệnh" : "Delete";
-        TxtCancelNode.Text = isVi ? "Hủy" : "Cancel";
-        TxtSaveNode.Text = isVi ? "Lưu" : "Save";
-        TxtDiagTitle.Text = isVi ? "NHẬT KÝ BIÊN DỊCH (COMPILER DIAGNOSTICS)" : "COMPILER DIAGNOSTICS";
+        TxtBack.Text = LocalizationManager.Get("Str.Plc.AvBack");
+        TxtCompile.Text = LocalizationManager.Get("Str.Plc.AvCompile");
+        TxtDownload.Text = LocalizationManager.Get("Str.Plc.AvDownload");
+        TxtOpenBranch.Text = LocalizationManager.Get("Str.Plc.AvOpenBranch");
+        TxtCloseBranch.Text = LocalizationManager.Get("Str.Plc.AvCloseBranch");
+        TxtBlocksBtn.Text = LocalizationManager.Get("Str.Plc.AvBlocksBtn");
+        TxtDeleteSel.Text = LocalizationManager.Get("Str.Toolbar.Delete");
+        TxtAddTag.Text = LocalizationManager.Get("Str.Plc.AvAddTag");
+        TxtDelNode.Text = LocalizationManager.Get("Str.Plc.AvDelNode");
+        TxtCancelNode.Text = LocalizationManager.Get("Str.Dialog.Cancel");
+        TxtSaveNode.Text = LocalizationManager.Get("Str.Plc.DbSave");
+        TxtDiagTitle.Text = LocalizationManager.Get("Str.Plc.AvDiagTitle");
+        TxtNewTagName.Watermark = LocalizationManager.Get("Str.Plc.AvTagNameWatermark");
+        TxtNewTagComment.Watermark = LocalizationManager.Get("Str.Plc.AvTagCommentWatermark");
         RefreshDbLocalizedTexts();
         ApplyThemeChrome();
+        UpdateSelectionStatusBar();
+        if (_plc is not null && TabTagsPanel.IsVisible)
+        {
+            RebuildTagsUi();
+        }
+        else
+        {
+            _tagsTabDirty = true;
+        }
         if (_plc is not null && TabDataBlocksPanel.IsVisible)
         {
             RebuildDataBlocksUi();

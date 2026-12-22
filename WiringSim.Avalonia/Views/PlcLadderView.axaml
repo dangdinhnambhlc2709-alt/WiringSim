@@ -100,7 +100,7 @@
                     <Button x:Name="BtnBack" Classes="PlcBtn PlcBtnActive" Click="OnBackClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Back}" Width="15" Height="15" />
-                            <TextBlock x:Name="TxtBack" Text="Mạch đi dây" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtBack" Text="Wiring" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 
@@ -148,13 +148,13 @@
                     <Button x:Name="BtnCompile" Classes="PlcBtn" Click="OnCompileClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" />
-                            <TextBlock x:Name="TxtCompile" Text="Biên dịch" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtCompile" Text="Compile" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnDownload" Classes="PlcBtn PlcBtnActive" Click="OnDownloadClick">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Download}" Width="15" Height="15" />
-                            <TextBlock x:Name="TxtDownload" Text="Nạp PLC" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtDownload" Text="Download" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnOnline" Classes="PlcBtn PlcGreen" Click="OnToggleOnlineClick">
@@ -178,7 +178,7 @@
                     <Button x:Name="BtnThemeToggle" Classes="PlcBtn" Click="OnToggleThemeClick">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <controls:AppIcon x:Name="IconPlcTheme" Data="{StaticResource Icon.ThemeLight}" Width="15" Height="15" />
-                            <TextBlock x:Name="TxtPlcTheme" Text="Sáng TIA" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtPlcTheme" Text="Light TIA" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -195,10 +195,10 @@
                 <Border x:Name="CloseBranchBanner" Grid.Row="0" IsVisible="False" Background="#1D4ED8" Padding="12,7">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <TextBlock x:Name="TxtCloseBranchHint"
-                                   Text="Chế độ Đóng nhánh: chạm vào chấm xanh trên chân vào (IN/EN/R/S1...) hoặc sau ngõ ra Q/ENO để nối nhánh."
+                                   Text="Close Branch mode: tap a blue target dot on any input pin (IN/EN/R/S1...) or after Q/ENO to connect."
                                    Foreground="White" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Classes="PlcBtn" Height="30" Padding="10,0" Click="OnCancelCloseBranchClick">
-                            <TextBlock Text="Hủy" FontSize="11.5" />
+                            <TextBlock Text="Cancel" FontSize="11.5" />
                         </Button>
                     </Grid>
                 </Border>
@@ -222,10 +222,10 @@
 
                             <!-- Mở nhánh & Đóng nhánh song song (luôn hiện ngay trong màn hình dọc 412px) -->
                             <Button x:Name="BtnOpenBranch" Classes="BranchBtn" Click="OnOpenBranchClick">
-                                <TextBlock x:Name="TxtOpenBranch" Text="⑂ Mở nhánh" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TxtOpenBranch" Text="⑂ Open Br" VerticalAlignment="Center" />
                             </Button>
                             <Button x:Name="BtnCloseBranch" Classes="BranchBtn" Click="OnCloseBranchClick">
-                                <TextBlock x:Name="TxtCloseBranch" Text="» Đóng nhánh" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TxtCloseBranch" Text="» Close Br" VerticalAlignment="Center" />
                             </Button>
 
                             <!-- Tiếp điểm: NO, NC, P, N -->
@@ -248,7 +248,7 @@
                             <Button x:Name="BtnOpenBlockPicker" Classes="PlcBtn PlcBtnActive" Height="38" Click="OnOpenBlockPickerClick">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Library}" Width="15" Height="15" />
-                                    <TextBlock x:Name="TxtBlocksBtn" Text="Khối hàm..." VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtBlocksBtn" Text="Blocks..." VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
@@ -280,7 +280,7 @@
                             <Button x:Name="BtnDeleteSelection" Classes="PlcBtn PlcDanger" Height="38" Click="OnDeleteSelectionClick">
                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="14" Height="14" />
-                                    <TextBlock x:Name="TxtDeleteSel" Text="Xóa" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtDeleteSel" Text="Delete" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <Button x:Name="BtnAddNetwork" Classes="PlcBtn PlcBtnActive" Height="38" Click="OnAddNetworkClick">
@@ -299,7 +299,7 @@
                 <Border x:Name="TagsAddCard" Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (vd: TIME 1)" />
+                            <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (e.g. TIME 1)" />
                             <TextBox x:Name="TxtNewTagAddr" Width="105" Watermark="%I0.0 / %MD12" />
                             <ComboBox x:Name="CboNewTagType" Width="95" SelectedIndex="0">
                                 <ComboBoxItem Content="Bool" />
@@ -310,11 +310,11 @@
                                 <ComboBoxItem Content="Real" />
                                 <ComboBoxItem Content="Time" />
                             </ComboBox>
-                            <TextBox x:Name="TxtNewTagComment" Width="150" Watermark="Ghi chú..." />
+                            <TextBox x:Name="TxtNewTagComment" Width="150" Watermark="Comment..." />
                             <Button x:Name="BtnAddTag" Classes="PlcBtn PlcBtnActive" Click="OnAddTagClick">
                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Plus}" Width="14" Height="14" />
-                                    <TextBlock x:Name="TxtAddTag" Text="Thêm Tag" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtAddTag" Text="Add Tag" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -400,7 +400,7 @@
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                                 <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" Foreground="#FBBF24" />
-                                <TextBlock x:Name="TxtDiagTitle" Text="NHẬT KÝ BIÊN DỊCH (COMPILER DIAGNOSTICS)" FontSize="11.5" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TxtDiagTitle" Text="COMPILER DIAGNOSTICS" FontSize="11.5" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
                             </StackPanel>
                             <StackPanel x:Name="DiagnosticsHost" Spacing="4" />
                         </StackPanel>
@@ -424,7 +424,7 @@
                         Padding="14">
                     <Grid RowDefinitions="Auto,*">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                            <TextBlock x:Name="TxtBlockPickerTitle" Text="Chèn khối hàm PLC (IEC 61131-3 / TIA Portal)"
+                            <TextBlock x:Name="TxtBlockPickerTitle" Text="Insert PLC Function Block (IEC 61131-3 / TIA Portal)"
                                        FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseBlockPickerClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
@@ -481,7 +481,7 @@
 
                                 <!-- Compare -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="COMPARATOR (SO SÁNH)" FontSize="11" FontWeight="Bold" Foreground="#FACC15" />
+                                    <TextBlock Text="COMPARATOR" FontSize="11" FontWeight="Bold" Foreground="#FACC15" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="== (Equal)" Tag="CmpEqual" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&lt;&gt; (Not Eq)" Tag="CmpNotEqual" Click="OnBlockPickItemClick" />
@@ -524,7 +524,7 @@
                             <StackPanel Spacing="9">
                                 <!-- In-place Contact Switcher (NO / NC / P / N) -->
                                 <StackPanel x:Name="ContactSwitchRow" IsVisible="False" Spacing="4">
-                                    <TextBlock Text="Đổi nhanh loại tiếp điểm:" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="Quick contact switch:" FontSize="11" Foreground="#94A3B8" />
                                     <StackPanel x:Name="ContactSwitchChipsHost" Orientation="Horizontal" Spacing="6" />
                                 </StackPanel>
 
@@ -539,7 +539,7 @@
 
                                 <!-- Gợi ý chọn nhanh PLC Tag & Hằng số cho ô đang focus -->
                                 <StackPanel Spacing="4" Margin="0,4,0,0">
-                                    <TextBlock x:Name="TxtActivePinPickerHint" Text="Chạm Tag hoặc hằng số để điền nhanh:" FontSize="11" Foreground="#38BDF8" />
+                                    <TextBlock x:Name="TxtActivePinPickerHint" Text="Tap a Tag or constant to fill:" FontSize="11" Foreground="#38BDF8" />
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="40">
                                         <StackPanel x:Name="QuickTagChipsHost" Orientation="Horizontal" Spacing="5" />
                                     </ScrollViewer>
@@ -554,16 +554,16 @@
                             <Button Grid.Column="0" Classes="PlcBtn PlcDanger" Click="OnDeleteNodeClick">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="15" Height="15" />
-                                    <TextBlock x:Name="TxtDelNode" Text="Xóa lệnh" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtDelNode" Text="Delete" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <Button Grid.Column="2" Classes="PlcBtn" Click="OnCloseNodeEditClick">
-                                <TextBlock x:Name="TxtCancelNode" Text="Hủy" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TxtCancelNode" Text="Cancel" VerticalAlignment="Center" />
                             </Button>
                             <Button Grid.Column="3" Classes="PlcBtn PlcBtnActive" Click="OnSaveNodeEditClick">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <controls:AppIcon Data="{StaticResource Icon.Check}" Width="15" Height="15" />
-                                    <TextBlock x:Name="TxtSaveNode" Text="Lưu" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtSaveNode" Text="Save" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </Grid>

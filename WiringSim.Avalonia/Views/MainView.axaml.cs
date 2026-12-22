@@ -31,7 +31,7 @@ public partial class MainView : UserControl
     private bool _isSimPaused;
     private bool _isDirty;
     private bool _suppressDirtyTracking;
-    private string _projectTitle = "Mạch mới";
+    private string _projectTitle = "New Circuit";
     private IStorageFile? _currentStorageFile;
     private Func<Task>? _pendingDiscardAction;
 
@@ -196,7 +196,7 @@ public partial class MainView : UserControl
         {
             _schematicDoc.Clear();
             _currentStorageFile = null;
-            _projectTitle = LocalizationManager.CurrentLanguage == "vi" ? "Mạch mới" : "New Circuit";
+            _projectTitle = LocalizationManager.Get("Str.Av.NewCircuit");
             _isDirty = false;
             WiringCanvas.LoadCircuit(Array.Empty<ElectricalComponent>(), Array.Empty<WireModel>(), autoFit: false, clearHistory: true);
             SchematicOverlayView.BindProject(_schematicDoc, () => WiringCanvas.Components, () => WiringCanvas.Wires, WiringCanvas.CurrentMode);
@@ -590,10 +590,7 @@ public partial class MainView : UserControl
 
         if (plc is null)
         {
-            bool isVi = LocalizationManager.CurrentLanguage == "vi";
-            TxtStatusMessage.Text = isVi
-                ? "Chưa có khối PLC trong mạch — hãy thêm PLC từ Thư viện hoặc mở Mạch mẫu PLC!"
-                : "No PLC in circuit — add a PLC from Library or load a PLC preset!";
+            TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.NoPlcInCircuit");
             PaletteBackdrop.IsVisible = true;
             return;
         }
@@ -737,16 +734,13 @@ public partial class MainView : UserControl
     {
         if (_isCheckingUpdates) return;
         _isCheckingUpdates = true;
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
 
         try
         {
             if (isManual)
             {
                 BtnMenuCheckUpdate.IsEnabled = false;
-                TxtStatusMessage.Text = isVi
-                    ? "Đang kiểm tra cập nhật từ GitHub Releases..."
-                    : "Checking for updates on GitHub Releases...";
+                TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.UpdateChecking");
             }
 
             var result = await GitHubUpdateService.CheckForUpdateAsync();
@@ -776,69 +770,59 @@ public partial class MainView : UserControl
 
     private void ShowUpdateDialog(AppUpdateCheckResult result)
     {
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
-
         if (result.Status == AppUpdateStatus.UpdateAvailable)
         {
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.Update");
             IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#4ADE80");
-            TxtUpdateTitle.Text = isVi ? "Đã có bản cập nhật mới!" : "New Update Available!";
+            TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateAvailableTitle");
             TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#4ADE80");
             UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#22C55E");
             TxtUpdateVersionBadge.Text = $"{result.CurrentVersionLabel}  ->  {result.LatestTagName}";
 
             TxtUpdateMessage.Text = result.HasDirectApkAsset
-                ? (isVi
-                    ? $"Đã có tệp cài đặt mới ({result.ApkFileName}). Nhấn \"Tải bản cập nhật\" để tải trực tiếp bằng trình duyệt."
-                    : $"A new APK package ({result.ApkFileName}) is ready. Tap \"Download Update\" to download via browser.")
-                : (isVi
-                    ? "Đã có phiên bản mới trên GitHub Releases. Nhấn \"Tải bản cập nhật\" để mở trang phát hành."
-                    : "A new release is available on GitHub Releases. Tap \"Download Update\" to open the release page.");
+                ? LocalizationManager.Format("Str.Av.UpdateAvailableApkMsg", result.ApkFileName ?? string.Empty)
+                : LocalizationManager.Get("Str.Av.UpdateAvailableReleaseMsg");
 
             string notes = TextSanitizer.Clean(result.ReleaseNotes);
             UpdateNotesBox.IsVisible = !string.IsNullOrWhiteSpace(notes);
             TxtUpdateNotes.Text = notes;
 
             BtnUpdateDownload.IsVisible = true;
-            TxtUpdateDownload.Text = isVi ? "Tải bản cập nhật" : "Download Update";
-            TxtUpdateLater.Text = isVi ? "Để sau" : "Later";
+            TxtUpdateDownload.Text = LocalizationManager.Get("Str.Av.UpdateDownloadBtn");
+            TxtUpdateLater.Text = LocalizationManager.Get("Str.Av.UpdateLaterBtn");
         }
         else if (result.Status == AppUpdateStatus.UpToDate)
         {
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.CheckCircle");
             IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#38BDF8");
-            TxtUpdateTitle.Text = isVi ? "Đang ở phiên bản mới nhất" : "You Are Up to Date";
+            TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateUpToDateTitle");
             TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#38BDF8");
             UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#38BDF8");
             TxtUpdateVersionBadge.Text = result.CurrentVersionLabel;
 
-            TxtUpdateMessage.Text = isVi
-                ? $"WiringSim ({result.CurrentVersionLabel}) đã là phiên bản mới nhất trên GitHub Releases."
-                : $"WiringSim ({result.CurrentVersionLabel}) is already the latest version on GitHub Releases.";
+            TxtUpdateMessage.Text = LocalizationManager.Format("Str.Av.UpdateUpToDateMsg", result.CurrentVersionLabel);
             UpdateNotesBox.IsVisible = false;
 
             BtnUpdateDownload.IsVisible = false;
-            TxtUpdateLater.Text = isVi ? "Đóng" : "Close";
+            TxtUpdateLater.Text = LocalizationManager.Get("Str.Dialog.Close");
         }
         else
         {
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.Alert");
             IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#FBBF24");
-            TxtUpdateTitle.Text = isVi ? "Không thể kiểm tra cập nhật" : "Update Check Failed";
+            TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateFailedTitle");
             TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#FBBF24");
             UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#FBBF24");
             TxtUpdateVersionBadge.Text = result.CurrentVersionLabel;
 
-            TxtUpdateMessage.Text = isVi
-                ? "Không thể kết nối tới GitHub Releases. Vui lòng kiểm tra kết nối Internet và thử lại sau."
-                : "Could not reach GitHub Releases. Please check your Internet connection and try again.";
+            TxtUpdateMessage.Text = LocalizationManager.Get("Str.Av.UpdateFailedMsg");
 
             string err = TextSanitizer.Clean(result.ErrorMessage);
             UpdateNotesBox.IsVisible = !string.IsNullOrWhiteSpace(err);
             TxtUpdateNotes.Text = err;
 
             BtnUpdateDownload.IsVisible = false;
-            TxtUpdateLater.Text = isVi ? "Đóng" : "Close";
+            TxtUpdateLater.Text = LocalizationManager.Get("Str.Dialog.Close");
         }
 
         UpdateDialogOverlay.IsVisible = true;
@@ -864,9 +848,7 @@ public partial class MainView : UserControl
             if (launcher is not null && Uri.TryCreate(_latestUpdateResult.BestDownloadUrl, UriKind.Absolute, out var uri))
             {
                 await launcher.LaunchUriAsync(uri);
-                TxtStatusMessage.Text = LocalizationManager.CurrentLanguage == "vi"
-                    ? "Đã mở trình duyệt để tải bản cập nhật."
-                    : "Opened browser to download update.";
+                TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.UpdateBrowserOpened");
             }
         }
         catch (Exception ex)
@@ -1201,7 +1183,6 @@ public partial class MainView : UserControl
     private void ApplyUiChromeTheme()
     {
         bool dark = ThemeManager.IsEffectiveDark;
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         Background = ComponentRenderer.CreateSolid(dark ? "#0B0F17" : "#EDF2F7");
         PaletteDrawer.Background = ComponentRenderer.CreateSolid(dark ? "#FA0F172A" : "#FAF8FAFC");
         PaletteDrawer.BorderBrush = ComponentRenderer.CreateSolid(dark ? "#334155" : "#CBD5E1");
@@ -1227,9 +1208,7 @@ public partial class MainView : UserControl
         }
 
         IconMenuTheme.Data = AppIcon.ResolveGeometry(dark ? "Icon.ThemeDark" : "Icon.ThemeLight");
-        TxtMenuTheme.Text = dark
-            ? (isVi ? "Giao diện: Tối (Dark)" : "Theme: Dark")
-            : (isVi ? "Giao diện: Sáng (Light)" : "Theme: Light");
+        TxtMenuTheme.Text = LocalizationManager.Get(dark ? "Str.Av.ThemeDark" : "Str.Av.ThemeLight");
 
         BuildComponentPalette();
         BuildPresetsList();
@@ -1238,50 +1217,44 @@ public partial class MainView : UserControl
 
     private void RefreshLocalizedTexts()
     {
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
+        TxtToggleLibrary.Text = LocalizationManager.Get("Str.Av.Library");
+        TxtBtnRotate.Text = LocalizationManager.Get("Str.Av.Rotate");
+        TxtBtnDelete.Text = LocalizationManager.Get("Str.Toolbar.Delete");
 
-        TxtToggleLibrary.Text = isVi ? "Thư viện" : "Library";
-        TxtBtnRotate.Text = isVi ? "Xoay" : "Rotate";
-        TxtBtnDelete.Text = isVi ? "Xóa" : "Delete";
-
-        TxtEmptyTitle.Text = isVi ? "Mạch mới (Trống)" : "New Circuit (Empty)";
-        TxtEmptySubtitle.Text = isVi
-            ? "Chạm Thư viện để thêm thiết bị hoặc Menu để mở bản vẽ / mạch mẫu"
-            : "Tap Library to add components or Menu to open a file / preset";
+        TxtEmptyTitle.Text = LocalizationManager.Get("Str.Av.EmptyTitle");
+        TxtEmptySubtitle.Text = LocalizationManager.Get("Str.Av.EmptySubtitle");
 
         TxtDrawerTitle.Text = LocalizationManager.Get("Str.Palette.Header");
-        TxtDrawerSubtitle.Text = isVi ? "Chạm thiết bị để đặt vào mạch" : "Tap a device to add to canvas";
-        TxtPresetsHeader.Text = isVi ? "MẠCH MẪU TIÊU CHUẨN (7)" : "STANDARD PRESET CIRCUITS (7)";
+        TxtDrawerSubtitle.Text = LocalizationManager.Get("Str.Av.DrawerSubtitle");
+        TxtPresetsHeader.Text = LocalizationManager.Get("Str.Av.PresetsHeader");
 
-        TxtGrpDrawing.Text = isVi ? "BẢN VẼ & TỆP (.JSON)" : "PROJECT & FILES (.JSON)";
-        TxtMenuNew.Text = isVi ? "Tạo bản vẽ mới" : "New Circuit";
-        TxtMenuOpen.Text = isVi ? "Mở bản vẽ (.json)" : "Open Circuit (.json)";
-        TxtMenuSave.Text = isVi ? "Lưu bản vẽ (.json)" : "Save Circuit (.json)";
-        TxtMenuSaveAs.Text = isVi ? "Lưu thành bản mới (Save As)" : "Save As (.json)";
-        TxtMenuPresets.Text = isVi ? "Mạch mẫu tiêu chuẩn (7)" : "Standard Presets (7)";
+        TxtGrpDrawing.Text = LocalizationManager.Get("Str.Av.GrpDrawing");
+        TxtMenuNew.Text = LocalizationManager.Get("Str.Av.MenuNew");
+        TxtMenuOpen.Text = LocalizationManager.Get("Str.Av.MenuOpen");
+        TxtMenuSave.Text = LocalizationManager.Get("Str.Av.MenuSave");
+        TxtMenuSaveAs.Text = LocalizationManager.Get("Str.Av.MenuSaveAs");
+        TxtMenuPresets.Text = LocalizationManager.Get("Str.Av.MenuPresets");
 
-        TxtGrpWireView.Text = isVi ? "DÂY DẪN & GÓC NHÌN" : "WIRING & VIEW";
-        TxtWireColorLabel.Text = isVi ? "Màu dây (L1 / L2 / L3 / N / PE)" : "Wire Color (L1 / L2 / L3 / N / PE)";
-        TxtGaugeControl.Text = isVi ? "Điều khiển (2px)" : "Control (2px)";
-        TxtGaugePower.Text = isVi ? "Động lực (4px)" : "Power (4px)";
-        TxtMenuFit.Text = isVi ? "Fit toàn mạch" : "Fit to Screen";
-        TxtMenuResetSim.Text = isVi ? "Reset trạng thái mô phỏng" : "Reset Simulation";
+        TxtGrpWireView.Text = LocalizationManager.Get("Str.Av.GrpWireView");
+        TxtWireColorLabel.Text = LocalizationManager.Get("Str.Av.WireColorLabel");
+        TxtGaugeControl.Text = LocalizationManager.Get("Str.Av.GaugeControl");
+        TxtGaugePower.Text = LocalizationManager.Get("Str.Av.GaugePower");
+        TxtMenuFit.Text = LocalizationManager.Get("Str.Av.MenuFit");
+        TxtMenuResetSim.Text = LocalizationManager.Get("Str.Av.MenuResetSim");
 
-        TxtGrpTools.Text = isVi ? "CÔNG CỤ CHUYÊN SÂU" : "ADVANCED TOOLS";
-        TxtMenuSchematic.Text = isVi ? "Mạch nguyên lý (IEC 60617)" : "Schematic Diagram (IEC 60617)";
-        TxtMenuPlcLadder.Text = isVi ? "Lập trình PLC Ladder" : "PLC Ladder Editor";
+        TxtGrpTools.Text = LocalizationManager.Get("Str.Av.GrpTools");
+        TxtMenuSchematic.Text = LocalizationManager.Get("Str.Av.MenuSchematic");
+        TxtMenuPlcLadder.Text = LocalizationManager.Get("Str.Av.MenuPlcLadder");
 
-        TxtGrpSystem.Text = isVi ? "HỆ THỐNG" : "SYSTEM";
-        TxtMenuLang.Text = isVi ? "Ngôn ngữ: Tiếng Việt" : "Language: English";
-        TxtMenuCheckUpdate.Text = isVi ? "Kiểm tra cập nhật" : "Check for Updates";
+        TxtGrpSystem.Text = LocalizationManager.Get("Str.Av.GrpSystem");
+        TxtMenuLang.Text = LocalizationManager.Get("Str.Av.MenuLang");
+        TxtMenuCheckUpdate.Text = LocalizationManager.Get("Str.Update.Title");
 
-        TxtUnsavedTitle.Text = isVi ? "Thay đổi chưa được lưu" : "Unsaved Changes";
-        TxtUnsavedBody.Text = isVi
-            ? "Bản vẽ hiện tại đang có thay đổi chưa lưu. Bạn muốn lưu trước hay bỏ qua thay đổi?"
-            : "Your current circuit has unsaved changes. Would you like to save first or discard them?";
-        TxtUnsavedCancel.Text = isVi ? "Hủy" : "Cancel";
-        TxtUnsavedSaveFirst.Text = isVi ? "Lưu trước" : "Save First";
-        TxtUnsavedDiscard.Text = isVi ? "Bỏ qua & Tiếp tục" : "Discard & Continue";
+        TxtUnsavedTitle.Text = LocalizationManager.Get("Str.Av.UnsavedTitle");
+        TxtUnsavedBody.Text = LocalizationManager.Get("Str.Av.UnsavedBody");
+        TxtUnsavedCancel.Text = LocalizationManager.Get("Str.Dialog.Cancel");
+        TxtUnsavedSaveFirst.Text = LocalizationManager.Get("Str.Av.UnsavedSaveFirst");
+        TxtUnsavedDiscard.Text = LocalizationManager.Get("Str.Av.UnsavedDiscard");
 
         RefreshWireStyleLabel();
         ApplyUiChromeTheme();
@@ -1290,12 +1263,9 @@ public partial class MainView : UserControl
 
     private void RefreshWireStyleLabel()
     {
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
         bool ortho = WiringCanvas.RoutingStyle == WireRoutingStyle.Orthogonal;
         IconMenuWireStyle.Data = AppIcon.ResolveGeometry(ortho ? "Icon.WireOrtho" : "Icon.WireCurved");
-        TxtMenuWireStyle.Text = ortho
-            ? (isVi ? "Kiểu dây: Vuông góc" : "Wire Style: Orthogonal")
-            : (isVi ? "Kiểu dây: Đường cong" : "Wire Style: Curved");
+        TxtMenuWireStyle.Text = LocalizationManager.Get(ortho ? "Str.Av.WireStyleOrtho" : "Str.Av.WireStyleCurved");
     }
 
     private void UpdateProjectLabel()
@@ -1306,22 +1276,17 @@ public partial class MainView : UserControl
     private void UpdateHudState()
     {
         bool isSim = WiringCanvas.CurrentMode == AppMode.Simulation;
-        bool isVi = LocalizationManager.CurrentLanguage == "vi";
 
         UpdateProjectLabel();
 
         IconModeToggle.Data = AppIcon.ResolveGeometry(isSim ? "Icon.Design" : "Icon.Play");
-        TxtModeToggle.Text = isSim
-            ? (isVi ? "Thiết kế" : "Design")
-            : (isVi ? "Mô phỏng" : "Simulate");
+        TxtModeToggle.Text = LocalizationManager.Get(isSim ? "Str.Av.ModeDesign" : "Str.Av.ModeSimulate");
         BtnModeToggle.Classes.Set("HudAccent", isSim);
         BtnModeToggle.Classes.Set("HudSimRun", !isSim);
 
         BtnSimPauseResume.IsVisible = isSim;
         IconSimPauseResume.Data = AppIcon.ResolveGeometry(_isSimPaused ? "Icon.Play" : "Icon.Pause");
-        TxtSimPauseResume.Text = _isSimPaused
-            ? (isVi ? "Tiếp tục" : "Resume")
-            : (isVi ? "Tạm dừng" : "Pause");
+        TxtSimPauseResume.Text = LocalizationManager.Get(_isSimPaused ? "Str.Av.SimResume" : "Str.Av.SimPause");
         BtnSimPauseResume.Classes.Set("HudSimRun", _isSimPaused);
         BtnSimPauseResume.Classes.Set("HudAmber", !_isSimPaused);
 
@@ -1337,8 +1302,8 @@ public partial class MainView : UserControl
         BtnDelete.Classes.Set("HudDanger", !isSim && hasAnySel);
 
         TxtModeBadge.Text = isSim
-            ? (_isSimPaused ? (isVi ? "TẠM DỪNG" : "PAUSED") : (isVi ? "MÔ PHỎNG (50ms)" : "SIMULATING"))
-            : (isVi ? "THIẾT KẾ" : "DESIGN");
+            ? LocalizationManager.Get(_isSimPaused ? "Str.Av.BadgePaused" : "Str.Av.BadgeSimulating")
+            : LocalizationManager.Get("Str.Av.BadgeDesign");
         TxtModeBadge.Foreground = ComponentRenderer.CreateSolid(isSim ? (_isSimPaused ? "#FBBF24" : "#4ADE80") : "#38BDF8");
 
         int devCount = WiringCanvas.Components.Count(c => c is not WireJunctionComponent);

@@ -68,19 +68,19 @@
                 <Button x:Name="BtnBack" Classes="HudBtn HudAccent" Click="OnBackClick">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Back}" Width="16" Height="16" />
-                        <TextBlock x:Name="TxtBtnBack" Text="Mạch đi dây" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtBtnBack" Text="Wiring" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="BtnToggleIecDrawer" Classes="HudBtn" Click="OnToggleIecDrawerClick">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Schematic}" Width="17" Height="17" />
-                        <TextBlock x:Name="TxtToggleIec" Text="Ký hiệu IEC" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtToggleIec" Text="IEC Symbols" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="BtnNetlistCheck" Classes="HudBtn HudGreen" Click="OnRunNetlistCheckClick">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Check}" Width="16" Height="16" />
-                        <TextBlock x:Name="TxtNetlistBtn" Text="Kiểm tra đấu dây" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtNetlistBtn" Text="Netlist Check" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -102,7 +102,7 @@
                     <Button x:Name="BtnUnlink" Classes="HudBtn HudDanger" Height="34" Padding="10,0" Click="OnUnlinkClick">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Unlink}" Width="14" Height="14" />
-                            <TextBlock x:Name="TxtUnlink" Text="Gỡ" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtUnlink" Text="Unlink" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -116,13 +116,13 @@
                 <Button x:Name="BtnSchRotate" Classes="HudBtn" Click="OnRotateClick">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Rotate}" Width="17" Height="17" />
-                        <TextBlock x:Name="TxtSchRotate" Text="Xoay" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtSchRotate" Text="Rotate" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="BtnSchDelete" Classes="HudBtn" Click="OnDeleteClick">
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="17" Height="17" />
-                        <TextBlock x:Name="TxtSchDelete" Text="Xóa" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtSchDelete" Text="Delete" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="BtnSchFit" Classes="HudBtn" Click="OnFitClick">
@@ -149,9 +149,9 @@
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                         <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Schematic}" Width="15" Height="15" Foreground="#38BDF8" />
-                            <TextBlock x:Name="TxtIecHeader" Text="KÝ HIỆU IEC 60617" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtIecHeader" Text="IEC 60617 SYMBOLS" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock x:Name="TxtIecSub" Text="Chạm để đặt vào sơ đồ nguyên lý" FontSize="10.8" Foreground="#94A3B8" />
+                        <TextBlock x:Name="TxtIecSub" Text="Tap to place onto schematic" FontSize="10.8" Foreground="#94A3B8" />
                     </StackPanel>
                     <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseIecDrawerClick">
                         <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
@@ -177,7 +177,7 @@
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,10">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <controls:AppIcon Data="{StaticResource Icon.Check}" Width="16" Height="16" Foreground="#38BDF8" />
-                        <TextBlock x:Name="TxtNetlistTitle" Text="KIỂM TRA ĐẤU DÂY (NETLIST)" FontSize="12.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtNetlistTitle" Text="WIRING NETLIST CHECK" FontSize="12.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
                     </StackPanel>
                     <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseNetlistClick">
                         <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />

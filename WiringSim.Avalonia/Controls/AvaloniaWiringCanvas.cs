@@ -1346,7 +1346,7 @@ public sealed class AvaloniaWiringCanvas : Control
         else if (hasSnapBranch)
         {
             Point snapPt = _hoveredBranchSnapPoint!.Value;
-            string label = LocalizationManager.CurrentLanguage == "vi" ? "Rẽ nhánh T" : "T-Branch";
+            string label = LocalizationManager.Get("Str.Av.TBranch");
             DrawMagneticSnapRing(dc, snapPt, "#F59E0B", label);
         }
     }
