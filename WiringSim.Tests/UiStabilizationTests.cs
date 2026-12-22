@@ -182,6 +182,158 @@ public sealed class UiStabilizationTests
     }
 
     [Fact]
+    public void S51_UiParity_GraphOverlayInPlace_AndLegacyRemoved()
+    {
+        string root = FindSolutionRoot();
+        string wpfControlsDir = Path.Combine(root, "WiringSim", "UI", "Controls");
+        string xamlCsPath = Path.Combine(wpfControlsDir, "PlcLadderEditorControl.xaml.cs");
+        string graphCanvasPath = Path.Combine(wpfControlsDir, "PlcLadderEditorControl.GraphCanvas.cs");
+
+        string xamlCsStripped = StripCommentsAndStrings(File.ReadAllText(xamlCsPath));
+        string graphCanvasStripped = StripCommentsAndStrings(File.ReadAllText(graphCanvasPath));
+
+        // 1. F4 (BH-03): Overlay in-place (OpenInPlaceContactSwitcher & _closingBranchSource) có 0 RenderNetworks() khi mở/đóng/toggle
+        string openSwitcherBody = ExtractMethodBody(graphCanvasStripped, "private void OpenInPlaceContactSwitcher(");
+        int switchKindIdx = openSwitcherBody.IndexOf("SwitchContactKind(", StringComparison.Ordinal);
+        Assert.True(switchKindIdx > 0, "OpenInPlaceContactSwitcher must invoke SwitchContactKind on kind change.");
+        int afterRowClickIdx = openSwitcherBody.IndexOf("listStack.Children.Add(rowBtn)", switchKindIdx, StringComparison.Ordinal);
+        Assert.True(afterRowClickIdx > switchKindIdx, "OpenInPlaceContactSwitcher must append switcher option rows.");
+
+        // Mở popup / toggle tắt khi đang mở / click lại cùng loại tiếp điểm / đóng bằng Esc / sự kiện Closed: 0 RenderNetworks()
+        Assert.Equal(0, CountOccurrences(openSwitcherBody[..switchKindIdx], "RenderNetworks()"));
+        Assert.Equal(0, CountOccurrences(openSwitcherBody[afterRowClickIdx..], "RenderNetworks()"));
+        // Duy nhất 1 RenderNetworks() trong nhánh đổi sang loại tiếp điểm khác
+        Assert.Equal(1, CountOccurrences(openSwitcherBody, "RenderNetworks()"));
+        Assert.Contains("CloseInPlaceContactSwitcherPopup()", openSwitcherBody[..switchKindIdx]);
+        Assert.Contains("Key.Escape", openSwitcherBody[afterRowClickIdx..]);
+        Assert.Contains("popup.IsOpen = true", openSwitcherBody[afterRowClickIdx..]);
+
+        string closePopupBody = ExtractMethodBody(graphCanvasStripped, "private void CloseInPlaceContactSwitcherPopup()");
+        Assert.Equal(0, CountOccurrences(closePopupBody, "RenderNetworks()"));
+
+        string closeBranchGraphBody = ExtractMethodBody(graphCanvasStripped, "private void CloseParallelBranchGraph()");
+        Assert.Equal(0, CountOccurrences(closeBranchGraphBody, "RenderNetworks()"));
+        Assert.Contains("SetClosingBranchSourceInPlace(", closeBranchGraphBody);
+
+        string setClosingBody = ExtractMethodBody(graphCanvasStripped, "private void SetClosingBranchSourceInPlace(");
+        Assert.Equal(0, CountOccurrences(setClosingBody, "RenderNetworks()"));
+        Assert.Contains("_closingBranchSource = source", setClosingBody);
+        Assert.Contains("UpdateCloseBranchEscapeHook()", setClosingBody);
+        Assert.Contains("UpdateCloseBranchOverlayInPlace(", setClosingBody);
+
+        string updateCloseOverlayBody = ExtractMethodBody(graphCanvasStripped, "private void UpdateCloseBranchOverlayInPlace(");
+        Assert.Equal(0, CountOccurrences(updateCloseOverlayBody, "RenderNetworks()"));
+
+        string clearOverlaysBody = ExtractMethodBody(graphCanvasStripped, "private void ClearInPlaceGraphOverlays()");
+        Assert.Equal(0, CountOccurrences(clearOverlaysBody, "RenderNetworks()"));
+        Assert.Contains("CloseInPlaceContactSwitcherPopup()", clearOverlaysBody);
+        Assert.Contains("UpdateCloseBranchEscapeHook()", clearOverlaysBody);
+
+        string escHookBody = ExtractMethodBody(graphCanvasStripped, "private void OnWindowPreviewKeyDownForInPlaceOverlay(");
+        Assert.Equal(0, CountOccurrences(escHookBody, "RenderNetworks()"));
+        Assert.Contains("Key.Escape", escHookBody);
+        Assert.Contains("CloseInPlaceContactSwitcherPopup()", escHookBody);
+        Assert.Contains("SetClosingBranchSourceInPlace(null)", escHookBody);
+
+        Assert.Contains("cancelBtn.Click += (_, _) => SetClosingBranchSourceInPlace(null)", graphCanvasStripped);
+        Assert.Contains("SetClosingBranchSourceInPlace(wasActive ? null :", graphCanvasStripped);
+
+        // 2. IsDoubleClickEvent( trên toàn bộ mã nguồn production:
+        //    đúng 1 định nghĩa tại xaml.cs, 0 điểm gọi tại xaml.cs, đúng 6 điểm gọi tại GraphCanvas.cs, 0 ở tệp khác
+        string[] productionRoots =
+        [
+            Path.Combine(root, "WiringSim"),
+            Path.Combine(root, "WiringSim.Core"),
+            Path.Combine(root, "WiringSim.Avalonia")
+        ];
+        int totalProdDefs = 0;
+        int totalProdCalls = 0;
+        int xamlDefs = 0;
+        int xamlCalls = 0;
+        int graphCalls = 0;
+
+        foreach (string prodRoot in productionRoots)
+        {
+            foreach (string filePath in Directory.EnumerateFiles(prodRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(root, filePath).Replace('\\', '/');
+                if (rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
+                    rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string stripped = StripCommentsAndStrings(File.ReadAllText(filePath));
+                int totalOcc = CountOccurrences(stripped, "IsDoubleClickEvent(");
+                if (totalOcc == 0) continue;
+
+                int defOcc = Regex.Matches(stripped, @"\bbool\s+IsDoubleClickEvent\(").Count;
+                int callOcc = totalOcc - defOcc;
+                totalProdDefs += defOcc;
+                totalProdCalls += callOcc;
+
+                if (string.Equals(Path.GetFullPath(filePath), Path.GetFullPath(xamlCsPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    xamlDefs += defOcc;
+                    xamlCalls += callOcc;
+                }
+                else if (string.Equals(Path.GetFullPath(filePath), Path.GetFullPath(graphCanvasPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    graphCalls += callOcc;
+                }
+                else
+                {
+                    Assert.Fail($"Unexpected IsDoubleClickEvent occurrence in {rel} (defs={defOcc}, calls={callOcc}).");
+                }
+            }
+        }
+
+        Assert.Equal(1, xamlDefs);
+        Assert.Equal(0, xamlCalls);
+        Assert.Equal(6, graphCalls);
+        Assert.Equal(1, totalProdDefs);
+        Assert.Equal(6, totalProdCalls);
+
+        // 3. B2-cleanup (BH-04, §4.2): 6 hàm Legacy = 0 định nghĩa/tham chiếu và 2 dict Legacy = 0 khai báo/tham chiếu
+        //    trên toàn bộ PlcLadderEditorControl*.cs
+        string[] ladderPartialFiles = Directory.GetFiles(wpfControlsDir, "PlcLadderEditorControl*.cs");
+        Assert.Equal(5, ladderPartialFiles.Length);
+
+        string[] removedLegacySymbols =
+        [
+            "RenderNetworksLegacy",
+            "BuildElementVisual",
+            "NavigateHorizontal",
+            "NavigateVertical",
+            "UpdateSelectionVisualsInPlace",
+            "SelectAndScrollNode",
+            "_nodeSelectionBorders",
+            "_emptySlotBorders"
+        ];
+
+        foreach (string partialPath in ladderPartialFiles)
+        {
+            string stripped = StripCommentsAndStrings(File.ReadAllText(partialPath));
+            string fileName = Path.GetFileName(partialPath);
+            foreach (string sym in removedLegacySymbols)
+            {
+                Assert.Equal(0, CountOccurrences(stripped, sym));
+                Assert.False(
+                    Regex.IsMatch(stripped, $@"\b{Regex.Escape(sym)}\b"),
+                    $"Removed Legacy symbol '{sym}' still found in {fileName}.");
+            }
+        }
+
+        // 4. Đóng WARN-B2-1(a) & WARN-B2-1(b) trong PlcLadderEditorControl.xaml.cs
+        string wpfBindPlcBody = ExtractMethodBody(xamlCsStripped, "public void BindPlc(");
+        Assert.Contains("_tagLiveTextBlocks.Clear()", wpfBindPlcBody);
+        Assert.Contains("_sysTagLiveEntries.Clear()", wpfBindPlcBody);
+
+        Assert.Contains("Unloaded += OnEditorUnloaded;", xamlCsStripped);
+        string unloadedBody = ExtractMethodBody(xamlCsStripped, "private void OnEditorUnloaded(");
+        Assert.Contains("ClearInPlaceGraphOverlays()", unloadedBody);
+        Assert.Contains("UpdateCloseBranchEscapeHook()", unloadedBody);
+    }
+
+    [Fact]
     public void S52_UiParity_BindPlcNoDuplicateRebuild_AndMonitor10Hz()
     {
         string root = FindSolutionRoot();

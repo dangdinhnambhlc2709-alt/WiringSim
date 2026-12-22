@@ -503,9 +503,7 @@ public partial class PlcLadderEditorControl
         NetworksContainer.Children.Clear();
         _renderedNodeVisuals.Clear();
         _renderedPinVisuals.Clear();
-        _nodeSelectionBorders.Clear();
         _networkCardBorders.Clear();
-        _emptySlotBorders.Clear();
         _liveOnlineUpdaters.Clear();
         _graphRailLines.Clear();
         _graphEmptyHintBorders.Clear();
