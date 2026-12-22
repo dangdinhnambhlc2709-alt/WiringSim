@@ -2,15 +2,15 @@
 
 > **Canary UTF-8:** `» ← %DB`
 
-- **Phiên bản đặc tả (Spec Version):** `v1.4`
-- **Trạng thái (Status):** `APPROVED` *(G4 ký gốc 2026-12-18, ký lại v1.2, v1.3 & v1.4 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; mở batch vá P0 `G5-fix` thêm `BH-11`/`REQ-08`/`S59`, mốc dự phóng `151/151`; giữ N1–N4 và cập nhật ánh xạ test N2)*
+- **Phiên bản đặc tả (Spec Version):** `v1.5`
+- **Trạng thái (Status):** `IMPLEMENTED` *(G4 ký gốc 2026-12-18, ký lại v1.2, v1.3 & v1.4 và ký đóng v1.5 ngày 2026-12-22 bởi Đặng Đình Nam — giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android; hoàn tất `B1 → B3 → B4 → B2 → B2-cleanup → B5 → G5-fix`, PASS trọn bộ 7 mục G5 Smoke PC + Android, đạt mốc `151/151` Passed và ratchet `00_PROJECT_INVARIANTS.md` lên `v1.5`)*
 - **Ưu tiên (Priority):** `P1`
-- **Mốc nền hiện hành:** `4e9e2f3` (`main...origin/main`) · `141/141` Unit Tests Passed (`87 + 35 + 16 + 3`) · `0 Error / 0 C# Warning` (`2` cảnh báo đóng gói Android `XA0141` đã biết) · `S30 = S49 TotalAlloc = 0 B`
-- **Mốc nền dự phóng sau FEAT-004:** **`151/151`** Unit Tests Passed (`141 + 10` `[Fact]` từ `S50..S59`)
+- **Mốc nền đầu vào:** `4e9e2f3` (`main...origin/main`) · `141/141` Unit Tests Passed (`87 + 35 + 16 + 3`) · `0 Error / 0 C# Warning` (`2` cảnh báo đóng gói Android `XA0141` đã biết) · `S30 = S49 TotalAlloc = 0 B`
+- **Mốc nền đạt sau FEAT-004:** **`151/151`** Unit Tests Passed (`87 + 35 + 16 + 3 + 10`, `S50..S59`; `0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`; `S30 = S49 = 0 B`)
 - **Phạm vi nền tảng:** `WiringSim.Core` (**0** sửa tệp `.cs` lõi), `WiringSim` (WPF), `WiringSim.Avalonia` (Cross-Platform/Mobile), `WiringSim.Tests` (xUnit). **`0` tệp `WiringSim.Android` bị sửa** *(bảo toàn tiền lệ `FEAT-002/003`)*.
 - **Tham chiếu bắt buộc:**
   - `specs/TEMPLATE_FEATURE_SPEC.md` (`v1.1`, 10 mục)
-  - `specs/00_PROJECT_INVARIANTS.md` (`v1.4`)
+  - `specs/00_PROJECT_INVARIANTS.md` (`v1.5`)
   - `specs/FEAT-003-PLC-Branch-Parity-Hardening.md` (`v1.0 IMPLEMENTED` @ `4e9e2f3`)
   - `D:\APPS\FEAT004_Survey_Step0_v2.md` (báo cáo khảo sát Bước 0 chỉ đọc)
   - `D:\APPS\FEAT004_G2_G3_Report.md` (báo cáo kiểm chứng G2+G3 chỉ đọc)
@@ -209,13 +209,13 @@
 - `PlcBranchAndLayoutTests.cs`: bảo toàn nguyên vẹn `12` `[Fact]` (`S47..S49` tại `:480, :531, :618`).
 - `S30 = S49 TotalAlloc = 0 B`.
 
-### 10.2. Cổng kiểm duyệt bắt buộc trước khi lập trình (`G1..G4`)
+### 10.2. Cổng kiểm duyệt (`G1..G5`)
 
 - [x] **G1** — Chủ dự án chốt `[VERIFY-14..21]` (`2026-12-18`, phương án `(B)`, `0` tệp Android, tách `B2-cleanup`, dự phóng `150/150`).
 - [x] **G2** — Kiểm chứng mã nguồn, `Single-Active-FEAT` & Allowlist (`2026-12-18`, `FEAT004_G2_G3_Report.md`: loại `CircuitSerializer.cs`, bỏ `MainWindow.xaml.cs` khỏi `B1`, xác nhận `DEV-11`).
 - [x] **G3** — Kiểm chứng hồi quy & va chạm tên (`2026-12-18`: `0 Error / 0 C# Warning`, `141/141 Passed`, `0` va chạm `S50..S58`).
 - [x] **G4** — Chủ dự án (Đặng Đình Nam) ký `APPROVED`, khóa cứng Allowlist §4.3 → **chỉ sau bước này mới sửa `.cs`/`.xaml`/`.axaml`**.
-- [ ] **G5** — Smoke thiết bị thật trên PC WPF (Lenovo LOQ 15APH8) & Android (Xiaomi 17), chạy lại trọn bộ 7 mục **SAU `G5-fix`** (kèm `G5-smoke-lite` xác nhận 0 crash khởi tạo/runtime trước khi ratchet `v1.5`).
+- [x] **G5** — PASS trọn bộ 7 mục trên PC (Lenovo LOQ 15APH8, WPF) & Android (xác nhận bởi Chủ dự án Đặng Đình Nam ngày 2026-12-22; đóng `WARN-P0-1` sau `G5-fix` `fba0da4`; không bịa số đo ms rời ngoài headless `S30/S54`).
 
 ### 10.3. Changelog
 
@@ -224,6 +224,25 @@
 - **`v1.2` (`2026-12-22`):** Mở rộng Allowlist `B2-cleanup` trong `§4.3` thêm `WiringSim/UI/Controls/PlcLadderEditorControl.GraphCanvas.cs` (giới hạn đúng 2 dòng xóa `.Clear()` tại `L506` và `L508` của `_nodeSelectionBorders`/`_emptySlotBorders` trong `RenderNetworksGraph()`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên tên `S51`, `BH-03`/`BH-04`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
 - **`v1.3` (`2026-12-22`):** Mở rộng Allowlist `B5` trong `§4.3` thêm `WiringSim/UI/Controls/WiringCanvasControl.cs` giới hạn **comment-only** để đóng `DEV-12` tại cả 2 canvas (`WPF_COMMENT_ONLY_GATE`); tổng số đường dẫn duy nhất vẫn giữ nguyên `21` (`0` tệp Android); giữ nguyên `S53`/`S58`, `BH-08`/`BH-09`, `N1–N4` và mọi khóa bất biến; Chủ dự án ký lại G4.
 - **`v1.4` (`2026-12-22`):** Mở batch vá P0 **`G5-fix`** (Allowlist 2 tệp đã có sẵn: `PlcLadderEditorControl.Tables.cs`, `UiStabilizationTests.cs`) sau crash `.cctor()` (`NullReferenceException` tại `CreateBrush`) phát hiện ở G5 Smoke; thêm `BH-11` / `REQ-08` / `S59` (`S59_PlcEditorStaticInitOrder_BrushCacheLazyInit`); nâng mốc dự phóng `150 → 151/151` (`10` `[Fact]`); bổ sung cổng `[ ] G5` và quy tắc `G5-smoke-lite`; giữ nguyên `21` đường dẫn duy nhất (`0` tệp Android) và mọi khóa bất biến; Chủ dự án ký lại G4.
+- **`v1.5` (`2026-12-22`):** Đóng **`FEAT-004`** (`APPROVED → IMPLEMENTED`), tích `[x] G5` (PASS trọn bộ 7 mục PC + Android), chốt mốc nền **`151/151` Passed** (`0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`, giữ `2` cảnh báo đóng gói Android `XA0141`; `S30 = S49 = 0 B`, số đo `G5-fix`: `S30 TotalAlloc = 0 B | 0,0091 ms/scan`), ratchet `specs/00_PROJECT_INVARIANTS.md` từ `v1.4 → v1.5`, và ghi danh mục `WARN`/`INFO` bàn giao sang `FEAT-005` (i18n English-first) và `FEAT-006` (3D Lab DirectX 11 / HelixToolkit.Wpf.SharpDX + Điện–Khí nén).
+  - **Chuỗi commit Spec:** `28dd06a` (`v1.1`), `07d6691` (`v1.2`), `971751c` (`v1.3`), `1fbe49d` (`v1.4`).
+  - **Chuỗi commit Code/Tests:** `cd4cf47` (`B1`, `142/142`), `8a2f7d0` (`B3`, `143/143`), `43ec3ac` (`B4`, `146/146`), `089af40` (`B2`, `147/147`), `8a31eb0` (`B2-cleanup`, `148/148`), `d6c7e68` (`B5`, `150/150`), `fba0da4` (`G5-fix`, `151/151`).
+
+### 10.4. Danh mục `WARN` / `INFO` bàn giao (`FEAT-005` i18n · `FEAT-006` 3D Lab)
+
+**Bàn giao `FEAT-005` — I18N English-First:**
+- `INFO-B2-2` (trước là `WARN-B2-2`) — `PlcLadderView.RefreshLocalizedTexts` rà `_tagsTabDirty` khi đổi ngôn ngữ lúc tab Tags ẩn. **G5 Smoke mục 6 PASS (không tái hiện) ⇒ hạ cấp xuống INFO**; giữ hạng mục hardening trong `FEAT-005`.
+
+**Bàn giao `FEAT-006` — 3D Lab (DirectX 11 / HelixToolkit.Wpf.SharpDX) + Điện–Khí nén:**
+- `WARN-DashedPen` — 2 điểm cấp phát `Pen` nét đứt ngoài Allowlist `B4` (`ComponentRenderer.Contactor.cs:127`, `ComponentRenderer.Sources.cs:256`) chuyển sang `CreateDashedPen`.
+- `WARN-AvaloniaCacheableFalse` — Avalonia chưa có điểm gọi `cacheable: false`; bổ sung đối xứng khi mở rộng renderer.
+- `INFO-1` — `PartRotationCache` 2048 ô (bước 0.5°) với ≥3 động cơ quay ở tọa độ rời rạc: miss tăng nhẹ, không flush-all.
+- `INFO-B2c-2` — `StartInlineEdit` / `CancelInlineEdit` / `_inlineEditNode` còn sót sau `B2-cleanup` (0 warning, đã vô hại).
+- `INFO-B2c-5` — `S51` / `S59` khóa cứng 5 tệp partial `PlcLadderEditorControl*.cs` + 8 ký hiệu Legacy; thêm partial mới phải cập nhật counts cùng commit.
+- `INFO-STATIC-1` — giữ kiểm tra tĩnh thứ tự khởi tạo `static` khi thêm lớp partial dùng cache tĩnh.
+- `INFO-G5fix-2` — giả định UI thread STA cho `EditorBrushCache` lazy-init; nếu phát sinh truy cập off-thread thì chuyển sang nested static holder (CLR bảo đảm lazy thread-safe).
+
+**Housekeeping ngoài phạm vi FEAT:** `WARN-BuildEnv` đã đóng cho `B5`; phần còn lại là cài workload `wasm-tools-net10` cho SDK 11 hoặc pin SDK 10.0.405 — xử lý như chore môi trường, không tính vào Allowlist FEAT.
 
 ---
 
@@ -257,4 +276,9 @@
 ### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.4` (`2026-12-22`)
 
 > **Tuyên bố ký chốt:** "Tôi ký chốt spec `specs/FEAT-004-UI-Performance-Stabilization.md` v1.4 (G4 lại) ngày 2026-12-22: mở batch vá P0 `G5-fix` (2 tệp đã có trong Allowlist §4.3), thêm `BH-11` / `REQ-08` / `S59` (`S59_PlcEditorStaticInitOrder_BrushCacheLazyInit`), nâng mốc dự phóng `150 → 151/151` (`10` `[Fact]`); giữ nguyên 21 đường dẫn duy nhất / 0 tệp Android và mọi khóa bất biến."
+> — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
+
+### Biên bản ký đóng `FEAT-004` — Spec `v1.5` (`IMPLEMENTED`, `2026-12-22`)
+
+> **Tuyên bố ký đóng:** "Tôi xác nhận PASS trọn bộ 7 mục G5 Smoke trên PC (Lenovo LOQ 15APH8, WPF) & Android sau `G5-fix` (`fba0da4`), đóng `WARN-P0-1`, chuyển `specs/FEAT-004-UI-Performance-Stabilization.md` từ `v1.4 APPROVED` sang `v1.5 IMPLEMENTED` và nâng mốc nền `specs/00_PROJECT_INVARIANTS.md` từ `v1.4` (`141/141`) lên `v1.5` (`151/151` Passed, `0 Failed`, `0 Skipped`, `0 Error / 0 C# Warning`, `S30 = S49 = 0 B`, giữ nguyên `0` tệp Android, `0` tệp Core `.cs`, `AdvanceForScan` và 4 khóa `Str.Plc.*`)."
 > — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`

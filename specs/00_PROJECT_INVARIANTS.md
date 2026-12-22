@@ -1,7 +1,7 @@
 # 00 — Quy Tắc Bất Biến Của Dự Án WiringSim (Project Invariants)
 
-- **Phiên bản (Version):** `v1.4`
-- **Ngày cập nhật:** `2026-12-15`
+- **Phiên bản (Version):** `v1.5`
+- **Ngày cập nhật:** `2026-12-22`
 - **Phạm vi áp dụng:** Toàn bộ đặc tả `specs/FEAT-*.md` và mọi lượt triển khai trong quy trình **Spec-Driven Development (SDD)** của **WiringSim**.
 
 > Tài liệu này là **hiến pháp kỹ thuật (Project Invariants)** của WiringSim. Mọi thay đổi mã nguồn không được phép vi phạm bất kỳ quy tắc nào dưới đây trừ khi được ghi nhận tường minh vào **Sổ lệch chuẩn (`DEV-xx`)** của đặc tả tính năng và có phê duyệt từ chủ dự án.
@@ -64,11 +64,11 @@ Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng
 
 1. **Bảo toàn tuyệt đối bộ kiểm thử hiện có & Quy trình nâng mốc nền sau mỗi merge:**
    - **Cấm** sửa đổi, vô hiệu hóa (`Skip`) hoặc xóa bất kỳ Unit Test hiện có nào để ép kết quả xanh.
-   - **Mốc nền kiểm thử hiện hành (Current Test Baseline):** **141/141 Unit Tests Passed** (`WiringSim.Tests`, 0 Failed, 0 Skipped — gồm **87** xUnit cases nền cũ + **35** xUnit cases thực tế từ **30** kịch bản `S01..S30` của `FEAT-001` + **16** xUnit cases thực tế từ **16** kịch bản `S31..S46` của `FEAT-002` + **3** xUnit cases thực tế từ **3** kịch bản `S47..S49` của `FEAT-003`), biên dịch toàn Solution **0 Error, 0 C# Warning** (`WiringSim.Core`, `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android`, `WiringSim.Tests`).
+   - **Mốc nền kiểm thử hiện hành (Current Test Baseline):** **151/151 Unit Tests Passed** (`WiringSim.Tests`, 0 Failed, 0 Skipped — gồm **87** xUnit cases nền cũ + **35** xUnit cases thực tế từ **30** kịch bản `S01..S30` của `FEAT-001` + **16** xUnit cases thực tế từ **16** kịch bản `S31..S46` của `FEAT-002` + **3** xUnit cases thực tế từ **3** kịch bản `S47..S49` của `FEAT-003` + **10** xUnit cases thực tế từ **10** kịch bản `S50..S59` của `FEAT-004`), biên dịch toàn Solution **0 Error, 0 C# Warning** (`WiringSim.Core`, `WiringSim`, `WiringSim.Avalonia`, `WiringSim.Android`, `WiringSim.Tests`; giữ nguyên ghi chú `2` cảnh báo đóng gói Android `XA0141` của `SkiaSharp.NativeAssets.Android 2.88.9`). Khóa bất biến & hiệu năng bảo toàn nguyên văn: `S30 = S49 = 0 B` (số đo `G5-fix`: `S30 TotalAlloc = 0 B | 0,0091 ms/scan`), `AdvanceForScan` (`1` định nghĩa tại `PlcScanScheduler.cs:41` + `1` điểm gọi tại `PlcCompilerAndRuntime.cs:1400`), và 4 khóa `Str.Plc.*` (`Strings.vi.json` & `Strings.en.json` tại `:475` `Str.Plc.OpenBranch`, `:476` `Str.Plc.CloseBranch`, `:506` `Str.Plc.ErrOpenBranchNoOutput`, `:507` `Str.Plc.ErrEmptyParallel`).
    - **Quy trình nâng mốc nền (Baseline Ratchet Protocol):**
      1. Mỗi đặc tả `FEAT-xxx` bắt buộc bổ sung bộ kiểm thử mới tương ứng với Ma trận kiểm thử trong đặc tả (ví dụ `FEAT-001` bổ sung `30` kịch bản `S01`..`S30`, tương ứng `35` xUnit cases thực tế do `S28` dùng `[Theory]` với 6 kiểu nguyên).
      2. **Quy tắc đếm chuẩn (Actual xUnit Case Count):** Mốc nền ratchet luôn đếm theo **tổng số xUnit case thực tế** mà trình chạy `dotnet test` báo cáo (mỗi `[Fact]` = 1 case; mỗi dòng `[InlineData]` / `[MemberData]` của `[Theory]` = 1 case), **KHÔNG** đếm theo số mã kịch bản `S`.
-     3. Ngay trong hoặc ngay sau khi commit/merge `FEAT-xxx` vào nhánh chính (`main`/`master`) với 100% test xanh, **bắt buộc cập nhật mốc nền tại mục này** theo công thức `Baseline_mới = Baseline_cũ + Số_xUnit_case_thực_tế_của_FEAT` (đã hoàn tất sau `FEAT-001`: **`87 + 35 = 122`**, sau `FEAT-002`: **`122 + 16 = 138`** và sau `FEAT-003`: **`138 + 3 = 141`** Unit Tests Passed).
+     3. Ngay trong hoặc ngay sau khi commit/merge `FEAT-xxx` vào nhánh chính (`main`/`master`) với 100% test xanh, **bắt buộc cập nhật mốc nền tại mục này** theo công thức `Baseline_mới = Baseline_cũ + Số_xUnit_case_thực_tế_của_FEAT` (đã hoàn tất sau `FEAT-001`: **`87 + 35 = 122`**, sau `FEAT-002`: **`122 + 16 = 138`**, sau `FEAT-003`: **`138 + 3 = 141`**, và sau `FEAT-004`: **`141 + 10 = 151`** — tổng `87 + 35 + 16 + 3 + 10 = 151/151` Unit Tests Passed).
      4. Mốc nền chỉ được phép **tăng đơn điệu**, không bao giờ hạ xuống.
 2. **Kỷ luật Spec trước — Code sau (Spec-First Discipline) & Khóa Allowlist:**
    - Không viết hoặc sửa mã nguồn `.cs` trước khi đặc tả `specs/FEAT-xxx-*.md` hoàn tất đầy đủ 4 cổng kiểm duyệt (`G1` chốt `[VERIFY]`, `G2` kiểm chứng mã nguồn & Allowlist, `G3` kiểm chứng test hồi quy, `G4` ký chốt `APPROVED`).
@@ -79,6 +79,8 @@ Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng
 4. **Minh bạch điểm chưa chắc chắn (`[VERIFY]`) & Sổ lệch chuẩn (`DEV-xx`):**
    - Mọi hành vi biên hoặc lựa chọn thiết kế có nhiều cách hiểu phải gắn nhãn `[VERIFY]` và chốt phương án trước khi code.
    - Mọi sai khác có chủ đích giữa hành vi WiringSim với phần cứng Siemens S7-1200 thực tế (ví dụ do tương thích ngược test cũ hoặc giới hạn môi trường mô phỏng) phải ghi nhận vào **Sổ lệch chuẩn (`DEV-xx`)** của đặc tả.
+5. **Sổ bài học quy trình — Bắt buộc `G5-smoke-lite` sau mỗi batch cho các FEAT kế tiếp:**
+   - Rút kinh nghiệm từ sự cố crash `.cctor()` `WARN-P0-1` (`NullReferenceException` do thứ tự khởi tạo `static` giữa các tệp `partial` phát hiện tại G5 Smoke của `FEAT-004`), mọi batch có thay đổi tầng UI ở các `FEAT` kế tiếp phải chạy kiểm tra khói nhanh **`G5-smoke-lite`** (khởi chạy thực tế các màn hình/control bị tác động để xác nhận `0` crash `.cctor()`/runtime) ngay sau khi build + xUnit xanh, trước khi chuyển sang batch tiếp theo.
 
 ---
 
@@ -97,7 +99,17 @@ Dự án WiringSim tổ chức theo kiến trúc 4 tầng độc lập rõ ràng
 
 ---
 
+### Bảng hoàn tất FEAT (Baseline Ratchet History)
+
+| FEAT | Phiên bản đóng | Mốc nền sau đóng | Công thức xUnit case | Ghi chú chính |
+|---|---|---|---|---|
+| **FEAT-001** | `v1.2 IMPLEMENTED` (`ed985e2`) | `122/122` | `87 + 35` (`S01..S30`) | S7-1200 Fidelity P0; `S30 TotalAlloc = 0 B` |
+| **FEAT-002** | `v1.2 IMPLEMENTED` | `138/138` | `122 + 16` (`S31..S46`) | DataBlock Editor UI & WPF ↔ Avalonia parity |
+| **FEAT-003** | `v1.0 IMPLEMENTED` (`4e9e2f3`) | `141/141` | `138 + 3` (`S47..S49`) | PLC Branch parity hardening; `S30 = S49 = 0 B` |
+| **FEAT-004** | `v1.5 IMPLEMENTED` (`fba0da4` + close) | `151/151` | `141 + 10` (`S50..S59`) | UI Performance & Stability Stabilization (`0` tệp Android, `0` Core `.cs`); vá P0 `G5-fix` |
+
 ### Changelog (`00_PROJECT_INVARIANTS.md`)
+- **`v1.5` (2026-12-22):** Nâng mốc nền kiểm thử §5 từ **`141 → 151/151`** Unit Tests Passed sau khi hoàn tất & đóng `FEAT-004` (`v1.5 IMPLEMENTED` — `87` nền cũ + `35` `FEAT-001` `S01..S30` + `16` `FEAT-002` `S31..S46` + `3` `FEAT-003` `S47..S49` + `10` `FEAT-004` `S50..S59`); `0 Error / 0 C# Warning` (giữ `2` cảnh báo đóng gói Android `XA0141` từ `SkiaSharp.NativeAssets.Android 2.88.9`); bảo toàn `S30 = S49 = 0 B` (số đo `G5-fix`: `S30 TotalAlloc = 0 B | 0,0091 ms/scan`), `AdvanceForScan` (`1` def + `1` call) và 4 khóa `Str.Plc.*` (`vi` + `en` tại `:475, :476, :506, :507`); bổ sung sổ bài học quy trình áp dụng **`G5-smoke-lite`** sau mỗi batch cho các FEAT kế tiếp (từ crash `.cctor()` `WARN-P0-1`).
 - **`v1.4` (2026-12-15):** Nâng mốc nền 138 → 141/141 sau FEAT-003 (87 nền + 35 FEAT-001 + 16 FEAT-002 + 3 FEAT-003 S47..S49); 0 Error/0 C# Warning; S30=S49 TotalAlloc=0 B.
 - **`v1.3` (2026-12-10):** Nâng mốc nền kiểm thử §5 từ **`122 → 138/138`** Unit Tests Passed sau khi hoàn tất toàn bộ `FEAT-002` (`v1.2 IMPLEMENTED` — Batch B1 Core + B1-Fix + Batch B2 UI parity WPF ↔ Avalonia + `S40..S42`: `87` nền cũ + `35` từ `FEAT-001` `S01..S30` + `16` từ `FEAT-002` `S31..S46`; `0 Error / 0 C# Warning`; `S30 TotalAlloc = 0 B`).
 - **`v1.2` (2026-12-06):** Nâng mốc nền kiểm thử §5 từ **`87 → 122/122`** Unit Tests Passed sau khi hoàn tất và commit `FEAT-001` (`v1.2`, commit `ed985e2`) vào nhánh `main` (`87` nền cũ + `35` xUnit cases thực tế từ `30` kịch bản `S01..S30`); chuẩn hóa quy tắc ratchet đếm theo **xUnit case thực tế** (không đếm theo số mã kịch bản); gỡ phụ thuộc vòng tròn giữa §5 và §6 bằng cách tách bước nâng mốc nền (ratchet) khỏi điều kiện tiên quyết của trạng thái `IMPLEMENTED`.
