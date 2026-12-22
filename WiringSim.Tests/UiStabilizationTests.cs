@@ -20,7 +20,7 @@ using Xunit.Abstractions;
 namespace WiringSim.Tests;
 
 /// <summary>
-/// Bộ kiểm thử ổn định hóa giao diện &amp; hiệu năng cho FEAT-004 (S50..S58).
+/// Bộ kiểm thử ổn định hóa giao diện &amp; hiệu năng cho FEAT-004 (S50..S59).
 /// Theo DEV-14: kiểm thử logic &amp; parity tĩnh headless trên net8.0.
 /// </summary>
 public sealed class UiStabilizationTests
@@ -823,6 +823,110 @@ public sealed class UiStabilizationTests
         Assert.Contains("AppMode.Simulation", currentModeBody);
         Assert.Contains("WakeAnimationLoop()", currentModeBody);
         Assert.Contains("_animTimer.Stop()", currentModeBody);
+    }
+
+    [Fact]
+    public void S59_PlcEditorStaticInitOrder_BrushCacheLazyInit()
+    {
+        string root = FindSolutionRoot();
+        string wpfControlsDir = Path.Combine(root, "WiringSim", "UI", "Controls");
+        string tablesPath = Path.Combine(wpfControlsDir, "PlcLadderEditorControl.Tables.cs");
+
+        string[] ladderPartialFiles = Directory.GetFiles(wpfControlsDir, "PlcLadderEditorControl*.cs");
+        Assert.Equal(5, ladderPartialFiles.Length);
+
+        string tablesRaw = File.ReadAllText(tablesPath);
+        string tablesStripped = StripCommentsAndStrings(tablesRaw);
+
+        // (a) EditorBrushCache khai báo nullable và KHÔNG có field initializer tại khai báo
+        const string expectedFieldDecl = "private static Dictionary<string, SolidColorBrush>? EditorBrushCache;";
+        Assert.Contains(expectedFieldDecl, tablesStripped);
+        Assert.Equal(1, CountOccurrences(tablesStripped, expectedFieldDecl));
+        Assert.DoesNotContain("Dictionary<string, SolidColorBrush> EditorBrushCache = new", tablesStripped);
+
+        // (b) Thân CreateBrush dùng lazy-init 'EditorBrushCache ??= new(' trước mọi truy cập cache
+        string createBrushBody = ExtractMethodBody(tablesStripped, "private static SolidColorBrush CreateBrush(");
+        int lazyInitIdx = createBrushBody.IndexOf("EditorBrushCache ??= new(", StringComparison.Ordinal);
+        Assert.True(lazyInitIdx > 0, "CreateBrush must lazy-initialize EditorBrushCache via 'EditorBrushCache ??= new('.");
+        Assert.Equal(1, CountOccurrences(createBrushBody, "EditorBrushCache"));
+        Assert.Contains("StringComparer.OrdinalIgnoreCase", createBrushBody);
+        Assert.Contains(".Freeze()", createBrushBody);
+
+        string beforeLazyInit = createBrushBody[..lazyInitIdx];
+        Assert.DoesNotContain("cache.", beforeLazyInit);
+        Assert.DoesNotContain("cache[", beforeLazyInit);
+
+        int tryGetIdx = createBrushBody.IndexOf("cache.TryGetValue(", StringComparison.Ordinal);
+        int assignIdx = createBrushBody.IndexOf("cache[", StringComparison.Ordinal);
+        Assert.True(tryGetIdx > lazyInitIdx, "CreateBrush must lazy-init EditorBrushCache before cache.TryGetValue.");
+        Assert.True(assignIdx > lazyInitIdx, "CreateBrush must lazy-init EditorBrushCache before cache[...] write.");
+
+        // (c) Đếm field brush tĩnh gọi CreateBrush trên cả 5 tệp partial PlcLadderEditorControl*.cs:
+        //     GraphCanvas.cs = 13, Tables.cs = 2, 3 tệp còn lại = 0
+        var staticBrushCallRegex = new Regex(
+            @"\bstatic\s+(?:readonly\s+)?SolidColorBrush\s+\w+\s*=\s*CreateBrush\s*\(",
+            RegexOptions.Compiled);
+
+        int graphCanvasBrushCount = 0;
+        int tablesBrushCount = 0;
+        int otherPartialBrushCount = 0;
+
+        foreach (string partialPath in ladderPartialFiles)
+        {
+            string fileName = Path.GetFileName(partialPath);
+            string stripped = StripCommentsAndStrings(File.ReadAllText(partialPath));
+            int count = staticBrushCallRegex.Matches(stripped).Count;
+
+            if (string.Equals(fileName, "PlcLadderEditorControl.GraphCanvas.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                graphCanvasBrushCount = count;
+            }
+            else if (string.Equals(fileName, "PlcLadderEditorControl.Tables.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                tablesBrushCount = count;
+            }
+            else
+            {
+                otherPartialBrushCount += count;
+            }
+        }
+
+        Assert.Equal(13, graphCanvasBrushCount);
+        Assert.Equal(2, tablesBrushCount);
+        Assert.Equal(0, otherPartialBrushCount);
+
+        // (d) Có comment giả định STA ngay trên field EditorBrushCache
+        string[] rawLines = tablesRaw.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        int declLineIdx = -1;
+        for (int i = 0; i < rawLines.Length; i++)
+        {
+            if (rawLines[i].Contains(expectedFieldDecl, StringComparison.Ordinal))
+            {
+                declLineIdx = i;
+                break;
+            }
+        }
+        Assert.True(declLineIdx > 0, "Could not locate EditorBrushCache declaration line in Tables.cs.");
+
+        var adjacentComments = new List<string>();
+        for (int i = declLineIdx - 1; i >= 0; i--)
+        {
+            string trimmed = rawLines[i].Trim();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
+                adjacentComments.Add(trimmed);
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        Assert.NotEmpty(adjacentComments);
+        adjacentComments.Reverse();
+        string headerComment = string.Join("\n", adjacentComments);
+        Assert.Contains("STA", headerComment, StringComparison.Ordinal);
+        Assert.Contains("Lazy-init", headerComment, StringComparison.OrdinalIgnoreCase);
     }
 
     private void VerifyAnalyzeWireTopologyFunctionalAndBenchmark(string platformName, MethodInfo analyzeMethod)

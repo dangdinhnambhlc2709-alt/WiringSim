@@ -1685,15 +1685,18 @@ public partial class PlcLadderEditorControl
         ProgramEdited?.Invoke();
     }
 
-    private static readonly Dictionary<string, SolidColorBrush> EditorBrushCache = new(StringComparer.OrdinalIgnoreCase);
+    // Lazy-init: KHÔNG dùng field initializer để miễn nhiễm thứ tự .cctor() giữa các tệp partial
+    // (GraphCanvas.cs khởi tạo trước Tables.cs). Chỉ gọi từ UI thread STA của WPF.
+    private static Dictionary<string, SolidColorBrush>? EditorBrushCache;
 
     private static SolidColorBrush CreateBrush(string hex)
     {
-        if (EditorBrushCache.TryGetValue(hex, out var cached))
+        var cache = EditorBrushCache ??= new(StringComparer.OrdinalIgnoreCase);
+        if (cache.TryGetValue(hex, out var cached))
             return cached;
         var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)!);
         b.Freeze();
-        EditorBrushCache[hex] = b;
+        cache[hex] = b;
         return b;
     }
 }
