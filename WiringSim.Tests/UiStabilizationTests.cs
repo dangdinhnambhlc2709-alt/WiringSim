@@ -1110,7 +1110,7 @@ public sealed class UiStabilizationTests
         string fallbackConfig = preferredConfig == "Debug" ? "Release" : "Debug";
 
         string projName = isWpf ? "WiringSim" : "WiringSim.Avalonia";
-        string tfm = isWpf ? "net8.0-windows" : "net8.0";
+        string tfm = isWpf ? "net10.0-windows" : "net10.0";
         string dllName = isWpf ? "WiringSim.dll" : "WiringSim.Avalonia.dll";
         string routerTypeName = isWpf ? "WiringSim.UI.Helpers.WireRouter" : "WiringSim.Avalonia.Helpers.WireRouter";
 
@@ -1181,7 +1181,7 @@ public sealed class UiStabilizationTests
             string exactMatch = Path.Combine(desktopRoot, netCoreVersionDir.Name);
             if (Directory.Exists(exactMatch)) return exactMatch;
 
-            string majorMinorPrefix = "8.0.";
+            string majorMinorPrefix = "10.0.";
             return Directory.GetDirectories(desktopRoot)
                 .Where(d => Path.GetFileName(d).StartsWith(majorMinorPrefix, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
