@@ -1,10 +1,12 @@
 using Avalonia;
+using Avalonia.Platform;
 using Avalonia.Styling;
+using WiringSim.Core.Services;
 
 namespace WiringSim.Avalonia.Services;
 
 /// <summary>
-/// Bảng màu động dành cho bộ dựng đồ họa Vector trên Canvas (đồng bộ 100% với bản WPF v1.4.0).
+/// Bảng màu động dành cho bộ dựng đồ họa Vector trên Canvas (dẫn xuất 1:1 từ Core ThemeTokenCatalog).
 /// </summary>
 public sealed record CanvasThemeColors(
     bool IsDark,
@@ -22,18 +24,38 @@ public sealed record CanvasThemeColors(
     string TooltipTextHex);
 
 /// <summary>
-/// Quản lý chủ đề Sáng / Tối cho Avalonia UI và Canvas vẽ thiết bị.
+/// Quản lý chủ đề Warm Drafting Light / Warm Dark / System cho Avalonia UI và Canvas vẽ thiết bị.
 /// </summary>
 public static class ThemeManager
 {
-    public static bool IsEffectiveDark { get; private set; } = true;
+    public static int CurrentPreference { get; private set; } = AppSettingsService.DefaultThemePreference;
 
-    public static CanvasThemeColors CanvasColors { get; private set; } = CreateDarkCanvasColors();
+    public static bool IsEffectiveDark { get; private set; } = false;
+
+    public static CanvasThemeColors CanvasColors { get; private set; } = CreateLightCanvasColors();
+
+    /// <summary>
+    /// Hook tùy chọn cho nền tảng chủ (vd. Android MainActivity) cung cấp trạng thái OS Night Mode chính xác.
+    /// </summary>
+    public static Func<bool>? SystemDarkThemeResolver { get; set; }
 
     public static event Action? ThemeChanged;
 
-    public static void ApplyTheme(bool useDark)
+    public static void ApplyTheme(bool useDark) =>
+        ApplyTheme(useDark ? AppSettingsService.ThemeDark : AppSettingsService.ThemeLight, persist: false);
+
+    public static void ApplyTheme(int preferenceCode, bool persist = false)
     {
+        int normalized = AppSettingsService.NormalizeThemePreference(preferenceCode);
+        CurrentPreference = normalized;
+
+        bool useDark = normalized switch
+        {
+            AppSettingsService.ThemeDark => true,
+            AppSettingsService.ThemeLight => false,
+            _ => ResolveSystemIsDark()
+        };
+
         IsEffectiveDark = useDark;
         CanvasColors = useDark ? CreateDarkCanvasColors() : CreateLightCanvasColors();
 
@@ -42,38 +64,63 @@ public static class ThemeManager
             Application.Current.RequestedThemeVariant = useDark ? ThemeVariant.Dark : ThemeVariant.Light;
         }
 
+        if (persist)
+        {
+            AppSettingsService.SaveThemePreference(normalized);
+        }
+
         ThemeChanged?.Invoke();
     }
 
-    public static void ToggleTheme() => ApplyTheme(!IsEffectiveDark);
+    public static void ToggleTheme() =>
+        ApplyTheme(IsEffectiveDark ? AppSettingsService.ThemeLight : AppSettingsService.ThemeDark, persist: true);
 
-    private static CanvasThemeColors CreateDarkCanvasColors() => new(
-        IsDark: true,
-        CanvasBgHex: "#0B0F17",
-        GridDotHex: "#243044",
-        MajorGridDotHex: "#374966",
-        BodyTopHex: "#252D3D",
-        BodyBottomHex: "#181E29",
-        InsetPanelHex: "#0F151F",
-        BorderDefaultHex: "#3E4C63",
-        NameTagBgHex: "#DD111827",
-        NameTagTextHex: "#E2E8F0",
-        SubTextHex: "#94A3B8",
-        TooltipBgHex: "#F20F172A",
-        TooltipTextHex: "#F1F5F9");
+    private static bool ResolveSystemIsDark()
+    {
+        if (SystemDarkThemeResolver is not null)
+        {
+            try
+            {
+                return SystemDarkThemeResolver();
+            }
+            catch
+            {
+            }
+        }
 
-    private static CanvasThemeColors CreateLightCanvasColors() => new(
-        IsDark: false,
-        CanvasBgHex: "#EDF2F7",
-        GridDotHex: "#CBD5E1",
-        MajorGridDotHex: "#94A3B8",
-        BodyTopHex: "#FFFFFF",
-        BodyBottomHex: "#E2E8F0",
-        InsetPanelHex: "#1E293B",
-        BorderDefaultHex: "#64748B",
-        NameTagBgHex: "#F2FFFFFF",
-        NameTagTextHex: "#0F172A",
-        SubTextHex: "#475569",
-        TooltipBgHex: "#F70F172A",
-        TooltipTextHex: "#F8FAFC");
+        try
+        {
+            var variant = Application.Current?.PlatformSettings?.GetColorValues()?.ThemeVariant;
+            if (variant == PlatformThemeVariant.Dark)
+                return true;
+            if (variant == PlatformThemeVariant.Light)
+                return false;
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
+    private static CanvasThemeColors FromCoreCanvasPalette(CanvasColorPalette p) => new(
+        IsDark: p.IsDark,
+        CanvasBgHex: p.CanvasBgHex,
+        GridDotHex: p.GridDotHex,
+        MajorGridDotHex: p.MajorGridDotHex,
+        BodyTopHex: p.BodyTopHex,
+        BodyBottomHex: p.BodyBottomHex,
+        InsetPanelHex: p.InsetPanelHex,
+        BorderDefaultHex: p.BorderDefaultHex,
+        NameTagBgHex: p.NameTagBgHex,
+        NameTagTextHex: p.NameTagTextHex,
+        SubTextHex: p.SubTextHex,
+        TooltipBgHex: p.TooltipBgHex,
+        TooltipTextHex: p.TooltipTextHex);
+
+    private static CanvasThemeColors CreateDarkCanvasColors() =>
+        FromCoreCanvasPalette(ThemeTokenCatalog.GetCanvasPalette(isDark: true));
+
+    private static CanvasThemeColors CreateLightCanvasColors() =>
+        FromCoreCanvasPalette(ThemeTokenCatalog.GetCanvasPalette(isDark: false));
 }

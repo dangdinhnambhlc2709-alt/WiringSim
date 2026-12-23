@@ -20,7 +20,7 @@ public enum AppThemePreference
 
 public sealed class UserSettingsModel
 {
-    public AppThemePreference Theme { get; set; } = AppThemePreference.Dark;
+    public AppThemePreference Theme { get; set; } = AppThemePreference.Light;
     public string Language { get; set; } = "en";
     public int LanguageSchemaVersion { get; set; } = WiringSim.Core.Services.AppSettingsData.CurrentLanguageSchemaVersion;
     public string UpdateFeedUrl { get; set; } = UpdateService.DefaultApiUrl;
@@ -68,10 +68,10 @@ public static class ThemeManager
     private static ImageSource? _cachedAppIcon;
     private static bool _systemHooked;
 
-    public static AppThemePreference CurrentPreference { get; private set; } = AppThemePreference.Dark;
-    public static bool IsEffectiveDark { get; private set; } = true;
+    public static AppThemePreference CurrentPreference { get; private set; } = AppThemePreference.Light;
+    public static bool IsEffectiveDark { get; private set; } = false;
 
-    public static CanvasThemeColors CanvasColors { get; private set; } = CreateDarkCanvasColors();
+    public static CanvasThemeColors CanvasColors { get; private set; } = CreateLightCanvasColors();
 
     public static event Action? ThemeChanged;
 
@@ -206,35 +206,26 @@ public static class ThemeManager
         return false;
     }
 
-    private static CanvasThemeColors CreateDarkCanvasColors() => new(
-        IsDark: true,
-        CanvasBgHex: "#0B0F17",
-        GridDotHex: "#243044",
-        MajorGridDotHex: "#374966",
-        BodyTopHex: "#252D3D",
-        BodyBottomHex: "#181E29",
-        InsetPanelHex: "#0F151F",
-        BorderDefaultHex: "#3E4C63",
-        NameTagBgHex: "#DD111827",
-        NameTagTextHex: "#E2E8F0",
-        SubTextHex: "#94A3B8",
-        TooltipBgHex: "#F20F172A",
-        TooltipTextHex: "#F1F5F9");
+    private static CanvasThemeColors FromCoreCanvasPalette(WiringSim.Core.Services.CanvasColorPalette p) => new(
+        IsDark: p.IsDark,
+        CanvasBgHex: p.CanvasBgHex,
+        GridDotHex: p.GridDotHex,
+        MajorGridDotHex: p.MajorGridDotHex,
+        BodyTopHex: p.BodyTopHex,
+        BodyBottomHex: p.BodyBottomHex,
+        InsetPanelHex: p.InsetPanelHex,
+        BorderDefaultHex: p.BorderDefaultHex,
+        NameTagBgHex: p.NameTagBgHex,
+        NameTagTextHex: p.NameTagTextHex,
+        SubTextHex: p.SubTextHex,
+        TooltipBgHex: p.TooltipBgHex,
+        TooltipTextHex: p.TooltipTextHex);
 
-    private static CanvasThemeColors CreateLightCanvasColors() => new(
-        IsDark: false,
-        CanvasBgHex: "#EDF2F7",
-        GridDotHex: "#CBD5E1",
-        MajorGridDotHex: "#94A3B8",
-        BodyTopHex: "#FFFFFF",
-        BodyBottomHex: "#E2E8F0",
-        InsetPanelHex: "#1E293B",
-        BorderDefaultHex: "#64748B",
-        NameTagBgHex: "#F2FFFFFF",
-        NameTagTextHex: "#0F172A",
-        SubTextHex: "#475569",
-        TooltipBgHex: "#F70F172A",
-        TooltipTextHex: "#F8FAFC");
+    private static CanvasThemeColors CreateDarkCanvasColors() =>
+        FromCoreCanvasPalette(WiringSim.Core.Services.ThemeTokenCatalog.GetCanvasPalette(isDark: true));
+
+    private static CanvasThemeColors CreateLightCanvasColors() =>
+        FromCoreCanvasPalette(WiringSim.Core.Services.ThemeTokenCatalog.GetCanvasPalette(isDark: false));
 }
 
 /// <summary>
@@ -337,6 +328,7 @@ public static class AppSettingsStore
 
             string rawJson = JsonSerializer.Serialize(coreResult.Settings);
             var loaded = JsonSerializer.Deserialize<UserSettingsModel>(rawJson) ?? new UserSettingsModel();
+            loaded.Theme = (AppThemePreference)WiringSim.Core.Services.AppSettingsService.GetThemePreference(coreResult.Settings);
             loaded.Language = coreResult.Settings.Language;
             loaded.LanguageSchemaVersion = coreResult.Settings.LanguageSchemaVersion;
 

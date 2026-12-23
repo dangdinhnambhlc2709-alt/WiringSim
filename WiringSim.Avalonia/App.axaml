@@ -1,13 +1,104 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="WiringSim.Avalonia.App"
-             RequestedThemeVariant="Dark">
+             RequestedThemeVariant="Light">
 
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceInclude Source="avares://WiringSim.Avalonia/Assets/AppIcons.axaml" />
             </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <!-- Warm Drafting Light (FEAT-006 — 36 SolidColorBrush tokens, 1:1 with WPF & ThemeTokenCatalog) -->
+                    <SolidColorBrush x:Key="AppBgBrush" Color="#EFECE6" />
+                    <SolidColorBrush x:Key="TitleBarBgBrush" Color="#E5E0D7" />
+                    <SolidColorBrush x:Key="ToolbarBgBrush" Color="#F5F2EB" />
+                    <SolidColorBrush x:Key="SurfaceBgBrush" Color="#FAF8F4" />
+                    <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#F2EFE9" />
+                    <SolidColorBrush x:Key="CardBgBrush" Color="#FCFBF8" />
+                    <SolidColorBrush x:Key="CardHoverBrush" Color="#E7EEF5" />
+                    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D4CEC3" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#DCD6CB" />
+
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1C1917" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4E4942" />
+                    <SolidColorBrush x:Key="TextMutedBrush" Color="#635D55" />
+
+                    <SolidColorBrush x:Key="MenuBgBrush" Color="#FAF8F4" />
+                    <SolidColorBrush x:Key="MenuHoverBrush" Color="#E4EDF7" />
+                    <SolidColorBrush x:Key="MenuBorderBrush" Color="#1D5FA8" />
+                    <SolidColorBrush x:Key="InputBgBrush" Color="#FFFFFF" />
+
+                    <SolidColorBrush x:Key="ButtonBgBrush" Color="#FCFBF8" />
+                    <SolidColorBrush x:Key="ButtonHoverBrush" Color="#ECE7DE" />
+                    <SolidColorBrush x:Key="ButtonPressedBrush" Color="#DFD9CE" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#8A8378" />
+
+                    <SolidColorBrush x:Key="AccentBlueBrush" Color="#1D5FA8" />
+                    <SolidColorBrush x:Key="AccentCyanBrush" Color="#0E6B74" />
+                    <SolidColorBrush x:Key="AccentGreenBrush" Color="#157A4B" />
+                    <SolidColorBrush x:Key="DangerRedBrush" Color="#C02626" />
+                    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#A39C90" />
+
+                    <SolidColorBrush x:Key="AccentWarningBrush" Color="#9A4E05" />
+                    <SolidColorBrush x:Key="AccentPlcTealBrush" Color="#0B6E6E" />
+                    <SolidColorBrush x:Key="AccentPrimaryFillBrush" Color="#1D5FA8" />
+                    <SolidColorBrush x:Key="AccentSuccessFillBrush" Color="#157A4B" />
+                    <SolidColorBrush x:Key="AccentDangerFillBrush" Color="#C02626" />
+                    <SolidColorBrush x:Key="AccentWarningFillBrush" Color="#9A4E05" />
+                    <SolidColorBrush x:Key="AccentPlcFillBrush" Color="#0B6E6E" />
+                    <SolidColorBrush x:Key="BannerInfoBgBrush" Color="#E6EFF8" />
+                    <SolidColorBrush x:Key="BannerInfoFgBrush" Color="#153E6B" />
+                    <SolidColorBrush x:Key="BannerDangerBgBrush" Color="#FBEAE9" />
+                    <SolidColorBrush x:Key="BannerDangerFgBrush" Color="#8C1D1D" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Dark">
+                    <!-- Warm Dark (FEAT-006 — 36 SolidColorBrush tokens, 10 Warm Charcoal anchors, 1:1 with WPF & ThemeTokenCatalog) -->
+                    <SolidColorBrush x:Key="AppBgBrush" Color="#171513" />
+                    <SolidColorBrush x:Key="TitleBarBgBrush" Color="#12100E" />
+                    <SolidColorBrush x:Key="ToolbarBgBrush" Color="#1B1815" />
+                    <SolidColorBrush x:Key="SurfaceBgBrush" Color="#1D1A17" />
+                    <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#181613" />
+                    <SolidColorBrush x:Key="CardBgBrush" Color="#25211D" />
+                    <SolidColorBrush x:Key="CardHoverBrush" Color="#2F2A25" />
+                    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#36302A" />
+                    <SolidColorBrush x:Key="DividerBrush" Color="#302B26" />
+
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EDE8DF" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#C2B9AD" />
+                    <SolidColorBrush x:Key="TextMutedBrush" Color="#9F968B" />
+
+                    <SolidColorBrush x:Key="MenuBgBrush" Color="#211D19" />
+                    <SolidColorBrush x:Key="MenuHoverBrush" Color="#322C26" />
+                    <SolidColorBrush x:Key="MenuBorderBrush" Color="#6DAEE8" />
+                    <SolidColorBrush x:Key="InputBgBrush" Color="#151310" />
+
+                    <SolidColorBrush x:Key="ButtonBgBrush" Color="#28231F" />
+                    <SolidColorBrush x:Key="ButtonHoverBrush" Color="#342E28" />
+                    <SolidColorBrush x:Key="ButtonPressedBrush" Color="#1A1714" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#7A7167" />
+
+                    <SolidColorBrush x:Key="AccentBlueBrush" Color="#6DAEE8" />
+                    <SolidColorBrush x:Key="AccentCyanBrush" Color="#58C2C8" />
+                    <SolidColorBrush x:Key="AccentGreenBrush" Color="#58C88E" />
+                    <SolidColorBrush x:Key="DangerRedBrush" Color="#EE7B7B" />
+                    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#5A524A" />
+
+                    <SolidColorBrush x:Key="AccentWarningBrush" Color="#E6AC4E" />
+                    <SolidColorBrush x:Key="AccentPlcTealBrush" Color="#52C4BA" />
+                    <SolidColorBrush x:Key="AccentPrimaryFillBrush" Color="#245D99" />
+                    <SolidColorBrush x:Key="AccentSuccessFillBrush" Color="#1B754B" />
+                    <SolidColorBrush x:Key="AccentDangerFillBrush" Color="#B83232" />
+                    <SolidColorBrush x:Key="AccentWarningFillBrush" Color="#94560E" />
+                    <SolidColorBrush x:Key="AccentPlcFillBrush" Color="#0E6B6B" />
+                    <SolidColorBrush x:Key="BannerInfoBgBrush" Color="#1F2933" />
+                    <SolidColorBrush x:Key="BannerInfoFgBrush" Color="#DCE9F7" />
+                    <SolidColorBrush x:Key="BannerDangerBgBrush" Color="#3A1F1D" />
+                    <SolidColorBrush x:Key="BannerDangerFgBrush" Color="#FBDAD8" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 

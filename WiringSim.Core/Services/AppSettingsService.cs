@@ -30,6 +30,11 @@ public sealed record AppSettingsLoadResult(
 /// </summary>
 public static class AppSettingsService
 {
+    public const int ThemeDark = 0;
+    public const int ThemeLight = 1;
+    public const int ThemeSystem = 2;
+    public const int DefaultThemePreference = ThemeLight;
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
@@ -50,6 +55,34 @@ public static class AppSettingsService
 
     public static string NormalizeLanguage(string? langCode) =>
         string.Equals(langCode, "vi", StringComparison.OrdinalIgnoreCase) ? "vi" : "en";
+
+    public static int NormalizeThemePreference(int themeCode) =>
+        themeCode is ThemeDark or ThemeLight or ThemeSystem ? themeCode : DefaultThemePreference;
+
+    /// <summary>
+    /// Đọc khóa "Theme" (0 = Dark, 1 = Light, 2 = System) từ ExtensionData của AppSettingsData;
+    /// trả về defaultCode (mặc định 1 = Warm Drafting Light) nếu vắng mặt hoặc ngoài miền hợp lệ.
+    /// Giữ "Theme" trong ExtensionData để bảo toàn tương thích ngược với S61.
+    /// </summary>
+    public static int GetThemePreference(AppSettingsData? data, int defaultCode = DefaultThemePreference)
+    {
+        int fallback = NormalizeThemePreference(defaultCode);
+        if (data?.ExtensionData is null)
+            return fallback;
+
+        foreach (var kvp in data.ExtensionData)
+        {
+            if (string.Equals(kvp.Key, "Theme", StringComparison.OrdinalIgnoreCase) &&
+                kvp.Value.ValueKind == JsonValueKind.Number &&
+                kvp.Value.TryGetInt32(out int code) &&
+                code is ThemeDark or ThemeLight or ThemeSystem)
+            {
+                return code;
+            }
+        }
+
+        return fallback;
+    }
 
     /// <summary>
     /// Đọc settings từ settingsPath (mặc định LocalApplicationData/WiringSim/wiringsim.settings.json),
@@ -192,6 +225,61 @@ public static class AppSettingsService
             {
                 Language = NormalizeLanguage(langCode),
                 LanguageSchemaVersion = AppSettingsData.CurrentLanguageSchemaVersion
+            };
+        }
+
+        Save(data, targetPath);
+    }
+
+    /// <summary>
+    /// Lưu lựa chọn Theme (0 = Dark, 1 = Light, 2 = System) vào ExtensionData["Theme"] qua 1 writer duy nhất,
+    /// bảo toàn nguyên vẹn Language, LanguageSchemaVersion và mọi khóa mở rộng khác (tương thích 100% S61).
+    /// </summary>
+    public static void SaveThemePreference(int themeCode, string? settingsPath = null)
+    {
+        int normalized = NormalizeThemePreference(themeCode);
+        string targetPath = string.IsNullOrWhiteSpace(settingsPath) ? DefaultSettingsPath : settingsPath;
+        AppSettingsData data;
+
+        try
+        {
+            if (File.Exists(targetPath))
+            {
+                string json = File.ReadAllText(targetPath, Encoding.UTF8);
+                var raw = JsonSerializer.Deserialize<RawAppSettingsDto>(json);
+                var ext = SanitizeExtensionData(raw?.ExtensionData) ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                ext["Theme"] = JsonSerializer.SerializeToElement(normalized);
+
+                data = new AppSettingsData
+                {
+                    Language = NormalizeLanguage(raw?.Language),
+                    LanguageSchemaVersion = Math.Max(raw?.LanguageSchemaVersion ?? 0, AppSettingsData.CurrentLanguageSchemaVersion),
+                    ExtensionData = ext
+                };
+            }
+            else
+            {
+                data = new AppSettingsData
+                {
+                    Language = "en",
+                    LanguageSchemaVersion = AppSettingsData.CurrentLanguageSchemaVersion,
+                    ExtensionData = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                    {
+                        ["Theme"] = JsonSerializer.SerializeToElement(normalized)
+                    }
+                };
+            }
+        }
+        catch
+        {
+            data = new AppSettingsData
+            {
+                Language = "en",
+                LanguageSchemaVersion = AppSettingsData.CurrentLanguageSchemaVersion,
+                ExtensionData = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                {
+                    ["Theme"] = JsonSerializer.SerializeToElement(normalized)
+                }
             };
         }
 

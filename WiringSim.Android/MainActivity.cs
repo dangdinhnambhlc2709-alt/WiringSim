@@ -1,5 +1,7 @@
 using Android.App;
 using Android.Content.PM;
+using Android.Content.Res;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Views;
 using AndroidX.Core.View;
@@ -36,10 +38,86 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         SyncAndroidAppVersion();
+        ThemeManager.SystemDarkThemeResolver = IsAndroidNightModeActive;
+
+        // Cold-start theme sync BEFORE base.OnCreate (DEV-16, BH-02)
+        var settingsResult = AppSettingsService.LoadAndMigrate();
+        int initialThemePref = AppSettingsService.GetThemePreference(
+            settingsResult.Settings,
+            defaultCode: AppSettingsService.DefaultThemePreference);
+        ApplyAndroidWindowTheme(ResolveEffectiveDark(initialThemePref));
+
         base.OnCreate(savedInstanceState);
         ConfigureImmersiveLandscape();
+        ApplyAndroidWindowTheme(ThemeManager.IsEffectiveDark);
         RequestHighRefreshRate();
         AttachSafeAreaInsetsListener();
+
+        ThemeManager.ThemeChanged -= OnAvaloniaThemeChanged;
+        ThemeManager.ThemeChanged += OnAvaloniaThemeChanged;
+    }
+
+    protected override void OnDestroy()
+    {
+        ThemeManager.ThemeChanged -= OnAvaloniaThemeChanged;
+        if (ThemeManager.SystemDarkThemeResolver == IsAndroidNightModeActive)
+        {
+            ThemeManager.SystemDarkThemeResolver = null;
+        }
+        base.OnDestroy();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        if (ThemeManager.CurrentPreference == AppSettingsService.ThemeSystem)
+        {
+            ThemeManager.ApplyTheme(AppSettingsService.ThemeSystem, persist: false);
+            ApplyAndroidWindowTheme(ThemeManager.IsEffectiveDark);
+        }
+    }
+
+    private void OnAvaloniaThemeChanged()
+    {
+        RunOnUiThread(() => ApplyAndroidWindowTheme(ThemeManager.IsEffectiveDark));
+    }
+
+    private bool IsAndroidNightModeActive()
+    {
+        UiMode nightMask = (Resources?.Configuration?.UiMode ?? UiMode.NightUndefined) & UiMode.NightMask;
+        return nightMask == UiMode.NightYes;
+    }
+
+    private bool ResolveEffectiveDark(int themePreference) => themePreference switch
+    {
+        AppSettingsService.ThemeDark => true,
+        AppSettingsService.ThemeLight => false,
+        _ => IsAndroidNightModeActive()
+    };
+
+    private void ApplyAndroidWindowTheme(bool isDark)
+    {
+        try
+        {
+            if (Window is null) return;
+            string bgHex = isDark
+                ? ThemeTokenCatalog.DarkChromeTokens["AppBgBrush"]
+                : ThemeTokenCatalog.LightChromeTokens["AppBgBrush"];
+            Window.SetBackgroundDrawable(new ColorDrawable(global::Android.Graphics.Color.ParseColor(bgHex)));
+
+            if (Window.DecorView is not null)
+            {
+                var controller = WindowCompat.GetInsetsController(Window, Window.DecorView);
+                if (controller is not null)
+                {
+                    controller.AppearanceLightStatusBars = !isDark;
+                    controller.AppearanceLightNavigationBars = !isDark;
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void SyncAndroidAppVersion()
@@ -65,6 +143,7 @@ public class MainActivity : AvaloniaMainActivity<WiringSim.Avalonia.App>
         if (hasFocus)
         {
             ConfigureImmersiveLandscape();
+            ApplyAndroidWindowTheme(ThemeManager.IsEffectiveDark);
             RequestHighRefreshRate();
             Window?.DecorView.RequestApplyInsets();
         }

@@ -19,7 +19,21 @@ public partial class App : Application
     {
         var settingsResult = AppSettingsService.LoadAndMigrate();
         LocalizationManager.SetLanguage(settingsResult.Settings.Language);
-        ThemeManager.ApplyTheme(useDark: true);
+        int themePreference = AppSettingsService.GetThemePreference(
+            settingsResult.Settings,
+            defaultCode: AppSettingsService.DefaultThemePreference);
+        ThemeManager.ApplyTheme(themePreference, persist: false);
+
+        if (PlatformSettings is not null)
+        {
+            PlatformSettings.ColorValuesChanged += (_, _) =>
+            {
+                if (ThemeManager.CurrentPreference == AppSettingsService.ThemeSystem)
+                {
+                    ThemeManager.ApplyTheme(AppSettingsService.ThemeSystem, persist: false);
+                }
+            };
+        }
 
         if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
         {
