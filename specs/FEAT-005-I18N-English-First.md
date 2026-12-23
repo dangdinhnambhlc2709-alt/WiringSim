@@ -2,18 +2,18 @@
 
 > **Canary UTF-8:** `» ← %DB`
 
-- **Phiên bản đặc tả (Spec Version):** `v1.2`
-- **Trạng thái (Status):** `APPROVED` *(G4 gốc `v1.1` ký ngày `2026-12-22`; Chủ dự án Đặng Đình Nam ký lại Cổng G4 ngày `2026-12-22` cho amendment `v1.2` mở vi mạch **`I2b`** theo quyết định **`[VERIFY-29] = (A)`**: `NumericParse` + 5 điểm UI `Tables.cs` + `S66` → `158/158`)*
+- **Phiên bản đặc tả (Spec Version):** `v1.3`
+- **Trạng thái (Status):** `IMPLEMENTED` *(Ngày đóng: `2026-12-22` — G4 gốc `v1.1` & G4 re-sign `v1.2` bởi Chủ dự án Đặng Đình Nam; hoàn tất `I1 → I2 → I2b → I3 → I4`, PASS trọn bộ `8/8` mục Cổng `G5` đầy đủ trên PC WPF + Android `25113PN0EG` Debug + Release tại `D:\APPS\FEAT005_G5_Full_Report.md`, đạt mốc **`158/158`** Passed và ratchet `00_PROJECT_INVARIANTS.md` lên **`v1.7`**)*
 - **Ưu tiên (Priority):** `P1`
-- **Mốc nền đầu vào (`HEAD`):** `5f52ccd` (`151/151`, `00_PROJECT_INVARIANTS.md v1.5`) → đã hoàn tất `I1` (`21c3820`, `Invariants v1.6`, `151/151`) và `I2` (`cb4b69f`, **`154/154`** Passed)
-- **Mốc nền dự phóng sau FEAT-005:** **`158/158`** Unit Tests Passed (`151 + 7`, lộ trình `I2: 154/154 → I2b: 155/155 → I3: 157/157 → I4: 158/158`, `S60..S66`; `0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`; `S30 = S49 = 0 B`)
+- **Mốc nền đầu vào (`HEAD`):** `5f52ccd` (`151/151`, `00_PROJECT_INVARIANTS.md v1.5`)
+- **Mốc nền đạt sau FEAT-005:** **`158/158`** Unit Tests Passed (`151 + 7 [Fact]` trong `WiringSim.Tests/LocalizationTests.cs`, lộ trình `I2: 154/154 → I2b: 155/155 → I3: 157/157 → I4: 158/158`, `S60..S66`; `0 Failed`, `0 Skipped`; `0 Error / 0 C# Warning`; `S30 = S49 = 0 B`; `HEAD` mã nguồn `4ae0a16`)
 - **Phạm vi nền tảng:** `WiringSim.Core` (Services + Resources JSON), `WiringSim` (WPF), `WiringSim.Avalonia` (Cross-Platform/Mobile), `WiringSim.Tests` (xUnit). **`0` tệp `WiringSim.Android/` bị sửa** *(bảo toàn tiền lệ 5 FEAT liên tiếp)*.
 - **Tham chiếu bắt buộc:**
   - [TEMPLATE_FEATURE_SPEC.md](./TEMPLATE_FEATURE_SPEC.md) (`v1.1`, 10 mục)
-  - [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.5` → `I1` đã nâng lên **`v1.6`** giữ nguyên baseline `151/151` → đóng `FEAT-005` nâng lên **`v1.7`** ratchet `151 → 158/158`)
-  - [FEAT-004-UI-Performance-Stabilization.md](./FEAT-004-UI-Performance-Stabilization.md) (`v1.5 IMPLEMENTED`, §10.4 bàn giao `INFO-B2-2`)
+  - [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.5` → `I1` nâng lên `v1.6` giữ baseline `151/151` → đóng `FEAT-005` nâng lên **`v1.7`** ratchet **`151 → 158/158`**)
+  - [FEAT-004-UI-Performance-Stabilization.md](./FEAT-004-UI-Performance-Stabilization.md) (`v1.5 IMPLEMENTED`, §10.4 bàn giao `INFO-B2-2` — đã đóng tại `I3`)
   - `D:\APPS\FEAT005_Survey_Step0.md` (Báo cáo khảo sát Bước 0 chỉ đọc)
-  - `D:\APPS\FEAT005_Evidence_v5.ps1` (Script kiểm chứng cơ học chỉ đọc repo)
+  - `D:\APPS\FEAT005_G5_Full_Report.md` (Biên bản Cổng `G5` đầy đủ `8/8 PASS` trên PC WPF + Android `25113PN0EG` Debug + Release)
 - **Ngày tạo / cập nhật:** `2026-12-22`
 
 ---
@@ -365,12 +365,12 @@ public static class NumericParse
 - [x] **`G2`** — Kiểm chứng mã nguồn thật & Allowlist (`2026-12-22`, Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md`: `Test-Path` đủ `19` đường dẫn duy nhất — `17` tệp tồn tại + `2` tệp mới `AppSettingsService.cs`, `LocalizationTests.cs` chưa tồn tại; `0` tệp Android; `INFO-F5-1/2` ngoài Allowlist).
 - [x] **`G3`** — Kiểm chứng hồi quy nền & va chạm tên (`2026-12-22`, Phụ lục K4 `D:\APPS\FEAT005_Spec_Report.md`: `0` va chạm tên `S60..S65` & `LocalizationTests`; `dotnet build WiringSim.sln -m:1` đạt `0 Error / 0 C# Warning`, giữ `2` cảnh báo Android `XA0141`; `dotnet test WiringSim.sln --no-build -m:1` đạt **`151/151` Passed**; đối soát `D:\APPS\FEAT005_Evidence_v5.ps1` `SHA256: 55FBEA4DF0505211A59CEEEF39D85A18E9465C2EF948B14B03CC760FB3289AD1`).
 - [x] **`G4`** — Chủ dự án Đặng Đình Nam ký chốt **`APPROVED`** ngày `2026-12-22` (`v1.1`), và **ký lại Cổng G4 ngày `2026-12-22` cho amendment `v1.2`** (mở vi mạch `I2b`: `NumericParse.cs`, `PlcLadderEditorControl.Tables.cs`, `LocalizationTests.cs` + `S66`; khóa cứng Allowlist §4.3 `21` đường dẫn duy nhất / `0` tệp Android) → **sẵn sàng commit docs `v1.2` và mở vi mạch `I2b`**.
-- [ ] **`G5`** — Cổng `G5` đầy đủ + tuyến kiểm toán 5 bước + `G5-smoke-lite` sau mỗi batch UI (đã chính thức hóa vào `00_PROJECT_INVARIANTS.md v1.6` ở Batch `I1` theo `INFO-RATCHET-1`):
-  1. Kiểm tra cơ học `Evidence v5+` (`git diff`, Allowlist, JSON parity/UTF-8 no BOM, `DEV-09 = 0`, `CultureInfo` write `= 0`, `4 Str.Plc.*` key/value, `0` Android).
-  2. Build toàn Solution `0 Error / 0 C# Warning` + `dotnet test` **`158/158 Passed`**, bảo toàn `S30 = S49 = 0 B`.
-  3. Chạy `G5-smoke-lite` sau mỗi batch UI (`I2`, `I2b`, `I3`).
-  4. Kiểm thử tương tác thực tế PC (WPF) & Android/Avalonia: (a) cài mới không banner, nâng cấp `< 2` hiện banner + bấm `"Tiếng Việt"` + mở lại giữ `"vi"`, Phone `<800dp` thấy banner tôn trọng `SafeArea`, đổi ngôn ngữ tab Tags/DB/Schematic không sót nhãn/watermark; (b) **`K1 / C8a`:** nhãn số hiển thị dấu `.` thống nhất trên máy `vi-VN` cả WPF lẫn Android; nhập `0.5` / `12.5` vào MemConfig & VFD keypad nhận đúng giá trị.
-  5. Ký đóng `FEAT-005` (`APPROVED → IMPLEMENTED`) và nâng `00_PROJECT_INVARIANTS.md` từ `v1.6 → v1.7` (ratchet **`151 → 158/158`**).
+- [x] **`G5`** — **PASS `8/8` mục** (`2026-12-22`, xác nhận & ký duyệt bởi Chủ dự án **Đặng Đình Nam**, biên bản chi tiết tại `D:\APPS\FEAT005_G5_Full_Report.md` trên PC WPF + Android `25113PN0EG` Debug + Release):
+  1. Hoàn tất kiểm tra cơ học `Evidence v5.1..v5.4` khóa `SHA256` (`git diff`, Allowlist, JSON parity/UTF-8 no BOM, `DEV-09 = 0`, `CultureInfo` write `= 0`, `4/4 Str.Plc.*` key/value, `0` tệp Android).
+  2. Build toàn Solution (`SDK 10.0.405`) `0 Error / 0 C# Warning` (giữ `2 XA0141`) + `dotnet test` **`158/158 Passed`** (`0 Failed`, `0 Skipped`), bảo toàn **`S30 = S49 = 0 B`**.
+  3. Hoàn tất `G5-smoke-lite` sau mỗi batch UI (`I2`, `I2b`, `I3`).
+  4. PASS trọn bộ kiểm thử tương tác thực tế PC (WPF) & Android `25113PN0EG` (Debug + Release): cài mới không banner, nâng cấp `< 2` hiện banner 1 lần + bấm `"Tiếng Việt"` + mở lại giữ `"vi"`, Phone `<800dp` thấy banner tôn trọng `SafeArea`, đổi ngôn ngữ tab Tags/DB/Schematic không sót nhãn/watermark, và đối xứng số `K1/C8a` (hiển thị dấu `.` thống nhất trên máy `vi-VN` cả WPF lẫn Android; nhập `0.5`/`12.5` vào MemConfig & VFD keypad nhận đúng).
+  5. Ký đóng `FEAT-005` (`v1.2 APPROVED → v1.3 IMPLEMENTED`) và nâng `00_PROJECT_INVARIANTS.md` từ `v1.6 → v1.7` (ratchet **`151 → 158/158`**).
 
 ### 10.4. Ghi nhận ngoài Allowlist (`F4`) & Lộ trình bàn giao (`C6`)
 
@@ -387,12 +387,17 @@ public static class NumericParse
   5. `INFO-B2c-5` (đồng bộ counts 5 tệp partial `PlcLadderEditorControl*.cs` trong `S51`/`S59` nếu thêm partial mới)
   6. `INFO-STATIC-1` (kiểm tra tĩnh thứ tự khởi tạo `static` trên `partial class`)
   7. `INFO-G5fix-2` (giả định UI thread STA của `EditorBrushCache`)
+  8. `INFO-I4-1` (ghi nhận kiểm toán `I4` bàn giao cùng sổ theo dõi sang `FEAT-006`)
 - **`FEAT-007` — `3D Lab PoC` (PC-only WPF):** Nguyên mẫu phòng thí nghiệm đi dây/tủ điện 3D trên nền WPF PC.
 - **`FEAT-008` — Điện–Khí nén 2D:** Mở rộng linh kiện & mô phỏng Điện–Khí nén 2D (tái sử dụng hạt giống thuật ngữ Khí nén đã chuẩn bị ở Phụ lục A.3).
 - **`FEAT-009` — `LessonEngine` & `v2.0`:** Hệ thống bài học tương tác, chấm điểm tự động và phát hành mốc `v2.0`.
 
 ### 10.5. Changelog
 
+- **`v1.3` (`2026-12-22`):** Đóng **`FEAT-005`** (`v1.2 APPROVED → v1.3 IMPLEMENTED`), tích `[x] G5` (`8/8 PASS` trên PC WPF + Android `25113PN0EG` Debug + Release, dẫn chiếu `D:\APPS\FEAT005_G5_Full_Report.md`, xác nhận bởi Đặng Đình Nam), và nâng `specs/00_PROJECT_INVARIANTS.md` từ `v1.6 → v1.7` (ratchet **`151 → 158/158`**):
+  - **Chuỗi đặt test thực dụng đã duyệt** *(thay thế câu chữ cũ hàng 19 §4.3)*: **`I2 (+S61, S62, S65 → 154/154) → I2b (+S66 → 155/155) → I3 (+S60, S64 → 157/157) → I4 (+S63 → 158/158)`** (tổng `7 [Fact]`, `0 [Theory]` trong `WiringSim.Tests/LocalizationTests.cs`).
+  - **Chuỗi commit đầy đủ:** `9a0a780` (G4 `v1.1`) → `21c3820` (`I1`, `Invariants v1.6`) → `cb4b69f` (`I2`, `154/154`) → `bff851e` (`v1.2` amendment) → `7e985c6` (`I2b`, `155/155`) → `b13919a` (`I3`, `157/157`, đóng `DEV-09` `97 → 0` & `INFO-B2-2`) → `4ae0a16` (`I4`, `158/158`).
+  - **Closing statement:** Đóng hoàn toàn `FEAT-005` (`0` tệp Android, giữ nguyên `DEV-15`, đóng `DEV-09` `97 → 0`, bảo toàn `S30 = S49 = 0 B`, `AdvanceForScan` `1+1`, `PlcBranchAndLayoutTests` `12 [Fact]`, `4/4 Str.Plc.*` key/value, `0 Error / 0 C# Warning` + `2 XA0141`); bàn giao sổ `WARN/INFO` (`WARN-DashedPen`, `WARN-AvaloniaCacheableFalse`, `INFO-1`, `INFO-B2c-2`, `INFO-B2c-5`, `INFO-STATIC-1`, `INFO-G5fix-2`, `INFO-I4-1`) sang **`FEAT-006`**.
 - **`v1.2` (`2026-12-22`):** Amendment `v1.1 → v1.2` (ký lại Cổng G4 bởi Đặng Đình Nam sau khi commit `I2` `cb4b69f`, `154/154` Passed) để chốt **`[VERIFY-29] = (A)`** và mở vi mạch **`I2b`**:
   - Bổ sung **`BH-11`** (§3), hợp đồng **`WiringSim.Core/Services/NumericParse.cs`** (`TryParseDouble`, `TryParseInt` — §4.2.5), và hàng **`I2b`** trong Allowlist §4.3 (`21` đường dẫn duy nhất, `0` tệp Android): `NumericParse.cs` (Core, Mới), `PlcLadderEditorControl.Tables.cs` (WPF, Sửa — route đúng 5 điểm UI `L1051/1054/1057` MemConfig & `L1648/1667` Zoom `%`), `LocalizationTests.cs` (Tests, thêm `1 [Fact] S66`, giữ nguyên 3 test `I2`).
   - Ghi nhận `culture-immune` ngoài Allowlist: `GraphCanvas.cs:3264` (`%DBn`), `xaml.cs:1407,1415,1907,1908` (`ExtraInput:/ExtraOutput:`), `UpdateService.cs:141-143` (semver).
@@ -412,6 +417,11 @@ public static class NumericParse
 ### Phụ lục ký chốt lại Cổng `G4` — Spec `v1.2 APPROVED` (Vi mạch `I2b`, `[VERIFY-29] = (A)`)
 
 > **Tuyên bố ký chốt lại:** "Tôi ký lại Cổng G4 ngày 2026-12-22 cho amendment `specs/FEAT-005-I18N-English-First.md` **`v1.2 APPROVED`** (sau commit `I2` `cb4b69f`, `154/154` Passed): chốt **`[VERIFY-29] = (A)`**, mở vi mạch **`I2b`** gồm 3 tệp (`WiringSim.Core/Services/NumericParse.cs`, `WiringSim/UI/Controls/PlcLadderEditorControl.Tables.cs` đúng 5 điểm UI `L1051/1054/1057` & `L1648/1667`, `WiringSim.Tests/LocalizationTests.cs` thêm `S66`), ghi nhận `GraphCanvas.cs:3264`, `xaml.cs:1407,1415,1907,1908`, `UpdateService.cs:141-143` là `culture-immune` ngoài Allowlist; không thêm `DEV-16`; khóa mốc `I2 = 154/154 → I2b = 155/155 → I3 = 157/157 → I4 = 158/158` (`0` tệp Android, `S30 = S49 = 0 B`). Sẵn sàng commit docs `v1.2` và mở vi mạch `I2b`."
+> — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
+
+### Biên bản ký đóng `FEAT-005` — Spec `v1.3` (`IMPLEMENTED`, `2026-12-22`)
+
+> **Tuyên bố ký đóng:** "Tôi xác nhận PASS trọn bộ `8/8` mục Cổng `G5` đầy đủ trên PC (WPF) & Android `25113PN0EG` (Debug + Release, biên bản `D:\APPS\FEAT005_G5_Full_Report.md`) sau chuỗi commit `9a0a780 → 21c3820 → cb4b69f → bff851e → 7e985c6 → b13919a → 4ae0a16`; chuyển `specs/FEAT-005-I18N-English-First.md` từ `v1.2 APPROVED` sang **`v1.3 IMPLEMENTED`**; nâng mốc nền `specs/00_PROJECT_INVARIANTS.md` từ `v1.6` (`151/151`) lên **`v1.7`** (**`158/158`** Passed, `0 Failed`, `0 Skipped`, `0 Error / 0 C# Warning`, `2 XA0141`, `S30 = S49 = 0 B`, `0` tệp Android, `DEV-15`, đóng `DEV-09` `97 → 0` & `INFO-B2-2`, `4/4 Str.Plc.*` key/value); và bàn giao sổ `WARN/INFO` (`WARN-DashedPen`, `WARN-AvaloniaCacheableFalse`, `INFO-1`, `INFO-B2c-2`, `INFO-B2c-5`, `INFO-STATIC-1`, `INFO-G5fix-2`, `INFO-I4-1`) sang **`FEAT-006`**."
 > — **Người ký:** Đặng Đình Nam · **Ngày:** `2026-12-22`
 
 ---
