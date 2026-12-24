@@ -12,6 +12,7 @@ namespace WiringSim.Tests;
 /// - S73 (L1): Kiểm 0 chồng đè thân thiết bị và 0 chồng đè nhãn tên trên cả 7/7 mạch mẫu.
 /// - S74 (L2): Kiểm cấu trúc thanh đáy BottomHudGrid chống chồng đè, breakpoint responsive, helper SetStatusMessage khử lặp tên mạch &amp; tripwires.
 /// - S75 (L3a): Kiểm Long-Press Core (timer tái dùng 480ms, slop 10dp, chốt hủy, Simulate hold guard) &amp; thao tác chung/dây dẫn.
+/// - S76 (L3b): Kiểm parity 1:1 đủ 33 nhánh / 24 nhóm thiết bị với ContextMenuBuilder.cs, SanitizeDisplayLabel, Rename oldName, CustomDelay inline &amp; WCAG tokens.
 /// </summary>
 public class LayoutAndMobileUxTests
 {
@@ -314,6 +315,79 @@ public class LayoutAndMobileUxTests
         Assert.DoesNotContain("#1C1917", builderCode, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotMatch(@"\bisVi\s*\?", builderCode);
         Assert.DoesNotMatch(@"\bisVi\s*\?", mainViewCode);
+    }
+
+    [Fact]
+    public void S76_AvaloniaPropertySheet_All24DeviceGroupsParity_ZeroInlineIsVi_AndWcagTokens()
+    {
+        string repoRoot = FindRepoRoot();
+        string wpfMenuPath = Path.Combine(repoRoot, "WiringSim", "UI", "Helpers", "ContextMenuBuilder.cs");
+        string builderPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Helpers", "AvaloniaPropertySheetBuilder.cs");
+        string enJsonPath = Path.Combine(repoRoot, "WiringSim.Core", "Resources", "Strings.en.json");
+        string viJsonPath = Path.Combine(repoRoot, "WiringSim.Core", "Resources", "Strings.vi.json");
+
+        string wpfMenuCode = StripCSharpComments(File.ReadAllText(wpfMenuPath));
+        string builderRaw = File.ReadAllText(builderPath);
+        string builderCode = StripCSharpComments(builderRaw);
+
+        // 1. Đối chiếu parity 1:1 toàn bộ 33 nhánh case trong switch(comp) của ContextMenuBuilder.cs với AppendDeviceSpecificControls
+        string wpfBuildBody = ExtractMethodBody(wpfMenuCode, "public static ContextMenu BuildComponentMenu(");
+        string avSpecificBody = ExtractMethodBody(builderCode, "private static void AppendDeviceSpecificControls(");
+
+        var wpfCases = Regex.Matches(wpfBuildBody, @"\bcase\s+([A-Za-z0-9_]+)\s+[a-zA-Z0-9_]+\s*:")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(33, wpfCases.Count);
+
+        var avCases = Regex.Matches(avSpecificBody, @"\bcase\s+([A-Za-z0-9_]+)\s+[a-zA-Z0-9_]+\s*:")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var missingCases = wpfCases.Where(c => !avCases.Contains(c)).ToList();
+        Assert.True(missingCases.Count == 0, "Missing device cases in AvaloniaPropertySheetBuilder: " + string.Join(", ", missingCases));
+
+        // 2. Parse Strings.en.json & Strings.vi.json bằng JsonDocument: 100% khóa "Str.*" trong builder đều tồn tại ở cả EN và VI
+        using var enDoc = JsonDocument.Parse(File.ReadAllText(enJsonPath));
+        using var viDoc = JsonDocument.Parse(File.ReadAllText(viJsonPath));
+        var usedKeys = Regex.Matches(builderCode, "\"(Str\\.[A-Za-z0-9_.]+)\"")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.True(usedKeys.Count >= 140, $"Expected rich parity i18n keys (>= 140), actual = {usedKeys.Count}");
+        foreach (string key in usedKeys)
+        {
+            Assert.True(enDoc.RootElement.TryGetProperty(key, out _), $"Missing i18n key in Strings.en.json: {key}");
+            Assert.True(viDoc.RootElement.TryGetProperty(key, out _), $"Missing i18n key in Strings.vi.json: {key}");
+        }
+
+        // 3. SanitizeDisplayLabel, Rename oldName (INFO-L3a-3), CustomDelay inline (InvariantCulture + Replace(',', '.')), và thứ tự layout (INFO-L3a-4)
+        Assert.Contains("private static string SanitizeDisplayLabel(", builderCode);
+        Assert.Contains("InvariantCulture", builderCode);
+        Assert.Contains("Replace(',', '.')", builderCode);
+
+        string buildCompBody = ExtractMethodBody(builderCode, "public static Control BuildComponentSheetContent(");
+        int idxOldName = buildCompBody.IndexOf("string oldName = comp.DisplayName;", StringComparison.Ordinal);
+        int idxAssignName = buildCompBody.IndexOf("comp.DisplayName = nextName;", StringComparison.Ordinal);
+        Assert.True(idxOldName >= 0 && idxAssignName > idxOldName, "Rename handler must capture oldName before assigning comp.DisplayName = nextName.");
+
+        int idxSpecific = buildCompBody.IndexOf("AppendDeviceSpecificControls(", StringComparison.Ordinal);
+        int idxTransform = buildCompBody.IndexOf("\"Str.Menu.Transform\"", StringComparison.Ordinal);
+        int idxRename = buildCompBody.IndexOf("\"Str.Menu.RenameTitle\"", StringComparison.Ordinal);
+        Assert.True(idxSpecific >= 0 && idxTransform > idxSpecific && idxRename > idxTransform,
+            "BuildComponentSheetContent must order AppendDeviceSpecificControls BEFORE Str.Menu.Transform and Str.Menu.RenameTitle.");
+
+        // 4. Vệ sinh DEV-09, WCAG, MinHeight >= 42 và không chứa literal lặp CW/CCW
+        Assert.DoesNotMatch(@"\bisVi\s*\?", builderCode);
+        Assert.DoesNotContain("#1C1917", builderCode, StringComparison.OrdinalIgnoreCase);
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+        {
+            Assert.DoesNotContain(bannedHex, builderCode, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Matches(@"TouchButtonMinHeight\s*=\s*4[2-9](\.0)?", builderCode);
+        Assert.DoesNotContain("CW Rotate", builderCode, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("CCW Rotate", builderCode, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool RectsOverlap(SimRect a, SimRect b) =>

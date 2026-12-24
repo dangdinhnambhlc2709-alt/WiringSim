@@ -76,7 +76,7 @@ public partial class MainView : UserControl
         WiringCanvas.StatusMessageChanged += msg => SetStatusMessage(msg);
         WiringCanvas.ZoomChanged += z => TxtZoomInfo.Text = $"{Math.Round(z * 100)}%";
         WiringCanvas.VfdControlRequested += OpenVfdOverlay;
-        WiringCanvas.PlcControlRequested += OpenPlcLadderForComponent;
+        WiringCanvas.PlcControlRequested += plc => OpenPlcLadderForComponent(plc, openTagTable: false);
         WiringCanvas.ComponentLongPressed += OnComponentLongPressed;
         WiringCanvas.WireLongPressed += OnWireLongPressed;
 
@@ -667,11 +667,16 @@ public partial class MainView : UserControl
         OpenPlcLadderForComponent(plc);
     }
 
-    private void OpenPlcLadderForComponent(PlcControllerComponent plc)
+    private void OpenPlcLadderForComponent(PlcControllerComponent plc, bool openTagTable = false)
     {
         CloseAllDrawers();
         PlcLadderOverlayView.BindPlc(plc);
         PlcLadderOverlayView.IsVisible = true;
+        if (openTagTable)
+        {
+            PlcLadderOverlayView.FindControl<Button>("BtnTabTags")?
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
     }
 
     // =========================================================================
@@ -1328,10 +1333,10 @@ public partial class MainView : UserControl
                 ClosePropertySheet();
                 OpenVfdOverlay(vfd);
             },
-            OpenPlcLadder: (plc, _) =>
+            OpenPlcLadder: (plc, openTagTable) =>
             {
                 ClosePropertySheet();
-                OpenPlcLadderForComponent(plc);
+                OpenPlcLadderForComponent(plc, openTagTable);
             },
             StartWireBranch: (wire, pt) => WiringCanvas.StartBranchWireFromSheet(wire, pt),
             AddWireWaypoint: (wire, pt) =>
