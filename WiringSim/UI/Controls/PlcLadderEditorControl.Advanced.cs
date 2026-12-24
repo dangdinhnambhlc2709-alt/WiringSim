@@ -70,7 +70,6 @@ public partial class PlcLadderEditorControl
             _selectedBranch = GetActiveNetworks().FirstOrDefault()?.MainBranch;
             ClearGraphSubSelection();
             ClearInPlaceGraphOverlays();
-            CancelInlineEdit(rerender: false);
             RenderNetworks();
             UpdatePropertyBarForSelectedNode();
         }

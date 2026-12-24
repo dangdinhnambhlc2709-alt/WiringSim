@@ -154,12 +154,13 @@ public static partial class ComponentRenderer
 
     private const int MaxFormattedTextCacheEntries = 1024;
     private const int MaxTransformCacheEntries = 512;
-    private const int MaxPartRotationCacheEntries = 2048;
+    private const int MaxPartRotationCacheEntries = 4096;
 
     private static readonly Dictionary<string, SolidColorBrush> SolidBrushCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<PenKey, Pen> PenCache = new();
     private static readonly Dictionary<DashPenCacheKey, Pen> DashedPenCache = new();
     private static readonly Dictionary<string, Pen> AuxGlowPenCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<HexPairKey, string> AlphaHexCache = new();
     private static readonly Dictionary<HexPairKey, LinearGradientBrush> VerticalGradCache = new();
     private static readonly Dictionary<HexPairKey, LinearGradientBrush> HorizontalGradCache = new();
     private static readonly Dictionary<HexPairKey, RadialGradientBrush> RadialGlowCache = new();
@@ -195,10 +196,16 @@ public static partial class ComponentRenderer
 
     private static string WithAlpha(string hex, string alphaHex)
     {
+        var key = new HexPairKey(hex, alphaHex);
+        if (AlphaHexCache.TryGetValue(key, out var cached))
+            return cached;
+
         string clean = hex.TrimStart('#');
-        if (clean.Length == 6) return $"#{alphaHex}{clean}";
-        if (clean.Length == 8) return $"#{alphaHex}{clean[2..]}";
-        return hex;
+        string result = clean.Length == 6
+            ? $"#{alphaHex}{clean}"
+            : (clean.Length == 8 ? $"#{alphaHex}{clean[2..]}" : hex);
+        AlphaHexCache[key] = result;
+        return result;
     }
 
     private static Pen GetBorderStatePen(bool isDark, bool isBurnedOut, bool isSelected, bool isHovered, string defaultBorderHex)

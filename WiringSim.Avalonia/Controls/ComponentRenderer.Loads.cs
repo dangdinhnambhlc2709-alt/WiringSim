@@ -426,7 +426,7 @@ public static partial class ComponentRenderer
         // Vấu cam gạt hành trình màu vàng phía trên bàn trượt
         dc.DrawRoundedRectangle(CreateVerticalGradient("#FDE047", "#CA8A04"), CreatePen("#854D0E", 0.9), new Rect(cx - 14, carriage.Top - 6.5, 28, 7), 2, 2);
 
-        var posFt = FormatText($"{track.CarriagePosition * 100.0:0}%", 8.4, MonoTypeface, Brushes.White, dpiScale);
+        var posFt = FormatText($"{track.CarriagePosition * 100.0:0}%", 8.4, MonoTypeface, Brushes.White, dpiScale, cacheable: false);
         dc.DrawText(posFt, new Point(cx - posFt.Width / 2.0, railY - posFt.Height / 2.0));
 
         // 5. Dải nhãn 12 chân đấu nối có nền tối tương phản tốt trên cả Dark & Light Mode

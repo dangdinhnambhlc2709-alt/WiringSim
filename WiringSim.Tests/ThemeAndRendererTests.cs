@@ -9,7 +9,7 @@ namespace WiringSim.Tests;
 
 /// <summary>
 /// Bộ kiểm thử hệ thống Theme Token, WCAG 2.1 AA, Persistence Theme &amp; Dọn nợ Renderer 2D (FEAT-006).
-/// Batch R1: S67, S68 (160/160); Batch R3: +S69, +S72 (162/162).
+/// Batch R1: S67, S68 (160/160); Batch R3: +S69, +S72 (162/162); Batch R4: +S70, +S71 (164/164).
 /// </summary>
 public sealed class ThemeAndRendererTests
 {
@@ -497,6 +497,256 @@ public sealed class ThemeAndRendererTests
         {
             Assert.True(File.Exists(path), $"Missing Android dark styles.xml: {path}");
             Assert.Contains("#171513", File.ReadAllText(path, Encoding.UTF8), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static List<string> ExtractBalancedParenCalls(string cleanSource, string callStartPattern)
+    {
+        var results = new List<string>();
+        foreach (Match m in Regex.Matches(cleanSource, callStartPattern))
+        {
+            int openIdx = m.Index + m.Length - 1;
+            if (openIdx < 0 || openIdx >= cleanSource.Length || cleanSource[openIdx] != '(')
+                continue;
+
+            int depth = 0;
+            for (int i = openIdx; i < cleanSource.Length; i++)
+            {
+                char ch = cleanSource[i];
+                if (ch == '(') depth++;
+                else if (ch == ')')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        results.Add(cleanSource[m.Index..(i + 1)]);
+                        break;
+                    }
+                }
+            }
+        }
+        return results;
+    }
+
+    [Fact]
+    public void S70_RendererDebts_DashedPen_CacheableFalse_PartRotationCache_BorderPenZeroAlloc()
+    {
+        string repoRoot = FindRepoRoot();
+
+        // 1. WARN-DashedPen (BH-10): WPF Contactor.cs & Sources.cs có 0 new Pen / 0 DashStyles. và gọi CreateDashedPen(
+        string[] wpfDashedFiles =
+        [
+            Path.Combine(repoRoot, "WiringSim", "UI", "Controls", "ComponentRenderer.Contactor.cs"),
+            Path.Combine(repoRoot, "WiringSim", "UI", "Controls", "ComponentRenderer.Sources.cs")
+        ];
+        foreach (string path in wpfDashedFiles)
+        {
+            string clean = StripComments(File.ReadAllText(path, Encoding.UTF8), isXml: false);
+            Assert.DoesNotMatch(@"\bnew\s+Pen\b", clean);
+            Assert.DoesNotMatch(@"\bDashStyles\.", clean);
+            Assert.Matches(@"\bCreateDashedPen\s*\(", clean);
+        }
+
+        // 2. WARN-AvaloniaCacheableFalse (BH-11): Loads=1, Meters=4, Relays=3 (tổng 8) + 0 digitColor[1..] ở Meters.cs
+        string avaLoads = StripComments(File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Controls", "ComponentRenderer.Loads.cs"), Encoding.UTF8), isXml: false);
+        string avaMeters = StripComments(File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Controls", "ComponentRenderer.Meters.cs"), Encoding.UTF8), isXml: false);
+        string avaRelays = StripComments(File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Controls", "ComponentRenderer.Relays.cs"), Encoding.UTF8), isXml: false);
+
+        var cacheableFalseRx = new Regex(@"\bcacheable\s*:\s*false\b", RegexOptions.Compiled);
+        int loadsCount = cacheableFalseRx.Matches(avaLoads).Count;
+        int metersCount = cacheableFalseRx.Matches(avaMeters).Count;
+        int relaysCount = cacheableFalseRx.Matches(avaRelays).Count;
+
+        Assert.Equal(1, loadsCount);
+        Assert.Equal(4, metersCount);
+        Assert.Equal(3, relaysCount);
+        Assert.Equal(8, loadsCount + metersCount + relaysCount);
+        Assert.DoesNotMatch(@"\bdigitColor\s*\[\s*1\.\.\s*\]", avaMeters);
+
+        // 3. INFO-1 (BH-09): WPF ComponentRenderer.cs nâng MaxPartRotationCacheEntries = 4096
+        string wpfRenderer = StripComments(File.ReadAllText(Path.Combine(repoRoot, "WiringSim", "UI", "Controls", "ComponentRenderer.cs"), Encoding.UTF8), isXml: false);
+        string avaRenderer = StripComments(File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Controls", "ComponentRenderer.cs"), Encoding.UTF8), isXml: false);
+
+        Assert.Matches(@"\bMaxPartRotationCacheEntries\s*=\s*4096\s*;", wpfRenderer);
+
+        // 4. INFO-R2-4c / INFO-R3-4 (BH-10/11): Cả WPF lẫn Avalonia ComponentRenderer.cs đi qua CreatePen(PenCache) & cache WithAlpha
+        static void AssertBorderPensAndWithAlphaCached(string platform, string cleanSource, string penType)
+        {
+            string selBody = ExtractCSharpMethodBody(cleanSource, $@"(?:private|internal|public)\s+static\s+{penType}\s+SelectedBorderPen\b");
+            string hovBody = ExtractCSharpMethodBody(cleanSource, $@"(?:private|internal|public)\s+static\s+{penType}\s+HoveredBorderPen\b");
+            string brnBody = ExtractCSharpMethodBody(cleanSource, $@"(?:private|internal|public)\s+static\s+{penType}\s+BurnedBorderPen\b");
+            string getBody = ExtractCSharpMethodBody(cleanSource, $@"(?:private|internal|public)\s+static\s+{penType}\s+GetBorderStatePen\s*\([^)]*\)");
+            string createPenBody = ExtractCSharpMethodBody(cleanSource, $@"(?:private|internal|public)\s+static\s+{penType}\s+CreatePen\s*\([^)]*\)");
+
+            foreach (string body in new[] { selBody, hovBody, brnBody, getBody })
+            {
+                Assert.True(Regex.IsMatch(body, @"\bCreatePen\s*\("), $"[{platform}] Border pen member must delegate to CreatePen(...).");
+                Assert.DoesNotMatch(@"\bnew\s+(?:Immutable)?Pen\b", body);
+            }
+            Assert.Contains("PenCache.TryGetValue(", createPenBody, StringComparison.Ordinal);
+
+            string withAlphaBody = ExtractCSharpMethodBody(cleanSource, @"(?:private|internal|public)\s+static\s+string\s+WithAlpha\s*\([^)]*\)");
+            var cacheHitMatch = Regex.Match(withAlphaBody, @"\.(?:TryGetValue|GetOrAdd)\s*\(");
+            Assert.True(cacheHitMatch.Success, $"[{platform}] WithAlpha must look up a cache dictionary before string allocation.");
+
+            var trimMatch = Regex.Match(withAlphaBody, @"\.TrimStart\s*\(");
+            var interpMatch = Regex.Match(withAlphaBody, @"\$""");
+            if (trimMatch.Success)
+                Assert.True(cacheHitMatch.Index < trimMatch.Index, $"[{platform}] WithAlpha must check cache before TrimStart.");
+            if (interpMatch.Success)
+                Assert.True(cacheHitMatch.Index < interpMatch.Index, $"[{platform}] WithAlpha must check cache before string interpolation.");
+        }
+
+        AssertBorderPensAndWithAlphaCached("WPF", wpfRenderer, "Pen");
+        AssertBorderPensAndWithAlphaCached("Avalonia", avaRenderer, "IPen");
+    }
+
+    [Fact]
+    public void S71_RendererDebts_DeadInlineEditRemoved_StaticInitGuard_ThemeAwareLiveBrushes()
+    {
+        string repoRoot = FindRepoRoot();
+        string wpfControlsDir = Path.Combine(repoRoot, "WiringSim", "UI", "Controls");
+
+        // 1. INFO-B2c-2 & INFO-B2c-5: đúng 5 tệp partial PlcLadderEditorControl*.cs, 0 mã chết inline-edit, 0 CreateBrush off-thread
+        string[] ladderPartialFiles = Directory.GetFiles(wpfControlsDir, "PlcLadderEditorControl*.cs");
+        Assert.Equal(5, ladderPartialFiles.Length);
+
+        var deadInlineRx = new Regex(@"\b(?:_inlineEditNode|StartInlineEdit|CancelInlineEdit)\b", RegexOptions.Compiled);
+        foreach (string path in ladderPartialFiles)
+        {
+            string clean = StripComments(File.ReadAllText(path, Encoding.UTF8), isXml: false);
+            Assert.DoesNotMatch(deadInlineRx, clean);
+
+            foreach (string bgCall in ExtractBalancedParenCalls(clean, @"\b(?:Task\.Run|ThreadPool\.QueueUserWorkItem)\s*\("))
+            {
+                Assert.DoesNotMatch(@"\bCreateBrush\s*\(", bgCall);
+            }
+        }
+
+        // 2. INFO-STATIC-1: Quét tĩnh mọi partial class tầng UI (WPF & Avalonia) — không có field static gọi helper cache ở tệp partial khác thiếu lazy-init
+        string[] uiRoots =
+        [
+            Path.Combine(repoRoot, "WiringSim"),
+            Path.Combine(repoRoot, "WiringSim.Avalonia")
+        ];
+        var partialDeclRx = new Regex(@"\bpartial\s+class\s+([A-Za-z_][A-Za-z0-9_]*)\b", RegexOptions.Compiled);
+        var staticFieldHelperCallRx = new Regex(@"\bstatic\s+(?:readonly\s+)?[A-Za-z0-9_<>,\.\?]+\s+\w+\s*=\s*([A-Z][A-Za-z0-9_]*)\s*\(", RegexOptions.Compiled);
+        var staticMethodDefRx = new Regex(@"(?:private|internal|public|protected)\s+static\s+[A-Za-z0-9_<>,\.\?\(\)\s]+?\s+([A-Z][A-Za-z0-9_]*)\s*\([^)]*\)", RegexOptions.Compiled);
+        var staticCacheFieldRx = new Regex(@"\bstatic\s+(?:readonly\s+)?(?:Dictionary|ConcurrentDictionary)<[^>]+>\s*\??\s+(\w+)\s*(?:=|;)", RegexOptions.Compiled);
+
+        foreach (string uiRoot in uiRoots)
+        {
+            var partialGroups = new Dictionary<string, List<(string Path, string Clean)>>(StringComparer.Ordinal);
+            foreach (string csFile in Directory.GetFiles(uiRoot, "*.cs", SearchOption.AllDirectories))
+            {
+                if (csFile.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
+                    csFile.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string clean = StripComments(File.ReadAllText(csFile, Encoding.UTF8), isXml: false);
+                var pm = partialDeclRx.Match(clean);
+                if (!pm.Success) continue;
+
+                string className = pm.Groups[1].Value;
+                if (!partialGroups.TryGetValue(className, out var list))
+                {
+                    list = new List<(string, string)>();
+                    partialGroups[className] = list;
+                }
+                list.Add((csFile, clean));
+            }
+
+            foreach (var (className, files) in partialGroups)
+            {
+                if (files.Count < 2) continue;
+
+                // Map helper method -> (defining file, method body) & static cache fields per file
+                var helperDefs = new Dictionary<string, (string File, string Body)>(StringComparer.Ordinal);
+                var cacheFields = new Dictionary<string, (string File, bool IsEager)>(StringComparer.Ordinal);
+
+                foreach (var (file, clean) in files)
+                {
+                    foreach (Match cm in staticCacheFieldRx.Matches(clean))
+                    {
+                        string cacheName = cm.Groups[1].Value;
+                        bool isEager = cm.Value.TrimEnd().EndsWith('=');
+                        cacheFields[cacheName] = (file, isEager);
+                    }
+                    foreach (Match mm in staticMethodDefRx.Matches(clean))
+                    {
+                        string helperName = mm.Groups[1].Value;
+                        if (helperDefs.ContainsKey(helperName)) continue;
+                        string sig = $@"(?:private|internal|public|protected)\s+static\s+[A-Za-z0-9_<>,\.\?\(\)\s]+?\s+{Regex.Escape(helperName)}\s*\([^)]*\)";
+                        string body = ExtractCSharpMethodBody(clean, sig);
+                        helperDefs[helperName] = (file, body);
+                    }
+                }
+
+                foreach (var (file, clean) in files)
+                {
+                    foreach (Match fm in staticFieldHelperCallRx.Matches(clean))
+                    {
+                        string helperName = fm.Groups[1].Value;
+                        if (!helperDefs.TryGetValue(helperName, out var def)) continue;
+                        if (string.Equals(def.File, file, StringComparison.OrdinalIgnoreCase)) continue;
+
+                        foreach (var (cacheName, cacheInfo) in cacheFields)
+                        {
+                            if (!Regex.IsMatch(def.Body, $@"\b{Regex.Escape(cacheName)}\b")) continue;
+                            bool hasLazyInit = def.Body.Contains($"{cacheName} ??= new(", StringComparison.Ordinal);
+                            Assert.True(
+                                hasLazyInit,
+                                $"[INFO-STATIC-1] Partial class '{className}': static field in '{Path.GetFileName(file)}' calls '{helperName}' in '{Path.GetFileName(def.File)}' accessing static cache '{cacheName}' without lazy-init '{cacheName} ??= new('.");
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. WARN-R2-1 (BH-14): Tables.cs giữ nguyên 2 static field TagLiveTrueBrush/TagLiveMutedBrush & chọn màu live theo ThemeManager.IsEffectiveDark
+        string tablesClean = StripComments(
+            File.ReadAllText(Path.Combine(wpfControlsDir, "PlcLadderEditorControl.Tables.cs"), Encoding.UTF8),
+            isXml: false);
+        Assert.Matches(@"\bstatic\s+(?:readonly\s+)?SolidColorBrush\s+TagLiveTrueBrush\s*=\s*CreateBrush\s*\(", tablesClean);
+        Assert.Matches(@"\bstatic\s+(?:readonly\s+)?SolidColorBrush\s+TagLiveMutedBrush\s*=\s*CreateBrush\s*\(", tablesClean);
+
+        string refreshTagLiveBody = ExtractCSharpMethodBody(
+            tablesClean,
+            @"(?:private|internal|public|protected)\s+void\s+RefreshTagLiveValuesInPlace\s*\(\s*\)");
+        string resolveTagLiveBody = ExtractCSharpMethodBody(
+            tablesClean,
+            @"(?:private|internal|public|protected)\s+static\s+\([^)]*\)\s+ResolveTagLiveBrushes\s*\(\s*\)");
+        Assert.Contains("ResolveTagLiveBrushes()", refreshTagLiveBody, StringComparison.Ordinal);
+        Assert.Contains("ThemeManager.IsEffectiveDark", resolveTagLiveBody, StringComparison.Ordinal);
+        Assert.Contains("\"AccentGreenBrush\"", resolveTagLiveBody, StringComparison.Ordinal);
+        Assert.Contains("\"TextSecondaryBrush\"", resolveTagLiveBody, StringComparison.Ordinal);
+        Assert.Contains("CreateBrush(", resolveTagLiveBody, StringComparison.Ordinal);
+
+        // 4. INFO-R2-4b (BH-15 — Lựa chọn 2, 8/8 điểm): GraphCanvas.cs có 0 #EF4444 và 4 menu Delete dùng DangerRedBrush qua CreateBrush(
+        string graphCanvasClean = StripComments(
+            File.ReadAllText(Path.Combine(wpfControlsDir, "PlcLadderEditorControl.GraphCanvas.cs"), Encoding.UTF8),
+            isXml: false);
+        Assert.DoesNotMatch(new Regex(@"#EF4444\b", RegexOptions.IgnoreCase), graphCanvasClean);
+
+        string dangerHelperBody = ExtractCSharpMethodBody(
+            graphCanvasClean,
+            @"(?:private|internal|public|protected)\s+static\s+SolidColorBrush\s+GetDangerRedBrush\s*\(\s*\)");
+        Assert.Contains("\"DangerRedBrush\"", dangerHelperBody, StringComparison.Ordinal);
+        Assert.Contains("CreateBrush(", dangerHelperBody, StringComparison.Ordinal);
+
+        string[] deleteMenuSigs =
+        [
+            @"(?:private|internal|public|protected)\s+ContextMenu\s+BuildStubContextMenu\s*\([^)]*\)",
+            @"(?:private|internal|public|protected)\s+ContextMenu\s+BuildGraphNetworkContextMenu\s*\([^)]*\)",
+            @"(?:private|internal|public|protected)\s+ContextMenu\s+BuildWireContextMenu\s*\([^)]*\)",
+            @"(?:private|internal|public|protected)\s+ContextMenu\s+BuildGraphNodeContextMenu\s*\([^)]*\)"
+        ];
+        foreach (string sig in deleteMenuSigs)
+        {
+            string menuBody = ExtractCSharpMethodBody(graphCanvasClean, sig);
+            bool usesDanger = menuBody.Contains("GetDangerRedBrush()", StringComparison.Ordinal) ||
+                              (menuBody.Contains("\"DangerRedBrush\"", StringComparison.Ordinal) && menuBody.Contains("CreateBrush(", StringComparison.Ordinal));
+            Assert.True(usesDanger, $"Delete context menu ({sig}) must use DangerRedBrush via CreateBrush cache.");
         }
     }
 }

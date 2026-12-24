@@ -124,8 +124,7 @@ public static partial class ComponentRenderer
 
         // Thanh liên động cơ khí nét đứt nối từ cuộn hút sang các lưỡi tiếp điểm
         double linkY = contactWindow.Top + contactWindow.Height / 2.0 + (pulledIn ? 1.5 : -1.5);
-        Pen linkPen = new(CreateSolid(pulledIn ? "#A855F7" : "#475569"), 1.15) { DashStyle = DashStyles.Dash };
-        linkPen.Freeze();
+        Pen linkPen = CreateDashedPen(pulledIn ? "#A855F7" : "#475569", 1.15, isDot: false);
         dc.DrawLine(linkPen, new Point(km.X + km.L1In.RelX, linkY), new Point(coilDividerX + 2.0, linkY));
 
         foreach (var (topTerm, closed, hex) in contactCols)

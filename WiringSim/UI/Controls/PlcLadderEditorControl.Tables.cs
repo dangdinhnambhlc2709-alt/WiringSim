@@ -329,14 +329,22 @@ public partial class PlcLadderEditorControl
         }
     }
 
+    private static (SolidColorBrush LiveTrue, SolidColorBrush LiveMuted) ResolveTagLiveBrushes()
+    {
+        if (ThemeManager.IsEffectiveDark)
+        {
+            var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(isDark: true);
+            return (CreateBrush(tokens["AccentGreenBrush"]), CreateBrush(tokens["TextSecondaryBrush"]));
+        }
+        return (TagLiveTrueBrush, TagLiveMutedBrush);
+    }
+
     private void RefreshTagLiveValuesInPlace()
     {
         if (_plc is null || TagRowsStack.Children.Count == 0) return;
         bool canMonitor = _isSimulating && _plc.IsPowered;
         var tags = _plc.DraftProgram.Tags;
-        var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
-        var liveTrueBrush = ThemeManager.IsEffectiveDark ? CreateBrush(tokens["AccentGreenBrush"]) : TagLiveTrueBrush;
-        var liveMutedBrush = ThemeManager.IsEffectiveDark ? CreateBrush(tokens["TextSecondaryBrush"]) : TagLiveMutedBrush;
+        var (liveTrueBrush, liveMutedBrush) = ResolveTagLiveBrushes();
 
         int userCount = Math.Min(tags.Count, _tagLiveTextBlocks.Count);
         for (int i = 0; i < userCount; i++)
@@ -1632,7 +1640,6 @@ public partial class PlcLadderEditorControl
     private void OnTabChanged(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
-        CancelInlineEdit(rerender: false);
         CloseAllPopups();
         RefreshAllViews();
     }

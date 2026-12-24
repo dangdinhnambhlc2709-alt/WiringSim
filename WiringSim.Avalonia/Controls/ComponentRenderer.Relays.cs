@@ -346,7 +346,7 @@ public static partial class ComponentRenderer
         string info = rn.IsTripped
             ? LocalizationManager.Get("Str.Vis.OverloadTrip")
             : $"{rangeLbl} [{modeTag}] {rn.MeasuredCurrentAmps:0.0}A";
-        var infoFt = FormatText(info, 7.3, BoldTypeface, CreateSolid(rn.IsTripped ? "#FCA5A5" : "#E2E8F0"), dpiScale);
+        var infoFt = FormatText(info, 7.3, BoldTypeface, CreateSolid(rn.IsTripped ? "#FCA5A5" : "#E2E8F0"), dpiScale, cacheable: false);
         dc.DrawText(infoFt, new Point(ctrlBox.X + 5, ctrlBox.Y + 2.5));
 
         // Thanh tích lũy nhiệt
@@ -451,7 +451,7 @@ public static partial class ComponentRenderer
         IBrush digitBrush = timer.IsTimedOut
             ? CreateSolid("#4ADE80")
             : (timer.IsCountingActive ? CreateSolid("#FDE047") : CreateSolid("#38BDF8"));
-        var digitTxt = FormatText(secStr, 13.5, MonoTypeface, digitBrush, dpiScale);
+        var digitTxt = FormatText(secStr, 13.5, MonoTypeface, digitBrush, dpiScale, cacheable: false);
         dc.DrawText(digitTxt, new Point(lcd.X + (lcd.Width - digitTxt.Width) / 2.0, lcd.Y + 7.0));
 
         // Thanh tiến trình thời gian thực
@@ -629,7 +629,7 @@ public static partial class ComponentRenderer
         string timeText = ah3.IsCoilEnergized
             ? $"{ah3.FormatDuration(ah3.ElapsedSeconds)} / {ah3.FormatDuration(ah3.DelaySeconds)}"
             : ah3.FormatDuration(ah3.DelaySeconds);
-        var valFt = FormatText(timeText, 7.6, MonoTypeface, Brushes.White, dpiScale);
+        var valFt = FormatText(timeText, 7.6, MonoTypeface, Brushes.White, dpiScale, cacheable: false);
         Rect valPill = new(dialCenter.X - valFt.Width / 2.0 - 5, shell.Bottom - 15.5, valFt.Width + 10, 13.5);
         dc.DrawRoundedRectangle(CreateSolid("#0F172A"), CreatePen("#475569", 0.8), valPill, 3, 3);
         dc.DrawText(valFt, new Point(valPill.X + 5, valPill.Y + 1.0));

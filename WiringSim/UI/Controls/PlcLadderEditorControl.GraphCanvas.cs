@@ -1187,6 +1187,9 @@ public partial class PlcLadderEditorControl
         };
     }
 
+    private static SolidColorBrush GetDangerRedBrush() =>
+        CreateBrush(WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark)["DangerRedBrush"]);
+
     private ContextMenu BuildStubContextMenu(LadderNetwork net, LadderGraphNode stub, int netIdx)
     {
         var cm = new ContextMenu();
@@ -1200,7 +1203,7 @@ public partial class PlcLadderEditorControl
         };
         cm.Items.Add(closeItem);
 
-        var delItem = new MenuItem { Header = "Xóa nhánh rỗng", InputGestureText = "Delete", Foreground = CreateBrush("#EF4444") };
+        var delItem = new MenuItem { Header = "Xóa nhánh rỗng", InputGestureText = "Delete", Foreground = GetDangerRedBrush() };
         delItem.Click += (_, _) =>
         {
             _selectedNetworkIndex = netIdx;
@@ -1395,20 +1398,21 @@ public partial class PlcLadderEditorControl
         Panel.SetZIndex(s.TargetGlowDot, 202);
         s.Canvas.Children.Add(s.TargetGlowDot);
 
+        var dangerBrush = GetDangerRedBrush();
         s.ForbiddenBadge = new Border
         {
             Width = 20,
             Height = 20,
             CornerRadius = new CornerRadius(10),
             Background = CreateBrush(s.Palette.IsLight ? "#EEFFFFFF" : "#EE0F172A"),
-            BorderBrush = CreateBrush("#EF4444"),
+            BorderBrush = dangerBrush,
             BorderThickness = new Thickness(1.2),
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
             Child = new TextBlock
             {
                 Text = "⊘",
-                Foreground = CreateBrush("#EF4444"),
+                Foreground = dangerBrush,
                 FontSize = 13,
                 FontWeight = FontWeights.ExtraBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1747,7 +1751,7 @@ public partial class PlcLadderEditorControl
             FontFamily = new FontFamily("Consolas"),
             FontSize = 10.2,
             FontWeight = FontWeights.Bold,
-            Foreground = CreateBrush(isUndef ? "#EF4444" : pal.AddrTeal),
+            Foreground = isUndef ? GetDangerRedBrush() : CreateBrush(pal.AddrTeal),
             TextAlignment = TextAlignment.Center
         });
         if (!string.IsNullOrEmpty(line2))
@@ -2071,7 +2075,7 @@ public partial class PlcLadderEditorControl
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 10.2,
                 FontWeight = FontWeights.Bold,
-                Foreground = CreateBrush(isUndef ? "#EF4444" : pal.AddrTeal),
+                Foreground = isUndef ? GetDangerRedBrush() : CreateBrush(pal.AddrTeal),
                 TextAlignment = TextAlignment.Center
             });
             if (!string.IsNullOrEmpty(l2))
@@ -2911,7 +2915,6 @@ public partial class PlcLadderEditorControl
     {
         if (_plc is null) return;
         if (RbTabLadder.IsChecked != true) RbTabLadder.IsChecked = true;
-        CancelInlineEdit(rerender: false);
 
         PushUndoSnapshot();
         var prog = _plc.DraftProgram;
@@ -3413,7 +3416,7 @@ public partial class PlcLadderEditorControl
         };
         cm.Items.Add(dupNet);
 
-        var delNet = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxDelete"), Foreground = CreateBrush("#EF4444") };
+        var delNet = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxDelete"), Foreground = GetDangerRedBrush() };
         delNet.Click += (_, _) =>
         {
             _selectedNetworkIndex = netIdx;
@@ -3447,7 +3450,7 @@ public partial class PlcLadderEditorControl
         };
         cm.Items.Add(insNo);
 
-        var delWire = new MenuItem { Header = "Xóa dây nối này", Foreground = CreateBrush("#EF4444") };
+        var delWire = new MenuItem { Header = "Xóa dây nối này", Foreground = GetDangerRedBrush() };
         delWire.Click += (_, _) =>
         {
             PushUndoSnapshot();
@@ -3516,7 +3519,7 @@ public partial class PlcLadderEditorControl
         }
 
         cm.Items.Add(new Separator());
-        var delItem = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxDelete"), InputGestureText = "Delete", Foreground = CreateBrush("#EF4444") };
+        var delItem = new MenuItem { Header = LocalizationManager.Get("Str.Plc.CtxDelete"), InputGestureText = "Delete", Foreground = GetDangerRedBrush() };
         delItem.Click += (_, _) =>
         {
             _selectedNetworkIndex = netIdx;

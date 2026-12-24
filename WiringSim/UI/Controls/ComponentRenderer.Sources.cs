@@ -253,8 +253,7 @@ public static partial class ComponentRenderer
             // Thanh dẫn đồng/màu pha nối từ nhãn xuống cầu đấu ốc vít
             if (isLost)
             {
-                Pen lostPen = new(CreateSolid("#EF4444"), 1.6) { DashStyle = DashStyles.Dot };
-                lostPen.Freeze();
+                Pen lostPen = CreateDashedPen("#EF4444", 1.6, isDot: true);
                 dc.DrawLine(lostPen, new Point(cx, badge.Bottom + 1), new Point(cx, screwY - 6));
             }
             else

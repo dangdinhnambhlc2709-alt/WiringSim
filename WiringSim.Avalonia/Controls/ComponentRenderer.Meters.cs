@@ -80,11 +80,14 @@ public static partial class ComponentRenderer
             // Quầng phát sáng nhẹ cho màn LED số
             if (value > 0.05 || isOverload)
             {
-                dc.DrawEllipse(CreateRadialGlow("#33" + digitColor[1..], "#00" + digitColor[1..]), null,
+                (string glowInner, string glowOuter) = isOverload
+                    ? ("#33EF4444", "#00EF4444")
+                    : (unitSymbol == "V" ? ("#3338BDF8", "#0038BDF8") : ("#33F43F5E", "#00F43F5E"));
+                dc.DrawEllipse(CreateRadialGlow(glowInner, glowOuter), null,
                     new Point(ledScreen.X + ledScreen.Width / 2.0, ledScreen.Y + ledScreen.Height / 2.0), 34, 16);
             }
 
-            var valFt = FormatText(valStr, 15.2, MonoTypeface, CreateSolid(digitColor), dpiScale);
+            var valFt = FormatText(valStr, 15.2, MonoTypeface, CreateSolid(digitColor), dpiScale, cacheable: false);
             dc.DrawText(valFt, new Point(ledScreen.X + (ledScreen.Width - valFt.Width) / 2.0, ledScreen.Y + (ledScreen.Height - valFt.Height) / 2.0));
 
             // Ký hiệu LED & đơn vị phía dưới
@@ -142,7 +145,7 @@ public static partial class ComponentRenderer
 
             // Số đọc phụ góc dưới phải dễ đối chiếu
             string subRead = isOverload ? "OL!" : $"{value:0.#}{unitSymbol}";
-            var subFt = FormatText(subRead, 7.2, MonoTypeface, CreateSolid(isOverload ? "#DC2626" : "#0F172A"), dpiScale);
+            var subFt = FormatText(subRead, 7.2, MonoTypeface, CreateSolid(isOverload ? "#DC2626" : "#0F172A"), dpiScale, cacheable: false);
             dc.DrawText(subFt, new Point(face.Right - subFt.Width - 4, face.Bottom - 11.5));
         }
 
@@ -242,8 +245,8 @@ public static partial class ComponentRenderer
         dc.DrawRoundedRectangle(CreateHorizontalGradient("#7C3AED", "#A855F7"), null, new Rect(plate.Left + 3, plate.Top + 3, plate.Width - 6, 2.5), 1, 1);
 
         dc.DrawText(FormatText($"CT {ratioLbl}", 8.8, BoldTypeface, CreateSolid("#D8B4FE"), dpiScale), new Point(plate.X + 5.5, plate.Y + 8.0));
-        dc.DrawText(FormatText($"P: {ct.PrimaryCurrentAmps:0.0}A", 8.2, MonoTypeface, CreateSolid("#F8FAFC"), dpiScale), new Point(plate.X + 5.5, plate.Y + 24.5));
-        dc.DrawText(FormatText($"S: {ct.SecondaryCurrentAmps:0.00}A", 8.2, MonoTypeface, CreateSolid("#38BDF8"), dpiScale), new Point(plate.X + 5.5, plate.Y + 40.0));
+        dc.DrawText(FormatText($"P: {ct.PrimaryCurrentAmps:0.0}A", 8.2, MonoTypeface, CreateSolid("#F8FAFC"), dpiScale, cacheable: false), new Point(plate.X + 5.5, plate.Y + 24.5));
+        dc.DrawText(FormatText($"S: {ct.SecondaryCurrentAmps:0.00}A", 8.2, MonoTypeface, CreateSolid("#38BDF8"), dpiScale, cacheable: false), new Point(plate.X + 5.5, plate.Y + 40.0));
 
         // 4. Cầu đấu ốc vít thứ cấp S1 - S2 ở đáy phải
         Rect sDeck = new(body.X + 44, body.Bottom - 29, body.Width - 50, 26);

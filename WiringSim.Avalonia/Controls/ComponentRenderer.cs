@@ -117,6 +117,7 @@ public static partial class ComponentRenderer
     private static readonly Dictionary<PenKey, IPen> PenCache = new();
     private static readonly Dictionary<DashedPenKey, IPen> DashedPenCache = new();
     private static readonly Dictionary<string, IPen> AuxGlowPenCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<HexPairKey, string> AlphaHexCache = new();
     private static readonly Dictionary<HexPairKey, IImmutableBrush> VerticalGradCache = new();
     private static readonly Dictionary<HexPairKey, IImmutableBrush> HorizontalGradCache = new();
     private static readonly Dictionary<HexPairKey, IImmutableBrush> RadialGlowCache = new();
@@ -137,10 +138,16 @@ public static partial class ComponentRenderer
 
     private static string WithAlpha(string hex, string alphaHex)
     {
+        var key = new HexPairKey(hex, alphaHex);
+        if (AlphaHexCache.TryGetValue(key, out var cached))
+            return cached;
+
         string clean = hex.TrimStart('#');
-        if (clean.Length == 6) return $"#{alphaHex}{clean}";
-        if (clean.Length == 8) return $"#{alphaHex}{clean[2..]}";
-        return hex;
+        string result = clean.Length == 6
+            ? $"#{alphaHex}{clean}"
+            : (clean.Length == 8 ? $"#{alphaHex}{clean[2..]}" : hex);
+        AlphaHexCache[key] = result;
+        return result;
     }
 
     private static IPen GetBorderStatePen(bool isDark, bool isBurnedOut, bool isSelected, bool isHovered, string defaultBorderHex)

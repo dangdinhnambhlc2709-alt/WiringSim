@@ -47,8 +47,6 @@ public partial class PlcLadderEditorControl : UserControl
     private LadderNode? _clipboardNode;
     private LadderNetwork? _clipboardNetwork;
 
-    // Trạng thái Inline Edit (Enter / F2 + Tab nhảy qua các chân)
-    private LadderNode? _inlineEditNode;
     private readonly Dictionary<string, FrameworkElement> _renderedNodeVisuals = new();
     private readonly Dictionary<int, Border> _networkCardBorders = new();
     private string? _lastClickKey;
@@ -210,7 +208,6 @@ public partial class PlcLadderEditorControl : UserControl
         _selectedDbIsInstance = false;
         _dbFieldLiveTextBlocks.Clear();
         _lastRenderedDiagCount = -1;
-        CancelInlineEdit(rerender: false);
         CloseAllPopups();
         ClearUndoRedo();
 
@@ -265,7 +262,7 @@ public partial class PlcLadderEditorControl : UserControl
         if (RbTabLadder.IsChecked == true)
         {
             // Cập nhật màu dây (xanh liền = TRUE, lam nét đứt = FALSE) & giá trị live tại chỗ, không dựng lại Visual Tree
-            if (_inlineEditNode is null && !AnyPopupOpen())
+            if (!AnyPopupOpen())
                 UpdateOnlineOverlayInPlace();
         }
         else if (RbTabTags.IsChecked == true)
@@ -517,7 +514,6 @@ public partial class PlcLadderEditorControl : UserControl
     private void PerformUndo()
     {
         if (_plc is null || _undoStack.Count == 0) return;
-        CancelInlineEdit(rerender: false);
         _redoStack.Push(_plc.DraftProgram.Clone());
         _plc.DraftProgram = _undoStack.Last!.Value;
         _undoStack.RemoveLast();
@@ -531,7 +527,6 @@ public partial class PlcLadderEditorControl : UserControl
     private void PerformRedo()
     {
         if (_plc is null || _redoStack.Count == 0) return;
-        CancelInlineEdit(rerender: false);
         _undoStack.AddLast(_plc.DraftProgram.Clone());
         _plc.DraftProgram = _redoStack.Pop();
         ResyncSelectionAfterModelReplace();
@@ -1043,7 +1038,6 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
         if (RbTabLadder.IsChecked != true) RbTabLadder.IsChecked = true;
-        CancelInlineEdit(rerender: false);
 
         PushUndoSnapshot();
         var prog = _plc.DraftProgram;
@@ -1158,7 +1152,7 @@ public partial class PlcLadderEditorControl : UserControl
     {
         if (_plc is null) return;
 
-        // Esc luôn hủy kéo đóng nhánh, đóng popup, hủy chế độ đóng nhánh, đóng in-place overlay hoặc hủy Inline Edit
+        // Esc luôn hủy kéo đóng nhánh, đóng popup, hủy chế độ đóng nhánh hoặc đóng in-place overlay
         if (e.Key == Key.Escape)
         {
             if (_dragCloseSession is not null)
@@ -1185,13 +1179,6 @@ public partial class PlcLadderEditorControl : UserControl
             if (AnyPopupOpen())
             {
                 CloseAllPopups();
-                e.Handled = true;
-                return;
-            }
-            if (_inlineEditNode is not null)
-            {
-                CancelInlineEdit(rerender: true);
-                Focus();
                 e.Handled = true;
                 return;
             }
@@ -1271,17 +1258,10 @@ public partial class PlcLadderEditorControl : UserControl
                         e.Handled = true;
                         return;
                     }
-                    if (_selectedNode is not null)
+                    if (_selectedNode is { Kind: LadderElementKind.EmptyBox })
                     {
-                        if (_selectedNode.Kind == LadderElementKind.EmptyBox)
-                        {
-                            var anchor = _renderedNodeVisuals.GetValueOrDefault(_selectedNode.Id) ?? (UIElement)BtnEmptyBox;
-                            OpenEmptyBoxPopup(anchor, _selectedNode);
-                        }
-                        else if (_selectedNode.Kind != LadderElementKind.ParallelBlock)
-                        {
-                            StartInlineEdit(_selectedNode, GetOrderedEditableFields(_selectedNode).FirstOrDefault());
-                        }
+                        var anchor = _renderedNodeVisuals.GetValueOrDefault(_selectedNode.Id) ?? (UIElement)BtnEmptyBox;
+                        OpenEmptyBoxPopup(anchor, _selectedNode);
                         e.Handled = true;
                     }
                     return;
@@ -1451,19 +1431,6 @@ public partial class PlcLadderEditorControl : UserControl
                 node.OutputAddress = PlcProgramModel.NormalizeAddress(trimmed);
                 break;
         }
-    }
-
-    private void StartInlineEdit(LadderNode node, string? field)
-    {
-        if (string.IsNullOrEmpty(field)) return;
-        _inlineEditNode = node;
-        RenderNetworks();
-    }
-
-    private void CancelInlineEdit(bool rerender)
-    {
-        _inlineEditNode = null;
-        if (rerender) RenderNetworks();
     }
 
     private void OnInsertEmptyBoxClick(object sender, RoutedEventArgs e) => InsertInstruction(LadderElementKind.EmptyBox);
