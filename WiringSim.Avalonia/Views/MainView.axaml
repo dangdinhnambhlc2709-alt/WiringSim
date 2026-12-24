@@ -737,5 +737,30 @@
         <views:SchematicView x:Name="SchematicOverlayView" IsVisible="False" />
         <views:PlcLadderView x:Name="PlcLadderOverlayView" IsVisible="False" />
 
+        <!-- =============================================================== -->
+        <!-- 9. BẢNG THUỘC TÍNH & THAO TÁC ẤN GIỮ (POST-FEAT-006 L3a)       -->
+        <!-- =============================================================== -->
+        <Border x:Name="DevicePropertySheetBackdrop"
+                IsVisible="False"
+                Background="#88000000"
+                Padding="14"
+                PointerPressed="OnPropertySheetBackdropPressed">
+            <Border x:Name="DevicePropertySheetOverlay"
+                    MaxWidth="460"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14">
+                <ScrollViewer x:Name="PropertySheetScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="PropertySheetContent" Spacing="10" />
+                </ScrollViewer>
+            </Border>
+        </Border>
+
     </Grid>
 </UserControl>

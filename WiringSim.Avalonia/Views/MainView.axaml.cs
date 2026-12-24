@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using WiringSim.Avalonia.Controls;
+using WiringSim.Avalonia.Helpers;
 using WiringSim.Avalonia.Services;
 using WiringSim.Core.Services;
 using WiringSim.Models;
@@ -37,6 +38,9 @@ public partial class MainView : UserControl
 
     private VfdComponent? _activeVfd;
     private bool _updatingVfdSlider;
+    private ElectricalComponent? _activeSheetComponent;
+    private WireModel? _activeSheetWire;
+    private Point _activeSheetCanvasPt;
     private int _paletteColumns = 2;
     private int _plcMonitorTickDivider;
     private bool _statusRepeatsProjectTitle;
@@ -73,6 +77,8 @@ public partial class MainView : UserControl
         WiringCanvas.ZoomChanged += z => TxtZoomInfo.Text = $"{Math.Round(z * 100)}%";
         WiringCanvas.VfdControlRequested += OpenVfdOverlay;
         WiringCanvas.PlcControlRequested += OpenPlcLadderForComponent;
+        WiringCanvas.ComponentLongPressed += OnComponentLongPressed;
+        WiringCanvas.WireLongPressed += OnWireLongPressed;
 
         SchematicOverlayView.CloseRequested += () => SchematicOverlayView.IsVisible = false;
         SchematicOverlayView.SchematicModified += MarkDirty;
@@ -218,6 +224,8 @@ public partial class MainView : UserControl
         // 4. Giới hạn chiều cao modal hợp lý trên màn hình ngang
         PresetsCard.MaxHeight = Math.Max(260.0, height - 48.0);
         UpdateCard.MaxHeight = Math.Max(250.0, height - 48.0);
+        PropertySheetScrollViewer.MaxHeight = Math.Max(220.0, height - 64.0);
+        DevicePropertySheetOverlay.VerticalAlignment = isPortraitNarrow ? VerticalAlignment.Bottom : VerticalAlignment.Center;
     }
 
     private void ApplySafeAreaInsets(Thickness insets)
@@ -478,6 +486,7 @@ public partial class MainView : UserControl
         if (WiringCanvas.CurrentMode == mode && (mode == AppMode.Design || _simEngine.IsRunning))
             return;
 
+        ClosePropertySheet();
         WiringCanvas.CurrentMode = mode;
         WiringCanvas.ResetInteractionState();
         FaultBanner.IsVisible = false;
@@ -1257,6 +1266,125 @@ public partial class MainView : UserControl
     }
 
     // =========================================================================
+    // BẢNG THUỘC TÍNH & THAO TÁC KHI ẤN GIỮ (POST-FEAT-006 L3a)
+    // =========================================================================
+
+    private void OnComponentLongPressed(ElectricalComponent comp)
+    {
+        CloseAllDrawers();
+        _activeSheetComponent = comp;
+        _activeSheetWire = null;
+        RebuildOpenPropertySheet();
+        DevicePropertySheetBackdrop.IsVisible = true;
+    }
+
+    private void OnWireLongPressed(WireModel wire, Point canvasPt)
+    {
+        CloseAllDrawers();
+        _activeSheetComponent = null;
+        _activeSheetWire = wire;
+        _activeSheetCanvasPt = canvasPt;
+        RebuildOpenPropertySheet();
+        DevicePropertySheetBackdrop.IsVisible = true;
+    }
+
+    private void OnPropertySheetBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, DevicePropertySheetBackdrop))
+        {
+            ClosePropertySheet();
+            e.Handled = true;
+        }
+    }
+
+    private void ClosePropertySheet()
+    {
+        DevicePropertySheetBackdrop.IsVisible = false;
+        PropertySheetContent.Children.Clear();
+        _activeSheetComponent = null;
+        _activeSheetWire = null;
+    }
+
+    private PropertySheetCallbacks CreatePropertySheetCallbacks() =>
+        new(
+            PushUndo: () => WiringCanvas.PushUndoSnapshotForExternalEdit(),
+            CommitChange: (statusMsg, rebuildRoutes) =>
+            {
+                WiringCanvas.CommitExternalCircuitChange(statusMsg, rebuildRoutes: rebuildRoutes, markModified: true);
+                if (WiringCanvas.CurrentMode == AppMode.Simulation)
+                    OnUserInteractedInSimulation();
+                UpdateHudState();
+                if (DevicePropertySheetBackdrop.IsVisible)
+                    RebuildOpenPropertySheet();
+            },
+            CloseSheet: ClosePropertySheet,
+            DeleteSelected: () =>
+            {
+                WiringCanvas.DeleteSelected();
+                UpdateHudState();
+            },
+            OpenVfdKeypad: vfd =>
+            {
+                ClosePropertySheet();
+                OpenVfdOverlay(vfd);
+            },
+            OpenPlcLadder: (plc, _) =>
+            {
+                ClosePropertySheet();
+                OpenPlcLadderForComponent(plc);
+            },
+            StartWireBranch: (wire, pt) => WiringCanvas.StartBranchWireFromSheet(wire, pt),
+            AddWireWaypoint: (wire, pt) =>
+            {
+                WiringCanvas.AddWireWaypointAt(wire, pt);
+                UpdateHudState();
+            },
+            RemoveNearestWireWaypoint: (wire, pt) =>
+            {
+                WiringCanvas.RemoveNearestWireWaypoint(wire, pt);
+                UpdateHudState();
+            },
+            ResetWireAutoRoute: wire =>
+            {
+                WiringCanvas.ResetWireToAutoRoute(wire);
+                UpdateHudState();
+            },
+            DeleteWire: wire =>
+            {
+                WiringCanvas.DeleteWire(wire);
+                UpdateHudState();
+            });
+
+    private void RebuildOpenPropertySheet()
+    {
+        PropertySheetContent.Children.Clear();
+        var callbacks = CreatePropertySheetCallbacks();
+
+        if (_activeSheetComponent is not null && WiringCanvas.Components.Contains(_activeSheetComponent))
+        {
+            PropertySheetContent.Children.Add(
+                AvaloniaPropertySheetBuilder.BuildComponentSheetContent(
+                    _activeSheetComponent,
+                    WiringCanvas.CurrentMode,
+                    callbacks));
+            return;
+        }
+
+        if (_activeSheetWire is not null && WiringCanvas.Wires.Contains(_activeSheetWire))
+        {
+            PropertySheetContent.Children.Add(
+                AvaloniaPropertySheetBuilder.BuildWireSheetContent(
+                    _activeSheetWire,
+                    _activeSheetCanvasPt,
+                    WiringCanvas.CurrentMode,
+                    callbacks));
+            return;
+        }
+
+        ClosePropertySheet();
+    }
+
+    // =========================================================================
     // ĐỒNG BỘ CHỦ ĐỀ, ĐA NGÔN NGỮ & TRẠNG THÁI FLOATING HUD (0 EMOJI)
     // =========================================================================
 
@@ -1273,6 +1401,8 @@ public partial class MainView : UserControl
         WireSettingsCard.Background = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
         WireSettingsCard.BorderBrush = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
         PresetsCard.Background = ComponentRenderer.CreateSolid(tokens["SurfaceBgBrush"]);
+        if (DevicePropertySheetBackdrop.IsVisible)
+            RebuildOpenPropertySheet();
         PresetsCard.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
 
         var menuBg = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);

@@ -118,6 +118,16 @@ public sealed class AvaloniaWiringCanvas : Control
     private Point _lastTapScreenPt;
     private ElectricalComponent? _lastTappedComponent;
 
+    // Long-press tracking (single reusable DispatcherTimer, 0 B alloc in OnPointerMoved)
+    private const double LongPressSlopSquaredPx = 100.0; // 10 dp slop squared
+    private readonly DispatcherTimer _longPressTimer;
+    private int _longPressPointerId = -1;
+    private Point _longPressStartScreenPt;
+    private Point _longPressStartCanvasPt;
+    private ElectricalComponent? _longPressTargetComponent;
+    private WireModel? _longPressTargetWire;
+    private bool _longPressTriggered;
+
     // Animation loop (60-120 FPS VSync via TopLevel.RequestAnimationFrame + 8ms fallback timer)
     private readonly DispatcherTimer _animTimer;
     private readonly Action<TimeSpan> _animationRafCallback;
@@ -319,6 +329,8 @@ public sealed class AvaloniaWiringCanvas : Control
     public event Action<double>? ZoomChanged;
     public event Action<VfdComponent>? VfdControlRequested;
     public event Action<PlcControllerComponent>? PlcControlRequested;
+    public event Action<ElectricalComponent>? ComponentLongPressed;
+    public event Action<WireModel, Point>? WireLongPressed;
 
     public AvaloniaWiringCanvas()
     {
@@ -331,6 +343,12 @@ public sealed class AvaloniaWiringCanvas : Control
             Interval = TimeSpan.FromMilliseconds(8)
         };
         _animTimer.Tick += OnAnimationFallbackTick;
+
+        _longPressTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(480)
+        };
+        _longPressTimer.Tick += OnLongPressTimerTick;
 
         // Also support native PinchGestureEvent if platform raises it
         AddHandler(Gestures.PinchEvent, OnPinchGesture);
@@ -359,6 +377,8 @@ public sealed class AvaloniaWiringCanvas : Control
         _isAttached = false;
         _rafGeneration++;
         _animTimer.Stop();
+        CancelLongPress();
+        _longPressTriggered = false;
         _rafScheduled = false;
         _rafTopLevel = null;
         _inFlightRafCount = 0;
@@ -370,6 +390,8 @@ public sealed class AvaloniaWiringCanvas : Control
 
     public void ResetInteractionState()
     {
+        CancelLongPress();
+        _longPressTriggered = false;
         CancelDraftWire();
         ReleaseHeldComponent();
         _isDraggingComponent = false;
@@ -386,6 +408,76 @@ public sealed class AvaloniaWiringCanvas : Control
         _pendingWireDragBranchSource = null;
         if (_topologyDirty)
             RefreshWireTopology();
+    }
+
+    private void CancelLongPress()
+    {
+        _longPressTimer.Stop();
+        _longPressPointerId = -1;
+        _longPressTargetComponent = null;
+        _longPressTargetWire = null;
+    }
+
+    private void BeginLongPress(int pointerId, Point screenPt, Point canvasPt, ElectricalComponent? comp, WireModel? wire)
+    {
+        CancelLongPress();
+        _longPressTriggered = false;
+        _longPressPointerId = pointerId;
+        _longPressStartScreenPt = screenPt;
+        _longPressStartCanvasPt = canvasPt;
+        _longPressTargetComponent = comp;
+        _longPressTargetWire = wire;
+        _longPressTimer.Start();
+    }
+
+    private void OnLongPressTimerTick(object? sender, EventArgs e)
+    {
+        _longPressTimer.Stop();
+
+        if (_isMultiTouchNavigating || _activePointers.Count >= 2 || _wireStartTerminal is not null || _heldComponent is not null || _draggingAh3 is not null)
+        {
+            CancelLongPress();
+            return;
+        }
+
+        var targetComp = _longPressTargetComponent;
+        var targetWire = _longPressTargetWire;
+        Point targetCanvasPt = _longPressStartCanvasPt;
+
+        _longPressPointerId = -1;
+        _longPressTargetComponent = null;
+        _longPressTargetWire = null;
+
+        if (targetComp is not null && _components.Contains(targetComp))
+        {
+            _longPressTriggered = true;
+            _isDraggingComponent = false;
+            _draggingComponent = null;
+            _hasPendingDragMove = false;
+            _dragMoveFlushScheduled = false;
+            _dragFlushGeneration++;
+            _pendingWireDragBranchSource = null;
+            _isPanning = false;
+            SelectComponent(targetComp);
+            InvalidateVisual();
+            ComponentLongPressed?.Invoke(targetComp);
+            return;
+        }
+
+        if (targetWire is not null && _wires.Contains(targetWire))
+        {
+            _longPressTriggered = true;
+            _isDraggingComponent = false;
+            _draggingComponent = null;
+            _hasPendingDragMove = false;
+            _dragMoveFlushScheduled = false;
+            _dragFlushGeneration++;
+            _pendingWireDragBranchSource = null;
+            _isPanning = false;
+            SelectWire(targetWire);
+            InvalidateVisual();
+            WireLongPressed?.Invoke(targetWire, targetCanvasPt);
+        }
     }
 
     public void SetAnimationRunning(bool running)
@@ -668,6 +760,119 @@ public sealed class AvaloniaWiringCanvas : Control
             CircuitModified?.Invoke();
             InvalidateVisual();
         }
+    }
+
+    public void PushUndoSnapshotForExternalEdit()
+    {
+        if (CurrentMode == AppMode.Design)
+            PushUndoSnapshot();
+    }
+
+    public void CommitExternalCircuitChange(string? statusMessage = null, bool rebuildRoutes = true, bool markModified = true)
+    {
+        if (!string.IsNullOrWhiteSpace(statusMessage))
+            StatusMessageChanged?.Invoke(statusMessage);
+
+        if (rebuildRoutes)
+            RebuildWireRoutes();
+        else
+            RefreshWireTopology();
+
+        if (markModified)
+            CircuitModified?.Invoke();
+
+        InvalidateVisual();
+    }
+
+    public void StartBranchWireFromSheet(WireModel wire, Point canvasPt)
+    {
+        if (CurrentMode != AppMode.Design || !_wires.Contains(wire))
+            return;
+
+        CancelLongPress();
+        _longPressTriggered = false;
+        StartBranchFromWire(wire, canvasPt);
+        _wireStartedByDrag = false;
+    }
+
+    public void AddWireWaypointAt(WireModel wire, Point canvasPt)
+    {
+        if (CurrentMode != AppMode.Design || !_wires.Contains(wire))
+            return;
+
+        PushUndoSnapshot();
+        if (RoutingStyle == WireRoutingStyle.Curved)
+        {
+            int spanIdx = WireRouter.FindNearestSpanIndex(canvasPt, wire, WireRoutingStyle.Curved, out Point onCurve);
+            Point insertPt = SnapToGridEnabled ? new Point(Snap(onCurve.X), Snap(onCurve.Y)) : onCurve;
+            wire.Waypoints.Insert(Math.Clamp(spanIdx, 0, wire.Waypoints.Count), insertPt.FromAvalonia());
+            wire.SyncRoutedPointsFromWaypoints();
+        }
+        else
+        {
+            wire.EnsureEditableWaypoints();
+            wire.SyncRoutedPointsFromWaypoints();
+            int segIdx = WireRouter.FindNearestSegmentIndex(canvasPt, wire.RoutedPoints.ToAvaloniaList(), out Point proj);
+            Point insertPt = SnapToGridEnabled ? new Point(Snap(proj.X), Snap(proj.Y)) : proj;
+            wire.Waypoints.Insert(Math.Clamp(segIdx, 0, wire.Waypoints.Count), insertPt.FromAvalonia());
+            wire.SyncRoutedPointsFromWaypoints();
+        }
+
+        RefreshWireTopology();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void RemoveNearestWireWaypoint(WireModel wire, Point canvasPt)
+    {
+        if (CurrentMode != AppMode.Design || !_wires.Contains(wire) || wire.Waypoints.Count == 0)
+            return;
+
+        PushUndoSnapshot();
+        int bestIdx = 0;
+        double bestDist = double.MaxValue;
+        for (int i = 0; i < wire.Waypoints.Count; i++)
+        {
+            double d = Point.Distance(wire.Waypoints[i].ToAvalonia(), canvasPt);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+
+        wire.Waypoints.RemoveAt(bestIdx);
+        RebuildWireRoutes();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void ResetWireToAutoRoute(WireModel wire)
+    {
+        if (CurrentMode != AppMode.Design || !_wires.Contains(wire))
+            return;
+
+        PushUndoSnapshot();
+        wire.ClearManualWaypoints();
+        RebuildWireRoutes();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void DeleteWire(WireModel wire)
+    {
+        if (CurrentMode != AppMode.Design || !_wires.Contains(wire))
+            return;
+
+        PushUndoSnapshot();
+        _wires.Remove(wire);
+        if (ReferenceEquals(_selectedWire, wire))
+            _selectedWire = null;
+        CleanupRedundantJunctions();
+        RebuildWireRoutes();
+        SelectionChanged?.Invoke();
+        CircuitModified?.Invoke();
+        InvalidateVisual();
     }
 
     public void Undo()
@@ -1470,6 +1675,7 @@ public sealed class AvaloniaWiringCanvas : Control
             var hitZone = FindHitZoneAt(canvasPt, allowDesignOnly: false, expandPx: isTouch ? 6.0 : 0.0);
             if (hitZone is not null)
             {
+                CancelLongPress();
                 HandleSimulationHitZonePress(hitZone.Value, canvasPt);
                 e.Handled = true;
                 return;
@@ -1478,6 +1684,7 @@ public sealed class AvaloniaWiringCanvas : Control
             var tappedComp = FindComponentAt(canvasPt);
             if (tappedComp is not null && CheckDoubleTap(screenPt, tappedComp))
             {
+                CancelLongPress();
                 if (tappedComp is VfdComponent vfd)
                 {
                     VfdControlRequested?.Invoke(vfd);
@@ -1492,6 +1699,19 @@ public sealed class AvaloniaWiringCanvas : Control
                 }
             }
 
+            if (tappedComp is not null && _heldComponent is null && _draggingAh3 is null)
+            {
+                BeginLongPress(pid, screenPt, canvasPt, tappedComp, null);
+            }
+            else if (tappedComp is null)
+            {
+                var simWire = FindWireAt(canvasPt, isTouch ? 16.0 : 9.0);
+                if (simWire is not null)
+                    BeginLongPress(pid, screenPt, canvasPt, null, simWire);
+                else
+                    CancelLongPress();
+            }
+
             _isPanning = true;
             e.Handled = true;
             return;
@@ -1502,6 +1722,7 @@ public sealed class AvaloniaWiringCanvas : Control
         Terminal? hitTerminal = FindTerminalAt(canvasPt, isTouch);
         if (hitTerminal is not null)
         {
+            CancelLongPress();
             _hoveredTerminal = hitTerminal;
             _hoveredBranchWire = null;
             _hoveredBranchSnapPoint = null;
@@ -1551,6 +1772,7 @@ public sealed class AvaloniaWiringCanvas : Control
             SelectComponent(comp);
             if (CheckDoubleTap(screenPt, comp))
             {
+                CancelLongPress();
                 if (comp is VfdComponent vfd)
                 {
                     VfdControlRequested?.Invoke(vfd);
@@ -1572,6 +1794,7 @@ public sealed class AvaloniaWiringCanvas : Control
             _dragStartRotation = comp.RotationAngle;
             _hasPendingDragMove = false;
             _dragComponentOffset = new Vector(canvasPt.X - comp.X, canvasPt.Y - comp.Y);
+            BeginLongPress(pid, screenPt, canvasPt, comp, null);
             InvalidateVisual();
             e.Handled = true;
             return;
@@ -1586,12 +1809,14 @@ public sealed class AvaloniaWiringCanvas : Control
             SelectWire(wire);
             _pendingWireDragBranchSource = wire;
             _pendingWireDragStartCanvasPt = canvasPt;
+            BeginLongPress(pid, screenPt, canvasPt, null, wire);
             InvalidateVisual();
             e.Handled = true;
             return;
         }
 
         // 4. Chạm nền trống -> Bỏ chọn & bắt đầu Pan
+        CancelLongPress();
         SelectComponent(null);
         _isPanning = true;
         InvalidateVisual();
@@ -1606,6 +1831,27 @@ public sealed class AvaloniaWiringCanvas : Control
         int pid = e.Pointer.Id;
         if (_activePointers.ContainsKey(pid))
             _activePointers[pid] = screenPt;
+
+        // Kiểm hủy bộ đếm ấn giữ (0 B cấp phát: dùng bình phương khoảng cách so với slop 10 dp)
+        if (_longPressTimer.IsEnabled && pid == _longPressPointerId)
+        {
+            double lpDx = screenPt.X - _longPressStartScreenPt.X;
+            double lpDy = screenPt.Y - _longPressStartScreenPt.Y;
+            if (_activePointers.Count >= 2 ||
+                _wireStartTerminal is not null ||
+                _heldComponent is not null ||
+                _draggingAh3 is not null ||
+                (lpDx * lpDx + lpDy * lpDy) > LongPressSlopSquaredPx)
+            {
+                CancelLongPress();
+            }
+        }
+
+        if (_longPressTriggered && pid == _primaryPointerId)
+        {
+            e.Handled = true;
+            return;
+        }
 
         // 1. Điều hướng 2 ngón (Pinch Zoom + Pan đồng thời — không cấp phát mảng LINQ trên đường nóng)
         if (_isMultiTouchNavigating && _activePointers.Count >= 2 && TryGetFirstTwoActivePointers(out Point p0, out Point p1))
@@ -1649,6 +1895,7 @@ public sealed class AvaloniaWiringCanvas : Control
         {
             if (Point.Distance(screenPt, _pressScreenPt) >= 10.0)
             {
+                CancelLongPress();
                 var srcWire = _pendingWireDragBranchSource;
                 Point startPt = _pendingWireDragStartCanvasPt;
                 _pendingWireDragBranchSource = null;
@@ -1743,6 +1990,21 @@ public sealed class AvaloniaWiringCanvas : Control
 
         if (pid != _primaryPointerId)
             return;
+
+        CancelLongPress();
+        if (_longPressTriggered)
+        {
+            _longPressTriggered = false;
+            _isDraggingComponent = false;
+            _draggingComponent = null;
+            _hasPendingDragMove = false;
+            _dragMoveFlushScheduled = false;
+            _pendingWireDragBranchSource = null;
+            _isPanning = false;
+            _primaryPointerId = -1;
+            e.Handled = true;
+            return;
+        }
 
         bool isTouch = e.Pointer.Type != PointerType.Mouse;
         Point canvasPt = ScreenToCanvas(screenPt);
@@ -1865,6 +2127,8 @@ public sealed class AvaloniaWiringCanvas : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        CancelLongPress();
+        _longPressTriggered = false;
         _activePointers.Remove(e.Pointer.Id);
         if (_activePointers.Count < 2)
             _isMultiTouchNavigating = false;
@@ -1898,6 +2162,7 @@ public sealed class AvaloniaWiringCanvas : Control
 
     private void BeginMultiTouchNavigation()
     {
+        CancelLongPress();
         _isMultiTouchNavigating = true;
         if (_isDraggingComponent)
             FinishComponentDrag();

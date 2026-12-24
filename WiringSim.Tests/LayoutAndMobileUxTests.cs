@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using WiringSim.Models;
 using WiringSim.Models.Enums;
@@ -10,6 +11,7 @@ namespace WiringSim.Tests;
 /// Bộ kiểm thử tự động cho POST-FEAT-006 (Layout &amp; Mobile UX):
 /// - S73 (L1): Kiểm 0 chồng đè thân thiết bị và 0 chồng đè nhãn tên trên cả 7/7 mạch mẫu.
 /// - S74 (L2): Kiểm cấu trúc thanh đáy BottomHudGrid chống chồng đè, breakpoint responsive, helper SetStatusMessage khử lặp tên mạch &amp; tripwires.
+/// - S75 (L3a): Kiểm Long-Press Core (timer tái dùng 480ms, slop 10dp, chốt hủy, Simulate hold guard) &amp; thao tác chung/dây dẫn.
 /// </summary>
 public class LayoutAndMobileUxTests
 {
@@ -173,6 +175,145 @@ public class LayoutAndMobileUxTests
 
         Assert.DoesNotMatch(@"\bisVi\s*\?", code);
         Assert.Contains("ThemeManager.ThemeChanged -= RefreshTheme;", schematicCode);
+    }
+
+    [Fact]
+    public void S75_AvaloniaLongPressCore_TimerSlopCancelGuards_SimulateHoldGuard_AndCommonWireActions()
+    {
+        string repoRoot = FindRepoRoot();
+        string canvasPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Controls", "AvaloniaWiringCanvas.cs");
+        string builderPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Helpers", "AvaloniaPropertySheetBuilder.cs");
+        string axamlPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "MainView.axaml");
+        string mainViewCsPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "MainView.axaml.cs");
+        string enJsonPath = Path.Combine(repoRoot, "WiringSim.Core", "Resources", "Strings.en.json");
+        string viJsonPath = Path.Combine(repoRoot, "WiringSim.Core", "Resources", "Strings.vi.json");
+
+        string canvasRaw = File.ReadAllText(canvasPath);
+        string canvasCode = StripCSharpComments(canvasRaw);
+        string builderRaw = File.ReadAllText(builderPath);
+        string builderCode = StripCSharpComments(builderRaw);
+        string axaml = File.ReadAllText(axamlPath);
+        string mainViewCode = StripCSharpComments(File.ReadAllText(mainViewCsPath));
+
+        // 1. AvaloniaWiringCanvas.cs: single reusable DispatcherTimer (450-500ms), 10dp squared slop (100.0), events & guards
+        Assert.Contains("private readonly DispatcherTimer _longPressTimer;", canvasCode);
+        Assert.Matches(@"TimeSpan\.FromMilliseconds\(\s*(4[5-9]\d|500)\s*\)", canvasCode);
+        Assert.Contains("100.0", canvasCode);
+        Assert.Contains("public event Action<ElectricalComponent>? ComponentLongPressed;", canvasCode);
+        Assert.Contains("public event Action<WireModel, Point>? WireLongPressed;", canvasCode);
+        Assert.Contains("_longPressTriggered", canvasCode);
+
+        string onPointerPressed = ExtractMethodBody(canvasCode, "protected override void OnPointerPressed(");
+        Assert.DoesNotContain("new DispatcherTimer", onPointerPressed);
+
+        foreach (string methodSig in new[]
+        {
+            "private void BeginMultiTouchNavigation(",
+            "protected override void OnPointerMoved(",
+            "protected override void OnPointerReleased(",
+            "protected override void OnPointerCaptureLost(",
+            "protected override void OnDetachedFromVisualTree(",
+            "public void ResetInteractionState("
+        })
+        {
+            string body = ExtractMethodBody(canvasCode, methodSig);
+            Assert.True(
+                body.Contains("CancelLongPress(") || body.Contains("_longPressTimer.Stop()"),
+                $"{methodSig} must cancel long-press timer.");
+        }
+
+        string onPointerMoved = ExtractMethodBody(canvasCode, "protected override void OnPointerMoved(");
+        Assert.Contains("_wireStartTerminal", onPointerMoved);
+        Assert.Contains("_pendingWireDragBranchSource", onPointerMoved);
+        Assert.Contains("_heldComponent", onPointerMoved);
+        Assert.Contains("_draggingAh3", onPointerMoved);
+        Assert.DoesNotContain("AnalyzeWireTopology", onPointerMoved);
+
+        Assert.Contains("PUSHBUTTON_HOLD", canvasCode);
+        Assert.Contains("SENSOR_HOLD", canvasCode);
+        Assert.Contains("AH3_DIAL", canvasCode);
+
+        // Chốt S53 / S58 trong AvaloniaWiringCanvas.cs
+        Assert.Contains("// _hitZones chỉ lưu thiết bị trong viewport +100px đệm (DEV-12, [VERIFY-20](a))", canvasRaw);
+        Assert.Contains("GridBrushCache", canvasCode);
+        Assert.Contains("TileMode.Tile", canvasCode);
+        Assert.Contains("_animationRafCallback", canvasCode);
+
+        // 2. AvaloniaPropertySheetBuilder.cs: Common & Wire actions + touch height >= 42 + 100% real i18n keys
+        Assert.Contains("BuildComponentSheetContent(", builderCode);
+        Assert.Contains("BuildWireSheetContent(", builderCode);
+        Assert.Matches(@"TouchButtonMinHeight\s*=\s*4[2-9](\.0)?|MinHeight\s*=\s*4[2-9](\.0)?", builderCode);
+        Assert.Contains("new TextBox", builderCode);
+
+        foreach (string requiredKey in new[]
+        {
+            "Str.Menu.RenameTitle",
+            "Str.Dialog.Apply",
+            "Str.Dialog.Close",
+            "Str.Menu.RepairBurnout",
+            "Str.Menu.RepairSensor",
+            "Str.Menu.Transform",
+            "Str.Menu.RotateCW",
+            "Str.Menu.RotateCCW",
+            "Str.Menu.FlipH",
+            "Str.Menu.FlipV",
+            "Str.Menu.DeleteComp",
+            "Str.Menu.WireHeader",
+            "Str.Menu.WireBranchHere",
+            "Str.Menu.WireChangeColor",
+            "Str.Wire.FullRed",
+            "Str.Wire.FullYellow",
+            "Str.Wire.FullBlue",
+            "Str.Wire.FullBlack",
+            "Str.Wire.FullGreen",
+            "Str.Menu.WireChangeGauge",
+            "Str.Menu.WireGauge15",
+            "Str.Menu.WireGauge20",
+            "Str.Menu.WireGauge30",
+            "Str.Menu.WireGauge40",
+            "Str.Menu.WireAddWp",
+            "Str.Menu.WireRemoveWp",
+            "Str.Menu.WireResetAuto",
+            "Str.Menu.WireDelete"
+        })
+        {
+            Assert.Contains($"\"{requiredKey}\"", builderCode);
+        }
+
+        // Đối chiếu MỌI khóa "Str.*" trong AvaloniaPropertySheetBuilder.cs tồn tại 100% trong Strings.en.json & Strings.vi.json
+        using var enDoc = JsonDocument.Parse(File.ReadAllText(enJsonPath));
+        using var viDoc = JsonDocument.Parse(File.ReadAllText(viJsonPath));
+        var usedKeys = Regex.Matches(builderCode, "\"(Str\\.[A-Za-z0-9_.]+)\"")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.NotEmpty(usedKeys);
+        foreach (string key in usedKeys)
+        {
+            Assert.True(enDoc.RootElement.TryGetProperty(key, out _), $"Missing i18n key in Strings.en.json: {key}");
+            Assert.True(viDoc.RootElement.TryGetProperty(key, out _), $"Missing i18n key in Strings.vi.json: {key}");
+        }
+
+        // 3. MainView.axaml & MainView.axaml.cs: overlay wiring, SetAppMode close, WCAG & DEV-09 hygiene
+        Assert.Contains("x:Name=\"DevicePropertySheetBackdrop\"", axaml);
+        Assert.Contains("x:Name=\"DevicePropertySheetOverlay\"", axaml);
+        Assert.Contains("x:Name=\"PropertySheetScrollViewer\"", axaml);
+        Assert.Contains("WiringCanvas.ComponentLongPressed +=", mainViewCode);
+        Assert.Contains("WiringCanvas.WireLongPressed +=", mainViewCode);
+
+        string setAppModeBody = ExtractMethodBody(mainViewCode, "private void SetAppMode(");
+        Assert.Contains("ClosePropertySheet();", setAppModeBody);
+
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+        {
+            Assert.DoesNotContain(bannedHex, axaml, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(bannedHex, mainViewCode, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(bannedHex, builderCode, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.DoesNotContain("#1C1917", builderCode, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(@"\bisVi\s*\?", builderCode);
+        Assert.DoesNotMatch(@"\bisVi\s*\?", mainViewCode);
     }
 
     private static bool RectsOverlap(SimRect a, SimRect b) =>
