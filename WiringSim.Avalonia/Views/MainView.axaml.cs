@@ -646,12 +646,13 @@ public partial class MainView : UserControl
             _ => WireColorPreset.Red_L1_DCPlus
         };
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var activeBorder = ComponentRenderer.CreateSolid("#FFFFFF");
+        var inactiveBorder = ComponentRenderer.CreateSolid(tokens["ButtonBorderBrush"]);
         Button[] dots = [BtnWireRed, BtnWireYellow, BtnWireBlue, BtnWireBlack, BtnWireGreen];
         foreach (var d in dots)
         {
-            d.BorderBrush = ReferenceEquals(d, btn)
-                ? ComponentRenderer.CreateSolid("#FFFFFF")
-                : ComponentRenderer.CreateSolid("#334155");
+            d.BorderBrush = ReferenceEquals(d, btn) ? activeBorder : inactiveBorder;
         }
     }
 
@@ -678,7 +679,12 @@ public partial class MainView : UserControl
         RefreshWireStyleLabel();
     }
 
-    private void OnToggleThemeClick(object? sender, RoutedEventArgs e) => ThemeManager.ToggleTheme();
+    private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
+    {
+        int next = ThemeManager.IsEffectiveDark ? AppSettingsService.ThemeLight : AppSettingsService.ThemeDark;
+        AppSettingsService.SaveThemePreference(next);
+        ThemeManager.ApplyTheme(next, persist: false);
+    }
 
     private void OnToggleLanguageClick(object? sender, RoutedEventArgs e)
     {
@@ -770,13 +776,15 @@ public partial class MainView : UserControl
 
     private void ShowUpdateDialog(AppUpdateCheckResult result)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         if (result.Status == AppUpdateStatus.UpdateAvailable)
         {
+            var greenBrush = ComponentRenderer.CreateSolid(tokens["AccentGreenBrush"]);
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.Update");
-            IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#4ADE80");
+            IconUpdateDialog.Foreground = greenBrush;
             TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateAvailableTitle");
-            TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#4ADE80");
-            UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#22C55E");
+            TxtUpdateTitle.Foreground = greenBrush;
+            UpdateCard.BorderBrush = greenBrush;
             TxtUpdateVersionBadge.Text = $"{result.CurrentVersionLabel}  ->  {result.LatestTagName}";
 
             TxtUpdateMessage.Text = result.HasDirectApkAsset
@@ -793,11 +801,12 @@ public partial class MainView : UserControl
         }
         else if (result.Status == AppUpdateStatus.UpToDate)
         {
+            var blueBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.CheckCircle");
-            IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#38BDF8");
+            IconUpdateDialog.Foreground = blueBrush;
             TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateUpToDateTitle");
-            TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#38BDF8");
-            UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#38BDF8");
+            TxtUpdateTitle.Foreground = blueBrush;
+            UpdateCard.BorderBrush = blueBrush;
             TxtUpdateVersionBadge.Text = result.CurrentVersionLabel;
 
             TxtUpdateMessage.Text = LocalizationManager.Format("Str.Av.UpdateUpToDateMsg", result.CurrentVersionLabel);
@@ -808,11 +817,12 @@ public partial class MainView : UserControl
         }
         else
         {
+            var warnBrush = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]);
             IconUpdateDialog.Data = AppIcon.ResolveGeometry("Icon.Alert");
-            IconUpdateDialog.Foreground = ComponentRenderer.CreateSolid("#FBBF24");
+            IconUpdateDialog.Foreground = warnBrush;
             TxtUpdateTitle.Text = LocalizationManager.Get("Str.Av.UpdateFailedTitle");
-            TxtUpdateTitle.Foreground = ComponentRenderer.CreateSolid("#FBBF24");
-            UpdateCard.BorderBrush = ComponentRenderer.CreateSolid("#FBBF24");
+            TxtUpdateTitle.Foreground = warnBrush;
+            UpdateCard.BorderBrush = warnBrush;
             TxtUpdateVersionBadge.Text = result.CurrentVersionLabel;
 
             TxtUpdateMessage.Text = LocalizationManager.Get("Str.Av.UpdateFailedMsg");
@@ -887,15 +897,19 @@ public partial class MainView : UserControl
             (ComponentCategory.ProgrammableControl, "Str.Cat.Programmable", "Icon.CatPlc")
         ];
 
-        bool isDark = ThemeManager.IsEffectiveDark;
-        var accentBrush = ComponentRenderer.CreateSolid("#38BDF8");
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var accentBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+        var textPrimaryBrush = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
+        var textSecondaryBrush = ComponentRenderer.CreateSolid(tokens["TextSecondaryBrush"]);
+        var cardBgBrush = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        var cardBorderBrush = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
 
         foreach (var (cat, key, iconKey) in categories)
         {
             var items = ComponentRegistry.Items.Where(i => i.Category == cat).ToList();
             if (items.Count == 0) continue;
 
-            // Tiêu đề nhóm có Vector Icon 14x14 màu xanh dương
+            // Tiêu đề nhóm có Vector Icon 14x14 màu nhấn theo ThemeTokenCatalog
             var headerRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -948,7 +962,7 @@ public partial class MainView : UserControl
                     Text = desc.Title,
                     FontSize = 11.4,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = ComponentRenderer.CreateSolid(isDark ? "#F1F5F9" : "#0F172A"),
+                    Foreground = textPrimaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -956,7 +970,7 @@ public partial class MainView : UserControl
                 {
                     Text = desc.Subtitle,
                     FontSize = 9.6,
-                    Foreground = ComponentRenderer.CreateSolid(isDark ? "#94A3B8" : "#475569"),
+                    Foreground = textSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -966,8 +980,8 @@ public partial class MainView : UserControl
                     Margin = new Thickness(3),
                     Padding = new Thickness(9, 8),
                     CornerRadius = new CornerRadius(9),
-                    Background = ComponentRenderer.CreateSolid(isDark ? "#151D2B" : "#FFFFFF"),
-                    BorderBrush = ComponentRenderer.CreateSolid(isDark ? "#273449" : "#CBD5E1"),
+                    Background = cardBgBrush,
+                    BorderBrush = cardBorderBrush,
                     BorderThickness = new Thickness(1),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     VerticalAlignment = VerticalAlignment.Stretch,
@@ -993,7 +1007,12 @@ public partial class MainView : UserControl
     private void BuildPresetsList()
     {
         PresetsListHost.Children.Clear();
-        bool isDark = ThemeManager.IsEffectiveDark;
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var warnBrush = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]);
+        var titleBrush = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
+        var subBrush = ComponentRenderer.CreateSolid(tokens["TextSecondaryBrush"]);
+        var cardBg = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        var cardBorder = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
 
         foreach (var preset in PresetCircuitFactory.Presets)
         {
@@ -1003,7 +1022,7 @@ public partial class MainView : UserControl
                 ColumnDefinitions = new ColumnDefinitions("22,*"),
                 ColumnSpacing = 12
             };
-            var ico = AppIcon.FromResource("Icon.Presets", size: 17, foreground: ComponentRenderer.CreateSolid("#FACC15"));
+            var ico = AppIcon.FromResource("Icon.Presets", size: 17, foreground: warnBrush);
             Grid.SetColumn(ico, 0);
 
             var content = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
@@ -1012,14 +1031,14 @@ public partial class MainView : UserControl
                 Text = preset.Name,
                 FontSize = 12.5,
                 FontWeight = FontWeight.Bold,
-                Foreground = ComponentRenderer.CreateSolid(isDark ? "#F8FAFC" : "#0F172A"),
+                Foreground = titleBrush,
                 TextWrapping = TextWrapping.Wrap
             });
             content.Children.Add(new TextBlock
             {
                 Text = TextSanitizer.Clean(preset.GuideSummary),
                 FontSize = 11,
-                Foreground = ComponentRenderer.CreateSolid(isDark ? "#94A3B8" : "#475569"),
+                Foreground = subBrush,
                 TextWrapping = TextWrapping.Wrap
             });
             Grid.SetColumn(content, 1);
@@ -1030,8 +1049,8 @@ public partial class MainView : UserControl
             var btn = new Button
             {
                 Content = row,
-                Background = ComponentRenderer.CreateSolid(isDark ? "#151D2B" : "#F1F5F9"),
-                BorderBrush = ComponentRenderer.CreateSolid(isDark ? "#273449" : "#CBD5E1"),
+                Background = cardBg,
+                BorderBrush = cardBorder,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 9),
@@ -1183,17 +1202,21 @@ public partial class MainView : UserControl
     private void ApplyUiChromeTheme()
     {
         bool dark = ThemeManager.IsEffectiveDark;
-        Background = ComponentRenderer.CreateSolid(dark ? "#0B0F17" : "#EDF2F7");
-        PaletteDrawer.Background = ComponentRenderer.CreateSolid(dark ? "#FA0F172A" : "#FAF8FAFC");
-        PaletteDrawer.BorderBrush = ComponentRenderer.CreateSolid(dark ? "#334155" : "#CBD5E1");
-        MainMenuDrawer.Background = ComponentRenderer.CreateSolid(dark ? "#FA0F172A" : "#FAF8FAFC");
-        WireSettingsCard.Background = ComponentRenderer.CreateSolid(dark ? "#151D2B" : "#FFFFFF");
-        WireSettingsCard.BorderBrush = ComponentRenderer.CreateSolid(dark ? "#273449" : "#CBD5E1");
-        PresetsCard.Background = ComponentRenderer.CreateSolid(dark ? "#111827" : "#FFFFFF");
+        var tokens = ThemeTokenCatalog.GetChromeTokens(dark);
 
-        var menuBg = ComponentRenderer.CreateSolid(dark ? "#151D2B" : "#FFFFFF");
-        var menuFg = ComponentRenderer.CreateSolid(dark ? "#F1F5F9" : "#0F172A");
-        var menuBorder = ComponentRenderer.CreateSolid(dark ? "#273449" : "#CBD5E1");
+        Background = ComponentRenderer.CreateSolid(tokens["AppBgBrush"]);
+        PaletteDrawer.Background = ComponentRenderer.CreateSolid(tokens["MenuBgBrush"]);
+        PaletteDrawer.BorderBrush = ComponentRenderer.CreateSolid(tokens["MenuBorderBrush"]);
+        MainMenuDrawer.Background = ComponentRenderer.CreateSolid(tokens["MenuBgBrush"]);
+        MainMenuDrawer.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+        WireSettingsCard.Background = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        WireSettingsCard.BorderBrush = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
+        PresetsCard.Background = ComponentRenderer.CreateSolid(tokens["SurfaceBgBrush"]);
+        PresetsCard.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+
+        var menuBg = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        var menuFg = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
+        var menuBorder = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
         Button[] menuBtns =
         [
             BtnMenuNew, BtnMenuOpen, BtnMenuSave, BtnMenuSaveAs, BtnMenuPresets,
@@ -1212,6 +1235,7 @@ public partial class MainView : UserControl
 
         BuildComponentPalette();
         BuildPresetsList();
+        UpdateHudState();
         WiringCanvas.InvalidateVisual();
     }
 
@@ -1301,10 +1325,12 @@ public partial class MainView : UserControl
         BtnRotate.Classes.Set("HudAccent", !isSim && hasComp);
         BtnDelete.Classes.Set("HudDanger", !isSim && hasAnySel);
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         TxtModeBadge.Text = isSim
             ? LocalizationManager.Get(_isSimPaused ? "Str.Av.BadgePaused" : "Str.Av.BadgeSimulating")
             : LocalizationManager.Get("Str.Av.BadgeDesign");
-        TxtModeBadge.Foreground = ComponentRenderer.CreateSolid(isSim ? (_isSimPaused ? "#FBBF24" : "#4ADE80") : "#38BDF8");
+        TxtModeBadge.Foreground = ComponentRenderer.CreateSolid(
+            isSim ? (_isSimPaused ? tokens["AccentWarningBrush"] : tokens["AccentGreenBrush"]) : tokens["AccentBlueBrush"]);
 
         int devCount = WiringCanvas.Components.Count(c => c is not WireJunctionComponent);
         TxtCircuitStats.Text = LocalizationManager.Format("Str.Status.StatsFormat", devCount, WiringCanvas.Wires.Count);

@@ -2,7 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:WiringSim.Avalonia.Controls"
              x:Class="WiringSim.Avalonia.Views.PlcLadderView"
-             Background="#0B0F17">
+             Background="{DynamicResource AppBgBrush}">
 
     <UserControl.Styles>
         <Style Selector="Button.PlcBtn">
@@ -14,25 +14,25 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.PlcBtnActive">
-            <Setter Property="Background" Value="#0284C7" />
+            <Setter Property="Background" Value="{DynamicResource AccentPrimaryFillBrush}" />
             <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#38BDF8" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
         </Style>
         <Style Selector="Button.PlcGreen">
-            <Setter Property="Background" Value="#15803D" />
+            <Setter Property="Background" Value="{DynamicResource AccentSuccessFillBrush}" />
             <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#4ADE80" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentGreenBrush}" />
         </Style>
         <Style Selector="Button.PlcDanger">
-            <Setter Property="Background" Value="#991B1B" />
-            <Setter Property="Foreground" Value="#FEE2E2" />
-            <Setter Property="BorderBrush" Value="#F87171" />
+            <Setter Property="Background" Value="{DynamicResource AccentDangerFillBrush}" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerRedBrush}" />
         </Style>
         <Style Selector="Button.InstrBtn">
             <Setter Property="Height" Value="36" />
@@ -44,9 +44,9 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-            <Setter Property="Background" Value="#162032" />
-            <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.BranchBtn">
@@ -57,9 +57,9 @@
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="#1E3A8A" />
-            <Setter Property="Foreground" Value="#DBEAFE" />
-            <Setter Property="BorderBrush" Value="#3B82F6" />
+            <Setter Property="Background" Value="{DynamicResource BannerInfoBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource BannerInfoFgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.BlockPickBtn">
@@ -72,9 +72,9 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="Foreground" Value="#F1F5F9" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.CloseIconBtn">
@@ -84,9 +84,9 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
     </UserControl.Styles>
@@ -94,7 +94,7 @@
     <Grid x:Name="PlcRootGrid" RowDefinitions="Auto,*,Auto">
 
         <!-- Thanh điều khiển trên cùng (100% Vector AppIcon) -->
-        <Border x:Name="PlcHeaderBorder" Grid.Row="0" Background="#111827" BorderBrush="#1F2D42" BorderThickness="0,0,0,1" Padding="10,6">
+        <Border x:Name="PlcHeaderBorder" Grid.Row="0" Background="{DynamicResource ToolbarBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,6">
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Button x:Name="BtnBack" Classes="PlcBtn PlcBtnActive" Click="OnBackClick">
@@ -104,17 +104,17 @@
                         </StackPanel>
                     </Button>
 
-                    <TextBlock x:Name="TxtPlcHeader" Text="PLC1" FontSize="13.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="4,0" />
+                    <TextBlock x:Name="TxtPlcHeader" Text="PLC1" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" Margin="4,0" />
 
-                    <Border x:Name="CpuStateBadge" CornerRadius="7" Padding="9,5" Background="#14532D" VerticalAlignment="Center">
+                    <Border x:Name="CpuStateBadge" CornerRadius="7" Padding="9,5" Background="{DynamicResource AccentSuccessFillBrush}" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Border x:Name="CpuStateDot" Width="8" Height="8" CornerRadius="4" Background="#4ADE80" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtCpuBadge" Text="RUN" FontSize="11" FontWeight="Bold" Foreground="#4ADE80"
+                            <Border x:Name="CpuStateDot" Width="8" Height="8" CornerRadius="4" Background="#FFFFFF" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtCpuBadge" Text="RUN" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF"
                                        FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
 
-                    <Border Width="1" Height="22" Background="#273449" Margin="2,0" />
+                    <Border Width="1" Height="22" Background="{DynamicResource DividerBrush}" Margin="2,0" />
 
                     <!-- Tabs -->
                     <Button x:Name="BtnTabLadder" Classes="PlcBtn PlcBtnActive" Click="OnTabLadderClick">
@@ -142,7 +142,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Border Width="1" Height="22" Background="#273449" Margin="2,0" />
+                    <Border Width="1" Height="22" Background="{DynamicResource DividerBrush}" Margin="2,0" />
 
                     <!-- Compile / Download / Online / RUN-STOP / Theme -->
                     <Button x:Name="BtnCompile" Classes="PlcBtn" Click="OnCompileClick">
@@ -192,11 +192,11 @@
             <Grid x:Name="TabLadderPanel" RowDefinitions="Auto,*,Auto">
 
                 <!-- Banner hướng dẫn chế độ Đóng nhánh (Close Branch Target Mode) -->
-                <Border x:Name="CloseBranchBanner" Grid.Row="0" IsVisible="False" Background="#1D4ED8" Padding="12,7">
+                <Border x:Name="CloseBranchBanner" Grid.Row="0" IsVisible="False" Background="{DynamicResource BannerInfoBgBrush}" BorderBrush="{DynamicResource AccentBlueBrush}" BorderThickness="0,0,0,1" Padding="12,7">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <TextBlock x:Name="TxtCloseBranchHint"
                                    Text="Close Branch mode: tap a blue target dot on any input pin (IN/EN/R/S1...) or after Q/ENO to connect."
-                                   Foreground="White" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                   Foreground="{DynamicResource BannerInfoFgBrush}" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Classes="PlcBtn" Height="30" Padding="10,0" Click="OnCancelCloseBranchClick">
                             <TextBlock Text="Cancel" FontSize="11.5" />
                         </Button>
@@ -209,7 +209,7 @@
                 </ScrollViewer>
 
                 <!-- Thanh công cụ lập trình đầy đủ phía dưới màn hình (cuộn ngang được) -->
-                <Border x:Name="BottomToolbarBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="6,6">
+                <Border x:Name="BottomToolbarBorder" Grid.Row="2" Background="{DynamicResource ToolbarBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="6,6">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <!-- Undo / Redo -->
@@ -229,20 +229,20 @@
                             </Button>
 
                             <!-- Tiếp điểm: NO, NC, P, N -->
-                            <Button Classes="InstrBtn" Content="-| |-" Foreground="#38BDF8" Tag="ContactNO" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-|/|-" Foreground="#FB923C" Tag="ContactNC" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-|P|-" Foreground="#A78BFA" Tag="EdgePositive" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-|N|-" Foreground="#C084FC" Tag="EdgeNegative" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-| |-" Foreground="{DynamicResource AccentBlueBrush}" Tag="ContactNO" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|/|-" Foreground="{DynamicResource AccentWarningBrush}" Tag="ContactNC" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|P|-" Foreground="{DynamicResource AccentCyanBrush}" Tag="EdgePositive" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-|N|-" Foreground="{DynamicResource AccentCyanBrush}" Tag="EdgeNegative" Click="OnInsertInstructionClick" />
 
-                            <Border Width="1" Height="22" Background="#334155" Margin="2,0" />
+                            <Border Width="1" Height="22" Background="{DynamicResource DividerBrush}" Margin="2,0" />
 
                             <!-- Cuộn dây: Out, Negate, Set, Reset -->
-                            <Button Classes="InstrBtn" Content="-( )-" Foreground="#4ADE80" Tag="CoilOut" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-(/)-" Foreground="#FB7185" Tag="CoilNegate" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-(S)-" Foreground="#22C55E" Tag="CoilSet" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="-(R)-" Foreground="#EF4444" Tag="CoilReset" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-( )-" Foreground="{DynamicResource AccentGreenBrush}" Tag="CoilOut" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(/)-" Foreground="{DynamicResource DangerRedBrush}" Tag="CoilNegate" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(S)-" Foreground="{DynamicResource AccentGreenBrush}" Tag="CoilSet" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="-(R)-" Foreground="{DynamicResource DangerRedBrush}" Tag="CoilReset" Click="OnInsertInstructionClick" />
 
-                            <Border Width="1" Height="24" Background="#334155" Margin="2,0" />
+                            <Border Width="1" Height="24" Background="{DynamicResource DividerBrush}" Margin="2,0" />
 
                             <!-- Nút mở danh sách đầy đủ Khối hàm (RS/SR, Timer, Counter, Math, Move, Compare) -->
                             <Button x:Name="BtnOpenBlockPicker" Classes="PlcBtn PlcBtnActive" Height="38" Click="OnOpenBlockPickerClick">
@@ -253,28 +253,28 @@
                             </Button>
 
                             <!-- Phím tắt nhanh các khối hay dùng nhất -->
-                            <Button Classes="InstrBtn" Content="RS" Foreground="#38BDF8" Tag="FlipFlopRS" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="SR" Foreground="#38BDF8" Tag="FlipFlopSR" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="TON" Foreground="#E879F9" Tag="TimerTON" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="TOF" Foreground="#E879F9" Tag="TimerTOF" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="TP" Foreground="#E879F9" Tag="TimerTP" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="TONR" Foreground="#E879F9" Tag="TimerTONR" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="CTU" Foreground="#F59E0B" Tag="CounterCTU" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="CTD" Foreground="#F59E0B" Tag="CounterCTD" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="CTUD" Foreground="#F59E0B" Tag="CounterCTUD" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="ADD" Foreground="#60A5FA" Tag="MathAdd" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="SUB" Foreground="#60A5FA" Tag="MathSub" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="MUL" Foreground="#60A5FA" Tag="MathMul" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="DIV" Foreground="#60A5FA" Tag="MathDiv" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="MOVE" Foreground="#2DD4BF" Tag="Move" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="==" Foreground="#FACC15" Tag="CmpEqual" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="&lt;&gt;" Foreground="#FACC15" Tag="CmpNotEqual" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="&gt;" Foreground="#FACC15" Tag="CmpGreater" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="&lt;" Foreground="#FACC15" Tag="CmpLess" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="&gt;=" Foreground="#FACC15" Tag="CmpGreaterOrEqual" Click="OnInsertInstructionClick" />
-                            <Button Classes="InstrBtn" Content="&lt;=" Foreground="#FACC15" Tag="CmpLessOrEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="RS" Foreground="{DynamicResource AccentBlueBrush}" Tag="FlipFlopRS" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="SR" Foreground="{DynamicResource AccentBlueBrush}" Tag="FlipFlopSR" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TON" Foreground="{DynamicResource AccentCyanBrush}" Tag="TimerTON" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TOF" Foreground="{DynamicResource AccentCyanBrush}" Tag="TimerTOF" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TP" Foreground="{DynamicResource AccentCyanBrush}" Tag="TimerTP" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="TONR" Foreground="{DynamicResource AccentCyanBrush}" Tag="TimerTONR" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTU" Foreground="{DynamicResource AccentWarningBrush}" Tag="CounterCTU" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTD" Foreground="{DynamicResource AccentWarningBrush}" Tag="CounterCTD" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="CTUD" Foreground="{DynamicResource AccentWarningBrush}" Tag="CounterCTUD" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="ADD" Foreground="{DynamicResource AccentBlueBrush}" Tag="MathAdd" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="SUB" Foreground="{DynamicResource AccentBlueBrush}" Tag="MathSub" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="MUL" Foreground="{DynamicResource AccentBlueBrush}" Tag="MathMul" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="DIV" Foreground="{DynamicResource AccentBlueBrush}" Tag="MathDiv" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="MOVE" Foreground="{DynamicResource AccentPlcTealBrush}" Tag="Move" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="==" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;&gt;" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpNotEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&gt;" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpGreater" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpLess" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&gt;=" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpGreaterOrEqual" Click="OnInsertInstructionClick" />
+                            <Button Classes="InstrBtn" Content="&lt;=" Foreground="{DynamicResource AccentWarningBrush}" Tag="CmpLessOrEqual" Click="OnInsertInstructionClick" />
 
-                            <Border Width="1" Height="24" Background="#334155" Margin="2,0" />
+                            <Border Width="1" Height="24" Background="{DynamicResource DividerBrush}" Margin="2,0" />
 
                             <!-- Xóa phần tử / nhánh đang chọn & Thêm Network -->
                             <Button x:Name="BtnDeleteSelection" Classes="PlcBtn PlcDanger" Height="38" Click="OnDeleteSelectionClick">
@@ -296,7 +296,7 @@
 
             <!-- TAB 2: PLC TAGS -->
             <Grid x:Name="TabTagsPanel" IsVisible="False" RowDefinitions="Auto,*" Margin="12,10">
-                <Border x:Name="TagsAddCard" Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                <Border x:Name="TagsAddCard" Grid.Row="0" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBox x:Name="TxtNewTagName" Width="135" Watermark="Tag name (e.g. TIME 1)" />
@@ -329,7 +329,7 @@
             <!-- TAB 4: DATA BLOCKS (GLOBAL DB CRUD + INSTANCE DB READ-ONLY + LIVE MONITOR) -->
             <Grid x:Name="TabDataBlocksPanel" IsVisible="False" RowDefinitions="Auto,Auto,*" Margin="12,10">
                 <!-- Thanh chọn DB & thao tác -->
-                <Border x:Name="DbToolbarCard" Grid.Row="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                <Border x:Name="DbToolbarCard" Grid.Row="0" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                     <StackPanel Spacing="8">
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -354,17 +354,17 @@
                 </Border>
 
                 <!-- Thanh thông tin DB đang chọn + Toggle Optimized / Read-Only Banner -->
-                <Border x:Name="DbSelectedInfoCard" Grid.Row="1" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+                <Border x:Name="DbSelectedInfoCard" Grid.Row="1" Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
                     <StackPanel Spacing="6">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <TextBlock x:Name="TxtDbSelectedTitle" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <Border x:Name="DbSelectedBadge" Grid.Column="1" CornerRadius="5" Padding="7,2" Background="#0F766E" VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtDbSelectedBadge" FontSize="10.5" FontWeight="Bold" Foreground="White" />
+                            <TextBlock x:Name="TxtDbSelectedTitle" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Border x:Name="DbSelectedBadge" Grid.Column="1" CornerRadius="5" Padding="7,2" Background="{DynamicResource AccentPlcFillBrush}" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtDbSelectedBadge" FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF" />
                             </Border>
                         </Grid>
-                        <CheckBox x:Name="ChkDbOptimized" FontSize="11.5" Foreground="#E2E8F0" Click="OnDbOptimizedToggleClick" />
-                        <Border x:Name="DbInstanceReadOnlyBanner" IsVisible="False" Background="#1E293B" BorderBrush="#D97706" BorderThickness="1" CornerRadius="6" Padding="8,5">
-                            <TextBlock x:Name="TxtDbInstanceReadOnlyNote" FontSize="11" Foreground="#FBBF24" TextWrapping="Wrap" />
+                        <CheckBox x:Name="ChkDbOptimized" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Click="OnDbOptimizedToggleClick" />
+                        <Border x:Name="DbInstanceReadOnlyBanner" IsVisible="False" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource AccentWarningBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5">
+                            <TextBlock x:Name="TxtDbInstanceReadOnlyNote" FontSize="11" Foreground="{DynamicResource AccentWarningBrush}" TextWrapping="Wrap" />
                         </Border>
                     </StackPanel>
                 </Border>
@@ -378,29 +378,29 @@
             <!-- TAB 3: LIVE I/O MONITOR & DIAGNOSTICS -->
             <ScrollViewer x:Name="TabIoPanel" IsVisible="False" VerticalScrollBarVisibility="Auto" Padding="14,12,18,12">
                 <StackPanel Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch">
-                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <Border Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="#38BDF8" />
-                                <TextBlock Text="DIGITAL INPUTS (14 DI: %I0.0 - %I1.5)" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock Text="DIGITAL INPUTS (14 DI: %I0.0 - %I1.5)" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                             <WrapPanel x:Name="IoDiHost" Orientation="Horizontal" />
                         </StackPanel>
                     </Border>
-                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <Border Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="#4ADE80" />
-                                <TextBlock Text="DIGITAL OUTPUTS (10 DQ: %Q0.0 - %Q1.1)" FontSize="11.5" FontWeight="Bold" Foreground="#4ADE80" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.PlcIo}" Width="15" Height="15" Foreground="{DynamicResource AccentGreenBrush}" />
+                                <TextBlock Text="DIGITAL OUTPUTS (10 DQ: %Q0.0 - %Q1.1)" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentGreenBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                             <WrapPanel x:Name="IoDqHost" Orientation="Horizontal" />
                         </StackPanel>
                     </Border>
-                    <Border Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="10" Padding="12">
+                    <Border Background="{DynamicResource SurfaceBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" Foreground="#FBBF24" />
-                                <TextBlock x:Name="TxtDiagTitle" Text="COMPILER DIAGNOSTICS" FontSize="11.5" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.Compile}" Width="15" Height="15" Foreground="{DynamicResource AccentWarningBrush}" />
+                                <TextBlock x:Name="TxtDiagTitle" Text="COMPILER DIAGNOSTICS" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                             <StackPanel x:Name="DiagnosticsHost" Spacing="4" />
                         </StackPanel>
@@ -418,14 +418,14 @@
                         MaxWidth="560"
                         MaxHeight="520"
                         CornerRadius="14"
-                        Background="#111827"
-                        BorderBrush="#38BDF8"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource AccentBlueBrush}"
                         BorderThickness="1.5"
                         Padding="14">
                     <Grid RowDefinitions="Auto,*">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
                             <TextBlock x:Name="TxtBlockPickerTitle" Text="Insert PLC Function Block (IEC 61131-3 / TIA Portal)"
-                                       FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                       FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseBlockPickerClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
                             </Button>
@@ -435,7 +435,7 @@
                             <StackPanel Spacing="12">
                                 <!-- Bit Logic Flip-Flop & Edge -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="BIT LOGIC (RS / SR / EDGE)" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" />
+                                    <TextBlock Text="BIT LOGIC (RS / SR / EDGE)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="RS (Set Pri)" Tag="FlipFlopRS" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="SR (Reset Pri)" Tag="FlipFlopSR" Click="OnBlockPickItemClick" />
@@ -448,7 +448,7 @@
 
                                 <!-- Timer -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="TIMERS (IEC TIMER)" FontSize="11" FontWeight="Bold" Foreground="#E879F9" />
+                                    <TextBlock Text="TIMERS (IEC TIMER)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentCyanBrush}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TON" Tag="TimerTON" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="TOF" Tag="TimerTOF" Click="OnBlockPickItemClick" />
@@ -459,7 +459,7 @@
 
                                 <!-- Counter -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="COUNTERS (IEC COUNTER)" FontSize="11" FontWeight="Bold" Foreground="#F59E0B" />
+                                    <TextBlock Text="COUNTERS (IEC COUNTER)" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="CTU" Tag="CounterCTU" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="CTD" Tag="CounterCTD" Click="OnBlockPickItemClick" />
@@ -469,7 +469,7 @@
 
                                 <!-- Math & Move -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="MATH &amp; MOVE" FontSize="11" FontWeight="Bold" Foreground="#60A5FA" />
+                                    <TextBlock Text="MATH &amp; MOVE" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="ADD" Tag="MathAdd" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="SUB" Tag="MathSub" Click="OnBlockPickItemClick" />
@@ -481,7 +481,7 @@
 
                                 <!-- Compare -->
                                 <StackPanel Spacing="5">
-                                    <TextBlock Text="COMPARATOR" FontSize="11" FontWeight="Bold" Foreground="#FACC15" />
+                                    <TextBlock Text="COMPARATOR" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="== (Equal)" Tag="CmpEqual" Click="OnBlockPickItemClick" />
                                         <Button Classes="BlockPickBtn" Margin="0,0,6,6" Content="&lt;&gt; (Not Eq)" Tag="CmpNotEqual" Click="OnBlockPickItemClick" />
@@ -508,13 +508,13 @@
                         MinWidth="340"
                         MaxHeight="560"
                         CornerRadius="14"
-                        Background="#111827"
-                        BorderBrush="#38BDF8"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource AccentBlueBrush}"
                         BorderThickness="1.5"
                         Padding="14">
                     <Grid RowDefinitions="Auto,*,Auto">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                            <TextBlock x:Name="TxtNodeEditTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtNodeEditTitle" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseNodeEditClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
                             </Button>
@@ -524,13 +524,13 @@
                             <StackPanel Spacing="9">
                                 <!-- In-place Contact Switcher (NO / NC / P / N) -->
                                 <StackPanel x:Name="ContactSwitchRow" IsVisible="False" Spacing="4">
-                                    <TextBlock Text="Quick contact switch:" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="Quick contact switch:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
                                     <StackPanel x:Name="ContactSwitchChipsHost" Orientation="Horizontal" Spacing="6" />
                                 </StackPanel>
 
                                 <!-- DataType Selector (Time / Int / DInt / Real...) -->
                                 <Grid x:Name="NodeDataTypeRow" IsVisible="False" ColumnDefinitions="105,*" ColumnSpacing="8">
-                                    <TextBlock Text="DataType:" VerticalAlignment="Center" FontSize="12" Foreground="#CBD5E1" />
+                                    <TextBlock Text="DataType:" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <ComboBox x:Name="CboEditDataType" Grid.Column="1" HorizontalAlignment="Stretch" />
                                 </Grid>
 
@@ -539,7 +539,7 @@
 
                                 <!-- Gợi ý chọn nhanh PLC Tag & Hằng số cho ô đang focus -->
                                 <StackPanel Spacing="4" Margin="0,4,0,0">
-                                    <TextBlock x:Name="TxtActivePinPickerHint" Text="Tap a Tag or constant to fill:" FontSize="11" Foreground="#38BDF8" />
+                                    <TextBlock x:Name="TxtActivePinPickerHint" Text="Tap a Tag or constant to fill:" FontSize="11" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" MaxHeight="40">
                                         <StackPanel x:Name="QuickTagChipsHost" Orientation="Horizontal" Spacing="5" />
                                     </ScrollViewer>
@@ -582,15 +582,15 @@
                         MaxWidth="460"
                         MinWidth="320"
                         CornerRadius="14"
-                        Background="#111827"
-                        BorderBrush="#2DD4BF"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource AccentPlcTealBrush}"
                         BorderThickness="1.5"
                         Padding="14">
                     <Grid RowDefinitions="Auto,*,Auto">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
                             <StackPanel Spacing="2">
-                                <TextBlock x:Name="TxtDbOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="#2DD4BF" />
-                                <TextBlock x:Name="TxtDbOverlaySubtitle" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TxtDbOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentPlcTealBrush}" />
+                                <TextBlock x:Name="TxtDbOverlaySubtitle" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseDbEditorOverlayClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
@@ -600,16 +600,16 @@
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="9">
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbOverlayNameLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbOverlayNameLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBox x:Name="TbDbEditName" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                                 </StackPanel>
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbOverlayNumberLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbOverlayNumberLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBox x:Name="TbDbEditNumber" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                                 </StackPanel>
-                                <CheckBox x:Name="ChkDbEditOptimized" IsChecked="True" FontSize="12" Foreground="#E2E8F0" />
-                                <TextBlock x:Name="TxtDbEditOptimizedHint" FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
-                                <TextBlock x:Name="TxtDbOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="#F87171" TextWrapping="Wrap" />
+                                <CheckBox x:Name="ChkDbEditOptimized" IsChecked="True" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="TxtDbEditOptimizedHint" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TxtDbOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="{DynamicResource DangerRedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </ScrollViewer>
 
@@ -640,13 +640,13 @@
                         MinWidth="320"
                         MaxHeight="580"
                         CornerRadius="14"
-                        Background="#111827"
-                        BorderBrush="#38BDF8"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource AccentBlueBrush}"
                         BorderThickness="1.5"
                         Padding="14">
                     <Grid RowDefinitions="Auto,*,Auto">
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                            <TextBlock x:Name="TxtDbFieldOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtDbFieldOverlayTitle" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseDbFieldOverlayClick">
                                 <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" />
                             </Button>
@@ -655,34 +655,34 @@
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="9">
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbFieldNameLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbFieldNameLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBox x:Name="TbDbFieldName" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                                 </StackPanel>
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbFieldTypeLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbFieldTypeLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <ComboBox x:Name="CboDbFieldDataType" HorizontalAlignment="Stretch" SelectionChanged="OnDbFieldDataTypeChanged" />
                                 </StackPanel>
 
                                 <!-- Ô chỉnh tay ByteOffset (0..255) & BitOffset (0..7) — ẨN khi Optimized, HIỆN khi Non-optimized (BH-08) -->
                                 <StackPanel x:Name="DbFieldOffsetRow" IsVisible="False" Spacing="4">
-                                    <TextBlock x:Name="TxtDbFieldOffsetLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbFieldOffsetLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="8">
                                         <TextBox x:Name="TbDbFieldByteOffset" Grid.Column="0" Watermark="Byte (0..255)" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-                                        <TextBlock x:Name="TxtDbFieldOffsetDot" Grid.Column="1" Text="." VerticalAlignment="Center" FontWeight="Bold" Foreground="#94A3B8" />
+                                        <TextBlock x:Name="TxtDbFieldOffsetDot" Grid.Column="1" Text="." VerticalAlignment="Center" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
                                         <TextBox x:Name="TbDbFieldBitOffset" Grid.Column="2" Watermark="Bit (0..7)" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                                     </Grid>
                                 </StackPanel>
 
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbFieldInitLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbFieldInitLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBox x:Name="TbDbFieldInitialValue" FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                                 </StackPanel>
-                                <CheckBox x:Name="ChkDbFieldRetain" FontSize="12" Foreground="#E2E8F0" />
+                                <CheckBox x:Name="ChkDbFieldRetain" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
                                 <StackPanel Spacing="3">
-                                    <TextBlock x:Name="TxtDbFieldCommentLabel" FontSize="11.5" Foreground="#CBD5E1" />
+                                    <TextBlock x:Name="TxtDbFieldCommentLabel" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBox x:Name="TbDbFieldComment" />
                                 </StackPanel>
-                                <TextBlock x:Name="TxtDbFieldOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="#F87171" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TxtDbFieldOverlayError" IsVisible="False" FontSize="11.2" FontWeight="SemiBold" Foreground="{DynamicResource DangerRedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </ScrollViewer>
 
@@ -715,14 +715,14 @@
                         MinWidth="310"
                         MaxHeight="480"
                         CornerRadius="14"
-                        Background="#111827"
-                        BorderBrush="#F59E0B"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource AccentWarningBrush}"
                         BorderThickness="1.5"
                         Padding="14">
                     <Grid RowDefinitions="Auto,*,Auto">
-                        <TextBlock x:Name="TxtDbConfirmTitle" Grid.Row="0" FontSize="14" FontWeight="Bold" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <TextBlock x:Name="TxtDbConfirmTitle" Grid.Row="0" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <TextBlock x:Name="TxtDbConfirmBody" FontSize="11.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TxtDbConfirmBody" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
                         </ScrollViewer>
                         <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,12,0,0">
                             <Button Grid.Column="1" Classes="PlcBtn" Click="OnDbConfirmCancelClick">
@@ -738,8 +738,8 @@
         </Grid>
 
         <!-- Thanh trạng thái biên dịch & con trỏ chọn đáy -->
-        <Border x:Name="PlcFooterBorder" Grid.Row="2" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,1,0,0" Padding="12,5">
-            <TextBlock x:Name="TxtPlcStatusBar" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+        <Border x:Name="PlcFooterBorder" Grid.Row="2" Background="{DynamicResource TitleBarBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="12,5">
+            <TextBlock x:Name="TxtPlcStatusBar" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
         </Border>
     </Grid>
 </UserControl>

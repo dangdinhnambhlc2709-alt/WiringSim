@@ -1208,10 +1208,10 @@ public sealed class AvaloniaWiringCanvas : Control
                         dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
 
                     double r = Math.Clamp(3.6 + refWire.StrokeWidth * 0.55, 4.4, 6.2);
-                    string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+                    string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : theme.NameTagTextHex);
                     dc.DrawEllipse(
                         ComponentRenderer.CreateSolid(fillHex),
-                        ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1),
+                        ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.1),
                         jDot.Position, r, r);
                 }
             }
@@ -1287,7 +1287,8 @@ public sealed class AvaloniaWiringCanvas : Control
 
         if (ReferenceEquals(wire, _selectedWire))
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#6638BDF8", sw + 7.0), geom);
+            string selHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#66" + selHex.TrimStart('#'), sw + 7.0), geom);
         }
 
         if (CurrentMode == AppMode.Simulation && wire.HasCurrentFlow)
@@ -1314,10 +1315,14 @@ public sealed class AvaloniaWiringCanvas : Control
             ? new Point(_hoveredTerminal!.CanvasX, _hoveredTerminal.CanvasY)
             : (hasSnapBranch ? _hoveredBranchSnapPoint!.Value : _pointerCanvasPt);
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
+        string accentBlue = tokens["AccentBlueBrush"];
+        string blueRaw = accentBlue.TrimStart('#');
+
         // Vòng phát sáng quanh điểm bắt đầu
-        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AA38BDF8", "#0038BDF8"), null, start, 17, 17);
-        dc.DrawEllipse(null, ComponentRenderer.CreatePen("#38BDF8", 1.8), start, 12.5, 12.5);
-        dc.DrawEllipse(ComponentRenderer.CreateSolid("#38BDF8"), ComponentRenderer.CreatePen("#FFFFFF", 1.8), start, 6.0, 6.0);
+        dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AA" + blueRaw, "#00" + blueRaw), null, start, 17, 17);
+        dc.DrawEllipse(null, ComponentRenderer.CreatePen(accentBlue, 1.8), start, 12.5, 12.5);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid(accentBlue), ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.8), start, 6.0, 6.0);
 
         if (Point.Distance(start, end) > 5.0)
         {
@@ -1341,13 +1346,13 @@ public sealed class AvaloniaWiringCanvas : Control
         if (hasSnapTerminal)
         {
             Point snapPt = new(_hoveredTerminal!.CanvasX, _hoveredTerminal.CanvasY);
-            DrawMagneticSnapRing(dc, snapPt, "#22C55E", $"{_hoveredTerminal.Owner.DisplayName}:{_hoveredTerminal.Name}");
+            DrawMagneticSnapRing(dc, snapPt, tokens["AccentGreenBrush"], $"{_hoveredTerminal.Owner.DisplayName}:{_hoveredTerminal.Name}", theme);
         }
         else if (hasSnapBranch)
         {
             Point snapPt = _hoveredBranchSnapPoint!.Value;
             string label = LocalizationManager.Get("Str.Av.TBranch");
-            DrawMagneticSnapRing(dc, snapPt, "#F59E0B", label);
+            DrawMagneticSnapRing(dc, snapPt, tokens["AccentWarningBrush"], label, theme);
         }
     }
 
@@ -1377,41 +1382,45 @@ public sealed class AvaloniaWiringCanvas : Control
             : [start, new Point(end.X, start.Y), end];
     }
 
-    private static void DrawMagneticSnapRing(DrawingContext dc, Point snapPt, string accentHex, string label)
+    private static void DrawMagneticSnapRing(DrawingContext dc, Point snapPt, string accentHex, string label, CanvasThemeColors theme)
     {
-        string glowHex = accentHex == "#22C55E" ? "#AA22C55E" : "#AAF59E0B";
-        string transparentHex = accentHex == "#22C55E" ? "#0022C55E" : "#00F59E0B";
+        string raw = accentHex.TrimStart('#');
+        string glowHex = "#AA" + raw;
+        string transparentHex = "#00" + raw;
 
         dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, transparentHex), null, snapPt, 26, 26);
         dc.DrawEllipse(null, ComponentRenderer.CreatePen(accentHex, 2.4), snapPt, 19.5, 19.5);
-        dc.DrawEllipse(null, ComponentRenderer.CreateDashedPen("#FFFFFF", 1.3), snapPt, 13.5, 13.5);
-        dc.DrawEllipse(ComponentRenderer.CreateSolid(accentHex), ComponentRenderer.CreatePen("#FFFFFF", 1.8), snapPt, 6.2, 6.2);
+        dc.DrawEllipse(null, ComponentRenderer.CreateDashedPen(theme.CanvasBgHex, 1.3), snapPt, 13.5, 13.5);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid(accentHex), ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.8), snapPt, 6.2, 6.2);
 
         // Nhãn nổi đặt cao hơn điểm bắt dính (Y - 38) để không bị đầu ngón tay che khuất
-        var ft = ComponentRenderer.FormatText(label, 10.5, BadgeTypeface, Brushes.White);
+        var ft = ComponentRenderer.FormatText(label, 10.5, BadgeTypeface, ComponentRenderer.CreateSolid(theme.TooltipTextHex));
         double pillW = ft.Width + 14.0;
         double pillH = ft.Height + 6.0;
         Rect pill = new(snapPt.X - pillW / 2.0, snapPt.Y - 38.0 - pillH / 2.0, pillW, pillH);
-        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EA0F172A"), ComponentRenderer.CreatePen(accentHex, 1.5), pill, 6, 6);
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(theme.TooltipBgHex), ComponentRenderer.CreatePen(accentHex, 1.5), pill, 6, 6);
         dc.DrawText(ft, new Point(pill.X + 7.0, pill.Y + 3.0));
     }
 
     private void DrawShortCircuitMarker(DrawingContext dc, ShortCircuitFaultInfo fault)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        string dangerFill = tokens["AccentDangerFillBrush"];
+        string dangerBorder = tokens["DangerRedBrush"];
         Point p = fault.FaultCanvasPoint.ToAvalonia();
         double pulse = (Math.Sin(_faultPulsePhase * 1.8) + 1.0) * 0.5;
         double outerRadius = 18.0 + pulse * 14.0;
 
         dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AAEF4444", "#00EF4444"), null, p, outerRadius + 10, outerRadius + 10);
-        dc.DrawEllipse(null, ComponentRenderer.CreatePen("#F87171", 2.4), p, outerRadius, outerRadius);
-        dc.DrawEllipse(ComponentRenderer.CreateSolid("#DC2626"), ComponentRenderer.CreatePen("#FEF2F2", 2.0), p, 12, 12);
+        dc.DrawEllipse(null, ComponentRenderer.CreatePen(dangerBorder, 2.4), p, outerRadius, outerRadius);
+        dc.DrawEllipse(ComponentRenderer.CreateSolid(dangerFill), ComponentRenderer.CreatePen("#FFFFFF", 2.0), p, 12, 12);
 
         var bolt = ComponentRenderer.FormatText("!", 13.0, BadgeTypeface, Brushes.White);
         dc.DrawText(bolt, new Point(p.X - bolt.Width / 2.0, p.Y - bolt.Height / 2.0));
 
         var tagFt = ComponentRenderer.FormatText(LocalizationManager.Get("Str.Vis.ShortPoint"), 10.5, BadgeTypeface, Brushes.White);
         Rect callout = new(p.X - tagFt.Width / 2.0 - 8, p.Y - 42, tagFt.Width + 16, 22);
-        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EE991B1B"), ComponentRenderer.CreatePen("#FCA5A5", 1.5), callout, 5, 5);
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(dangerFill), ComponentRenderer.CreatePen(dangerBorder, 1.5), callout, 5, 5);
         dc.DrawText(tagFt, new Point(callout.X + 8, callout.Y + 3));
     }
 

@@ -8,6 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using WiringSim.Avalonia.Controls;
 using WiringSim.Avalonia.Helpers;
+using WiringSim.Avalonia.Services;
 using WiringSim.Core.Services;
 using WiringSim.Models.Plc;
 
@@ -263,11 +264,12 @@ public partial class PlcLadderView
         if (_plc is null) return;
 
         var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         DbToolbarCard.Background = ComponentRenderer.CreateSolid(pal.HeaderBg);
         DbToolbarCard.BorderBrush = ComponentRenderer.CreateSolid(pal.CanvasBorder);
         DbSelectedInfoCard.Background = ComponentRenderer.CreateSolid(pal.HeaderBg);
         DbSelectedInfoCard.BorderBrush = ComponentRenderer.CreateSolid(pal.CanvasBorder);
-        ChkDbOptimized.Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#111827" : "#E2E8F0");
+        ChkDbOptimized.Foreground = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
 
         var prog = _plc.DraftProgram;
         var globalDbs = prog.DataBlocks
@@ -305,7 +307,7 @@ public partial class PlcLadderView
             Text = LocalizationManager.Get("Str.Plc.DbGroupGlobal") + ":",
             FontSize = 10.5,
             FontWeight = FontWeight.Bold,
-            Foreground = ComponentRenderer.CreateSolid("#2DD4BF"),
+            Foreground = ComponentRenderer.CreateSolid(tokens["AccentPlcTealBrush"]),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 2, 0)
         });
@@ -323,9 +325,9 @@ public partial class PlcLadderView
                 FontSize = 11.2,
                 FontWeight = isSel ? FontWeight.Bold : FontWeight.SemiBold,
                 FontFamily = AppFonts.JetBrainsMono,
-                Background = ComponentRenderer.CreateSolid(isSel ? "#0F766E" : (pal.IsLight ? "#E2E8F0" : "#1E293B")),
-                Foreground = ComponentRenderer.CreateSolid(isSel ? "#FFFFFF" : (pal.IsLight ? "#111827" : "#E2E8F0")),
-                BorderBrush = ComponentRenderer.CreateSolid(isSel ? "#2DD4BF" : pal.CanvasBorder),
+                Background = ComponentRenderer.CreateSolid(isSel ? tokens["AccentPlcFillBrush"] : tokens["ButtonBgBrush"]),
+                Foreground = ComponentRenderer.CreateSolid(isSel ? "#FFFFFF" : tokens["TextPrimaryBrush"]),
+                BorderBrush = ComponentRenderer.CreateSolid(isSel ? tokens["AccentPlcTealBrush"] : tokens["ButtonBorderBrush"]),
                 BorderThickness = new Thickness(1)
             };
             chip.Click += (_, _) =>
@@ -352,7 +354,7 @@ public partial class PlcLadderView
                 Text = LocalizationManager.Get("Str.Plc.DbGroupInstance") + ":",
                 FontSize = 10.5,
                 FontWeight = FontWeight.Bold,
-                Foreground = ComponentRenderer.CreateSolid("#F59E0B"),
+                Foreground = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 2, 0)
             });
@@ -370,9 +372,9 @@ public partial class PlcLadderView
                     FontSize = 11.2,
                     FontWeight = isSel ? FontWeight.Bold : FontWeight.SemiBold,
                     FontFamily = AppFonts.JetBrainsMono,
-                    Background = ComponentRenderer.CreateSolid(isSel ? "#B45309" : (pal.IsLight ? "#FEF3C7" : "#292524")),
-                    Foreground = ComponentRenderer.CreateSolid(isSel ? "#FFFFFF" : (pal.IsLight ? "#92400E" : "#FCD34D")),
-                    BorderBrush = ComponentRenderer.CreateSolid(isSel ? "#FBBF24" : "#B45309"),
+                    Background = ComponentRenderer.CreateSolid(isSel ? tokens["AccentWarningFillBrush"] : tokens["SubtleSurfaceBrush"]),
+                    Foreground = ComponentRenderer.CreateSolid(isSel ? "#FFFFFF" : tokens["AccentWarningBrush"]),
+                    BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]),
                     BorderThickness = new Thickness(1)
                 };
                 chip.Click += (_, _) =>
@@ -398,7 +400,7 @@ public partial class PlcLadderView
             {
                 Text = LocalizationManager.Get("Str.Plc.DbEmptyList"),
                 FontSize = 12,
-                Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#475569" : "#94A3B8"),
+                Foreground = ComponentRenderer.CreateSolid(tokens["TextMutedBrush"]),
                 Margin = new Thickness(4, 8)
             });
             return;
@@ -432,10 +434,11 @@ public partial class PlcLadderView
     private void RenderAvaloniaGlobalDbDetail(PlcDataBlock db, MobileTiaPalette pal)
     {
         if (_plc is null) return;
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
 
         TxtDbSelectedTitle.Text = $"\"{db.Name}\" (%DB{db.Number})";
         DbSelectedBadge.IsVisible = true;
-        DbSelectedBadge.Background = ComponentRenderer.CreateSolid(db.IsOptimized ? "#0F766E" : "#0284C7");
+        DbSelectedBadge.Background = ComponentRenderer.CreateSolid(db.IsOptimized ? tokens["AccentPlcFillBrush"] : tokens["AccentPrimaryFillBrush"]);
         TxtDbSelectedBadge.Text = db.IsOptimized
             ? LocalizationManager.Get("Str.Plc.DbBadgeOptimized")
             : LocalizationManager.Get("Str.Plc.DbBadgeStandard");
@@ -454,7 +457,7 @@ public partial class PlcLadderView
             {
                 Text = LocalizationManager.Get("Str.Plc.DbEmptyFields"),
                 FontSize = 12,
-                Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#475569" : "#94A3B8"),
+                Foreground = ComponentRenderer.CreateSolid(tokens["TextMutedBrush"]),
                 Margin = new Thickness(4, 8)
             });
             return;
@@ -482,7 +485,7 @@ public partial class PlcLadderView
             };
 
             int col = 0;
-            rowGrid.Children.Add(MakeCell(fld.Name, pal.IsLight ? "#111827" : "#F8FAFC", FontWeight.Bold, col++, mono: true));
+            rowGrid.Children.Add(MakeCell(fld.Name, tokens["TextPrimaryBrush"], FontWeight.Bold, col++, mono: true));
             rowGrid.Children.Add(MakeCell(fld.DataType, pal.AddrTeal, FontWeight.SemiBold, col++, mono: true));
 
             if (showOffset && layoutRow is not null)
@@ -492,24 +495,24 @@ public partial class PlcLadderView
                     ? $"{layoutRow.ByteOffset}.{layoutRow.BitOffset}"
                     : $"{layoutRow.ByteOffset}.0";
                 string offsetHex = (layoutRow.HasOverlap || layoutRow.IsOutOfRange)
-                    ? "#EF4444"
-                    : (pal.IsLight ? "#0369A1" : "#38BDF8");
+                    ? tokens["DangerRedBrush"]
+                    : tokens["AccentBlueBrush"];
                 rowGrid.Children.Add(MakeCell(offsetDisp, offsetHex, FontWeight.SemiBold, col++, mono: true));
             }
 
-            rowGrid.Children.Add(MakeCell(string.IsNullOrEmpty(fld.InitialValue) ? "—" : fld.InitialValue, pal.IsLight ? "#475569" : "#CBD5E1", FontWeight.Normal, col++, mono: true));
-            rowGrid.Children.Add(MakeCell(fld.Retain ? "Retain" : "", "#F59E0B", FontWeight.SemiBold, col++));
+            rowGrid.Children.Add(MakeCell(string.IsNullOrEmpty(fld.InitialValue) ? "—" : fld.InitialValue, tokens["TextSecondaryBrush"], FontWeight.Normal, col++, mono: true));
+            rowGrid.Children.Add(MakeCell(fld.Retain ? "Retain" : "", tokens["AccentWarningBrush"], FontWeight.SemiBold, col++));
 
             var liveCell = MakeCell(
                 liveVal,
-                live && liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"),
+                live && liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? tokens["AccentGreenBrush"] : tokens["AccentWarningBrush"],
                 FontWeight.Bold,
                 col++,
                 mono: true);
             _dbFieldLiveTextBlocks[operand] = liveCell;
             rowGrid.Children.Add(liveCell);
 
-            rowGrid.Children.Add(MakeCell(fld.Comment, pal.IsLight ? "#64748B" : "#94A3B8", FontWeight.Normal, col++));
+            rowGrid.Children.Add(MakeCell(fld.Comment, tokens["TextMutedBrush"], FontWeight.Normal, col++));
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             var editBtn = new Button
@@ -521,7 +524,7 @@ public partial class PlcLadderView
                 CornerRadius = new CornerRadius(7),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#0284C7"),
+                Background = ComponentRenderer.CreateSolid(tokens["AccentPrimaryFillBrush"]),
                 Foreground = Brushes.White
             };
             var capturedDb = db;
@@ -537,7 +540,7 @@ public partial class PlcLadderView
                 CornerRadius = new CornerRadius(7),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#7F1D1D"),
+                Background = ComponentRenderer.CreateSolid(tokens["AccentDangerFillBrush"]),
                 Foreground = Brushes.White
             };
             delBtn.Click += (_, _) => RequestDeleteDbField(capturedDb, capturedFld);
@@ -552,7 +555,7 @@ public partial class PlcLadderView
             {
                 CornerRadius = new CornerRadius(8),
                 Background = ComponentRenderer.CreateSolid(pal.CanvasBg),
-                BorderBrush = ComponentRenderer.CreateSolid(hasOffsetErr ? "#EF4444" : pal.CanvasBorder),
+                BorderBrush = ComponentRenderer.CreateSolid(hasOffsetErr ? tokens["DangerRedBrush"] : pal.CanvasBorder),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 7),
                 Child = rowGrid
@@ -563,10 +566,11 @@ public partial class PlcLadderView
     private void RenderAvaloniaInstanceDbDetail(PlcReadOnlyInstanceDbInfo inst, MobileTiaPalette pal)
     {
         if (_plc is null) return;
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
 
         TxtDbSelectedTitle.Text = $"\"{inst.Name}\" (%DB{inst.DbNumber}) — {inst.DataType}";
         DbSelectedBadge.IsVisible = true;
-        DbSelectedBadge.Background = ComponentRenderer.CreateSolid("#B45309");
+        DbSelectedBadge.Background = ComponentRenderer.CreateSolid(tokens["AccentWarningFillBrush"]);
         TxtDbSelectedBadge.Text = LocalizationManager.Get("Str.Plc.DbBadgeReadOnly");
 
         ChkDbOptimized.IsVisible = false;
@@ -585,19 +589,19 @@ public partial class PlcLadderView
                 ColumnDefinitions = new ColumnDefinitions("120,90,110,*"),
                 ColumnSpacing = 8
             };
-            row.Children.Add(MakeCell(mem.Name, pal.IsLight ? "#111827" : "#F8FAFC", FontWeight.Bold, 0, mono: true));
+            row.Children.Add(MakeCell(mem.Name, tokens["TextPrimaryBrush"], FontWeight.Bold, 0, mono: true));
             row.Children.Add(MakeCell(mem.DataType, pal.AddrTeal, FontWeight.SemiBold, 1, mono: true));
 
             var liveCell = MakeCell(
                 liveVal,
-                live && liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"),
+                live && liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? tokens["AccentGreenBrush"] : tokens["AccentWarningBrush"],
                 FontWeight.Bold,
                 2,
                 mono: true);
             _dbFieldLiveTextBlocks[operand] = liveCell;
             row.Children.Add(liveCell);
 
-            row.Children.Add(MakeCell(mem.Description, pal.IsLight ? "#64748B" : "#94A3B8", FontWeight.Normal, 3));
+            row.Children.Add(MakeCell(mem.Description, tokens["TextMutedBrush"], FontWeight.Normal, 3));
 
             DbFieldsHost.Children.Add(new Border
             {
@@ -624,10 +628,10 @@ public partial class PlcLadderView
         if (_plc is null || !TabDataBlocksPanel.IsVisible) return;
         if (DbEditorOverlay.IsVisible || DbFieldEditorOverlay.IsVisible || DbConfirmOverlay.IsVisible) return;
 
-        var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool live = _onlineMonitoring && _plc.IsPowered;
-        var greenBrush = ComponentRenderer.CreateSolid("#22C55E");
-        var normalBrush = ComponentRenderer.CreateSolid(pal.IsLight ? "#D97706" : "#FACC15");
+        var greenBrush = ComponentRenderer.CreateSolid(tokens["AccentGreenBrush"]);
+        var normalBrush = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]);
 
         foreach (var (operand, tb) in _dbFieldLiveTextBlocks)
         {

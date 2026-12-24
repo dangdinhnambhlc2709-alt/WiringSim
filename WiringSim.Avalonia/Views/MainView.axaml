@@ -3,7 +3,7 @@
              xmlns:controls="clr-namespace:WiringSim.Avalonia.Controls"
              xmlns:views="clr-namespace:WiringSim.Avalonia.Views"
              x:Class="WiringSim.Avalonia.Views.MainView"
-             Background="#0B0F17">
+             Background="{DynamicResource AppBgBrush}">
 
     <UserControl.Styles>
         <!-- Nút nổi (Floating HUD) chuẩn cảm ứng >= 42dp -->
@@ -16,36 +16,36 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="#E0111827" />
-            <Setter Property="Foreground" Value="#F1F5F9" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1.2" />
         </Style>
         <Style Selector="Button.HudBtn:pointerover">
-            <Setter Property="Background" Value="#F01E293B" />
+            <Setter Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
         </Style>
         <Style Selector="Button.HudBtn:disabled">
             <Setter Property="Opacity" Value="0.4" />
         </Style>
         <Style Selector="Button.HudAccent">
-            <Setter Property="Background" Value="#EC0284C7" />
+            <Setter Property="Background" Value="{DynamicResource AccentPrimaryFillBrush}" />
             <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#38BDF8" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
         </Style>
         <Style Selector="Button.HudSimRun">
-            <Setter Property="Background" Value="#EC15803D" />
+            <Setter Property="Background" Value="{DynamicResource AccentSuccessFillBrush}" />
             <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#4ADE80" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentGreenBrush}" />
         </Style>
         <Style Selector="Button.HudAmber">
-            <Setter Property="Background" Value="#ECB45309" />
+            <Setter Property="Background" Value="{DynamicResource AccentWarningFillBrush}" />
             <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="BorderBrush" Value="#FBBF24" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentWarningBrush}" />
         </Style>
         <Style Selector="Button.HudDanger">
-            <Setter Property="Background" Value="#EC991B1B" />
-            <Setter Property="Foreground" Value="#FEE2E2" />
-            <Setter Property="BorderBrush" Value="#F87171" />
+            <Setter Property="Background" Value="{DynamicResource AccentDangerFillBrush}" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerRedBrush}" />
         </Style>
 
         <!-- Nút Menu chính: 44dp, căn giữa tuyệt đối theo trục dọc -->
@@ -58,14 +58,14 @@
             <Setter Property="CornerRadius" Value="10" />
             <Setter Property="FontSize" Value="12.8" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Background" Value="#151D2B" />
-            <Setter Property="Foreground" Value="#F1F5F9" />
-            <Setter Property="BorderBrush" Value="#273449" />
+            <Setter Property="Background" Value="{DynamicResource CardBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.MenuItemBtn:pointerover">
-            <Setter Property="Background" Value="#1E2B40" />
-            <Setter Property="BorderBrush" Value="#38BDF8" />
+            <Setter Property="Background" Value="{DynamicResource CardHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}" />
         </Style>
 
         <!-- Nút đóng ngăn kéo tròn/bo góc căn giữa chuẩn -->
@@ -76,13 +76,13 @@
             <Setter Property="CornerRadius" Value="9" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="#1E293B" />
-            <Setter Property="Foreground" Value="#E2E8F0" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource ButtonBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="Button.CloseIconBtn:pointerover">
-            <Setter Property="Background" Value="#334155" />
+            <Setter Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
         </Style>
 
         <Style Selector="Button.ColorDot">
@@ -91,7 +91,7 @@
             <Setter Property="CornerRadius" Value="15" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="BorderThickness" Value="2.2" />
-            <Setter Property="BorderBrush" Value="#334155" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}" />
         </Style>
     </UserControl.Styles>
 
@@ -108,13 +108,13 @@
                 VerticalAlignment="Center"
                 Padding="20,14"
                 CornerRadius="12"
-                Background="#C8111827"
-                BorderBrush="#334155"
+                Background="{DynamicResource SurfaceBgBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="1"
                 IsHitTestVisible="False">
             <StackPanel Spacing="4" HorizontalAlignment="Center">
-                <TextBlock x:Name="TxtEmptyTitle" Text="New Circuit (Empty)" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Center" />
-                <TextBlock x:Name="TxtEmptySubtitle" Text="Tap Library to add components or Menu to open a file / preset" FontSize="12" Foreground="#CBD5E1" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" />
+                <TextBlock x:Name="TxtEmptyTitle" Text="New Circuit (Empty)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="TxtEmptySubtitle" Text="Tap Library to add components or Menu to open a file / preset" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" />
             </StackPanel>
         </Border>
 
@@ -162,17 +162,17 @@
                     Padding="12,9"
                     MaxWidth="420"
                     CornerRadius="11"
-                    Background="#EE7F1D1D"
-                    BorderBrush="#F87171"
+                    Background="{DynamicResource BannerDangerBgBrush}"
+                    BorderBrush="{DynamicResource DangerRedBrush}"
                     BorderThickness="1.5">
                 <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="10">
-                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Alert}" Width="18" Height="18" Foreground="#FEF2F2" VerticalAlignment="Center" />
+                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Alert}" Width="18" Height="18" Foreground="{DynamicResource BannerDangerFgBrush}" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtFaultTitle" FontSize="12.5" FontWeight="Bold" Foreground="#FEF2F2" TextWrapping="Wrap" />
-                        <TextBlock x:Name="TxtFaultDetail" FontSize="11" Foreground="#FECACA" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TxtFaultTitle" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource BannerDangerFgBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TxtFaultDetail" FontSize="11" Foreground="{DynamicResource BannerDangerFgBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Button Grid.Column="2" Classes="CloseIconBtn" Background="#991B1B" BorderBrush="#FCA5A5" Click="OnDismissFaultClick" VerticalAlignment="Center">
-                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" Foreground="#FEF2F2" />
+                    <Button Grid.Column="2" Classes="CloseIconBtn" Background="{DynamicResource AccentDangerFillBrush}" BorderBrush="{DynamicResource DangerRedBrush}" Click="OnDismissFaultClick" VerticalAlignment="Center">
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="15" Height="15" Foreground="#FFFFFF" />
                     </Button>
                 </Grid>
             </Border>
@@ -186,14 +186,14 @@
                     Padding="12,8"
                     MaxWidth="540"
                     CornerRadius="11"
-                    Background="#EE172554"
-                    BorderBrush="#3B82F6"
+                    Background="{DynamicResource BannerInfoBgBrush}"
+                    BorderBrush="{DynamicResource AccentBlueBrush}"
                     BorderThickness="1.5">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                     <TextBlock x:Name="TxtLangMigrationBanner"
                                Grid.Column="0"
                                FontSize="11.8"
-                               Foreground="#E0F2FE"
+                               Foreground="{DynamicResource BannerInfoFgBrush}"
                                TextWrapping="Wrap"
                                VerticalAlignment="Center" />
                     <Button x:Name="BtnLangMigrationSwitchVi"
@@ -213,7 +213,7 @@
                             Height="32"
                             Click="OnDismissLangMigrationBannerClick"
                             VerticalAlignment="Center">
-                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="14" Height="14" Foreground="#E0F2FE" />
+                        <controls:AppIcon Data="{StaticResource Icon.Close}" Width="14" Height="14" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
                 </Grid>
             </Border>
@@ -249,17 +249,17 @@
                     HorizontalAlignment="Right"
                     Padding="12,7"
                     CornerRadius="10"
-                    Background="#D80F172A"
-                    BorderBrush="#334155"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
                     IsHitTestVisible="False">
                 <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtProjectName" FontSize="11.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TxtModeBadge" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
-                    <TextBlock x:Name="TxtStatusMessage" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TxtCircuitStats" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"
+                    <TextBlock x:Name="TxtProjectName" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TxtModeBadge" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtStatusMessage" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TxtCircuitStats" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
                                FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-                    <TextBlock x:Name="TxtZoomInfo" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"
+                    <TextBlock x:Name="TxtZoomInfo" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center"
                                FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" Text="100%" />
                 </StackPanel>
             </Border>
@@ -276,8 +276,8 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Stretch"
                     Width="310"
-                    Background="#FA0F172A"
-                    BorderBrush="#38BDF8"
+                    Background="{DynamicResource MenuBgBrush}"
+                    BorderBrush="{DynamicResource AccentBlueBrush}"
                     BorderThickness="0,0,1.5,0"
                     Padding="14,14,10,14"
                     PointerPressed="OnDrawerContentPointerPressed">
@@ -285,8 +285,8 @@
                     <!-- Header Menu + Nút đóng căn giữa chuẩn -->
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,12">
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock Text="WiringSim" FontSize="16" FontWeight="Bold" Foreground="#38BDF8" />
-                            <TextBlock x:Name="TxtMenuSubtitle" Text="v1.0.0  |  Mobile Touch Edition" FontSize="10.8" Foreground="#94A3B8" />
+                            <TextBlock Text="WiringSim" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" />
+                            <TextBlock x:Name="TxtMenuSubtitle" Text="v1.0.0  |  Mobile Touch Edition" FontSize="10.8" Foreground="{DynamicResource TextMutedBrush}" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseMainMenuClick">
                             <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
@@ -299,8 +299,8 @@
 
                             <!-- NHÓM 1: BẢN VẼ & TỆP (.JSON) -->
                             <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,4,0,2" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.SectionFile}" Width="14" Height="14" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtGrpDrawing" Text="PROJECT &amp; FILES (.JSON)" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.SectionFile}" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtGrpDrawing" Text="PROJECT &amp; FILES (.JSON)" FontSize="10.8" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
 
                             <Button x:Name="BtnMenuNew" Classes="MenuItemBtn" Click="OnMenuNewClick">
@@ -333,22 +333,22 @@
 
                             <Button x:Name="BtnMenuPresets" Classes="MenuItemBtn" Click="OnOpenPresetsClick">
                                 <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
-                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="#FACC15" />
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="{DynamicResource AccentWarningBrush}" />
                                     <TextBlock x:Name="TxtMenuPresets" Grid.Column="1" Text="Standard Presets (7)" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
 
                             <!-- NHÓM 2: DÂY DẪN & GÓC NHÌN -->
                             <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.SectionWire}" Width="14" Height="14" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtGrpWireView" Text="WIRING &amp; VIEW" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.SectionWire}" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtGrpWireView" Text="WIRING &amp; VIEW" FontSize="10.8" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
 
-                            <Border x:Name="WireSettingsCard" CornerRadius="10" Background="#151D2B" BorderBrush="#273449" BorderThickness="1" Padding="12,10">
+                            <Border x:Name="WireSettingsCard" CornerRadius="10" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Padding="12,10">
                                 <StackPanel Spacing="10">
                                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                        <controls:AppIcon Data="{StaticResource Icon.WireColor}" Width="15" Height="15" Foreground="#94A3B8" />
-                                        <TextBlock x:Name="TxtWireColorLabel" Text="Wire Color (L1 / L2 / L3 / N / PE)" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                        <controls:AppIcon Data="{StaticResource Icon.WireColor}" Width="15" Height="15" Foreground="{DynamicResource TextMutedBrush}" />
+                                        <TextBlock x:Name="TxtWireColorLabel" Text="Wire Color (L1 / L2 / L3 / N / PE)" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <Button x:Name="BtnWireRed" Classes="ColorDot" Background="#EF4444" BorderBrush="#FFFFFF" Click="OnWireColorClick" Tag="Red" />
@@ -392,28 +392,28 @@
 
                             <!-- NHÓM 3: CÔNG CỤ CHUYÊN SÂU -->
                             <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="14" Height="14" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtGrpTools" Text="ADVANCED TOOLS" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtGrpTools" Text="ADVANCED TOOLS" FontSize="10.8" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
 
                             <Button x:Name="BtnMenuSchematic" Classes="MenuItemBtn" Click="OnOpenSchematicClick">
                                 <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
-                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Schematic}" Width="18" Height="18" Foreground="#38BDF8" />
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Schematic}" Width="18" Height="18" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <TextBlock x:Name="TxtMenuSchematic" Grid.Column="1" Text="Schematic Diagram (IEC 60617)" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
 
                             <Button x:Name="BtnMenuPlcLadder" Classes="MenuItemBtn" Click="OnOpenPlcLadderFromMenuClick">
                                 <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
-                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.PlcLadder}" Width="18" Height="18" Foreground="#4ADE80" />
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.PlcLadder}" Width="18" Height="18" Foreground="{DynamicResource AccentGreenBrush}" />
                                     <TextBlock x:Name="TxtMenuPlcLadder" Grid.Column="1" Text="PLC Ladder Editor" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
 
                             <!-- NHÓM 4: HỆ THỐNG -->
                             <StackPanel Orientation="Horizontal" Spacing="7" Margin="2,12,0,2" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.SectionSystem}" Width="14" Height="14" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtGrpSystem" Text="SYSTEM" FontSize="10.8" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.SectionSystem}" Width="14" Height="14" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtGrpSystem" Text="SYSTEM" FontSize="10.8" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
 
                             <Button x:Name="BtnMenuTheme" Classes="MenuItemBtn" Click="OnToggleThemeClick">
@@ -432,7 +432,7 @@
 
                             <Button x:Name="BtnMenuCheckUpdate" Classes="MenuItemBtn" Click="OnCheckUpdateClick">
                                 <Grid ColumnDefinitions="22,*" ColumnSpacing="12">
-                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Update}" Width="18" Height="18" Foreground="#38BDF8" />
+                                    <controls:AppIcon Grid.Column="0" Data="{StaticResource Icon.Update}" Width="18" Height="18" Foreground="{DynamicResource AccentBlueBrush}" />
                                     <TextBlock x:Name="TxtMenuCheckUpdate" Grid.Column="1" Text="Check for Updates" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
@@ -455,8 +455,8 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Stretch"
                     Width="360"
-                    Background="#FA0F172A"
-                    BorderBrush="#334155"
+                    Background="{DynamicResource MenuBgBrush}"
+                    BorderBrush="{DynamicResource MenuBorderBrush}"
                     BorderThickness="0,0,1.5,0"
                     Padding="14,14,10,14"
                     PointerPressed="OnDrawerContentPointerPressed">
@@ -464,10 +464,10 @@
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="2,0,8,10">
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <controls:AppIcon Data="{StaticResource Icon.Library}" Width="15" Height="15" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtDrawerTitle" Text="COMPONENT LIBRARY" FontSize="13.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon Data="{StaticResource Icon.Library}" Width="15" Height="15" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtDrawerTitle" Text="COMPONENT LIBRARY" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock x:Name="TxtDrawerSubtitle" Text="Tap a device to add to canvas" FontSize="10.8" Foreground="#94A3B8" />
+                            <TextBlock x:Name="TxtDrawerSubtitle" Text="Tap a device to add to canvas" FontSize="10.8" Foreground="{DynamicResource TextMutedBrush}" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Center" Click="OnCloseDrawerClick">
                             <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
@@ -494,15 +494,15 @@
                     MinWidth="340"
                     MaxHeight="380"
                     CornerRadius="14"
-                    Background="#111827"
-                    BorderBrush="#38BDF8"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource AccentBlueBrush}"
                     BorderThickness="1.5"
                     Padding="16,14,12,14">
                 <Grid RowDefinitions="Auto,*">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,4,12">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <controls:AppIcon Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="#FACC15" />
-                            <TextBlock x:Name="TxtPresetsHeader" Text="STANDARD PRESET CIRCUITS (7)" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <controls:AppIcon Data="{StaticResource Icon.Presets}" Width="18" Height="18" Foreground="{DynamicResource AccentWarningBrush}" />
+                            <TextBlock x:Name="TxtPresetsHeader" Text="STANDARD PRESET CIRCUITS (7)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnClosePresetsClick">
                             <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
@@ -527,16 +527,16 @@
                     VerticalAlignment="Center"
                     MaxWidth="460"
                     CornerRadius="14"
-                    Background="#111827"
-                    BorderBrush="#FBBF24"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource AccentWarningBrush}"
                     BorderThickness="1.5"
                     Padding="18">
                 <StackPanel Spacing="14">
                     <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <controls:AppIcon Data="{StaticResource Icon.Alert}" Width="20" Height="20" Foreground="#FBBF24" />
-                        <TextBlock x:Name="TxtUnsavedTitle" Text="Unsaved Changes" FontSize="15" FontWeight="Bold" Foreground="#FBBF24" VerticalAlignment="Center" />
+                        <controls:AppIcon Data="{StaticResource Icon.Alert}" Width="20" Height="20" Foreground="{DynamicResource AccentWarningBrush}" />
+                        <TextBlock x:Name="TxtUnsavedTitle" Text="Unsaved Changes" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock x:Name="TxtUnsavedBody" Text="Your current circuit has unsaved changes. Would you like to save first or discard them?" FontSize="12.8" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                    <TextBlock x:Name="TxtUnsavedBody" Text="Your current circuit has unsaved changes. Would you like to save first or discard them?" FontSize="12.8" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                         <Button x:Name="BtnUnsavedCancel" Classes="HudBtn" Height="40" Click="OnUnsavedCancelClick">
                             <TextBlock x:Name="TxtUnsavedCancel" Text="Cancel" VerticalAlignment="Center" />
@@ -569,25 +569,25 @@
                     MinWidth="330"
                     MaxHeight="360"
                     CornerRadius="14"
-                    Background="#111827"
-                    BorderBrush="#38BDF8"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource AccentBlueBrush}"
                     BorderThickness="1.5"
                     Padding="18,16,14,16">
                 <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,4,0">
                         <StackPanel Grid.Column="0" Spacing="5" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <controls:AppIcon x:Name="IconUpdateDialog" Data="{StaticResource Icon.Update}" Width="20" Height="20" Foreground="#38BDF8" />
-                                <TextBlock x:Name="TxtUpdateTitle" Text="Check for Updates" FontSize="15" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <controls:AppIcon x:Name="IconUpdateDialog" Data="{StaticResource Icon.Update}" Width="20" Height="20" Foreground="{DynamicResource AccentBlueBrush}" />
+                                <TextBlock x:Name="TxtUpdateTitle" Text="Check for Updates" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                             <Border x:Name="UpdateVersionPill"
                                     HorizontalAlignment="Left"
                                     CornerRadius="6"
                                     Padding="8,2"
-                                    Background="#1E293B"
-                                    BorderBrush="#334155"
+                                    Background="{DynamicResource SubtleSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                                     BorderThickness="1">
-                                <TextBlock x:Name="TxtUpdateVersionBadge" Text="v1.0.0" FontSize="11.2" FontWeight="Bold" Foreground="#E2E8F0" />
+                                <TextBlock x:Name="TxtUpdateVersionBadge" Text="v1.0.0" FontSize="11.2" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                             </Border>
                         </StackPanel>
                         <Button Grid.Column="1" Classes="CloseIconBtn" VerticalAlignment="Top" Click="OnUpdateLaterClick">
@@ -600,18 +600,18 @@
                             <TextBlock x:Name="TxtUpdateMessage"
                                        Text="Checking for updates on GitHub Releases..."
                                        FontSize="12.5"
-                                       Foreground="#E2E8F0"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextWrapping="Wrap" />
                             <Border x:Name="UpdateNotesBox"
                                     IsVisible="False"
                                     CornerRadius="8"
                                     Padding="10,8"
-                                    Background="#0B1120"
-                                    BorderBrush="#273449"
+                                    Background="{DynamicResource SubtleSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                                     BorderThickness="1">
                                 <TextBlock x:Name="TxtUpdateNotes"
                                            FontSize="11.6"
-                                           Foreground="#CBD5E1"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
                                            TextWrapping="Wrap" />
                             </Border>
                         </StackPanel>
@@ -645,26 +645,26 @@
                     MaxWidth="460"
                     MinWidth="360"
                     CornerRadius="14"
-                    Background="#111827"
-                    BorderBrush="#38BDF8"
+                    Background="{DynamicResource SurfaceBgBrush}"
+                    BorderBrush="{DynamicResource AccentBlueBrush}"
                     BorderThickness="1.5"
                     Padding="16">
                 <StackPanel Spacing="10">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="18" Height="18" Foreground="#38BDF8" />
-                            <TextBlock x:Name="TxtVfdTitle" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            <controls:AppIcon Data="{StaticResource Icon.SectionTools}" Width="18" Height="18" Foreground="{DynamicResource AccentBlueBrush}" />
+                            <TextBlock x:Name="TxtVfdTitle" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="CloseIconBtn" Click="OnCloseVfdClick">
                             <controls:AppIcon Data="{StaticResource Icon.Close}" Width="16" Height="16" />
                         </Button>
                     </Grid>
-                    <Border Background="#090D14" BorderBrush="#334155" BorderThickness="1" CornerRadius="9" Padding="12,8">
+                    <Border Background="#090D14" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="12,8">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Grid.Column="0">
                                 <TextBlock x:Name="TxtVfdFreqDisplay" Text="0.0 Hz" FontSize="26" FontWeight="Bold" Foreground="#22C55E"
                                            FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-                                <TextBlock x:Name="TxtVfdStatusDisplay" Text="READY" FontSize="11" Foreground="#94A3B8" />
+                                <TextBlock x:Name="TxtVfdStatusDisplay" Text="READY" FontSize="11" Foreground="#FFFFFF" Opacity="0.72" />
                             </StackPanel>
                             <TextBlock x:Name="TxtVfdCurrentDisplay" Grid.Column="1" Text="0.0 A" FontSize="15" FontWeight="Bold" Foreground="#FACC15"
                                        VerticalAlignment="Center"
@@ -673,8 +673,8 @@
                     </Border>
                     <StackPanel Spacing="4">
                         <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="Keypad Target:" FontSize="11.5" Foreground="#CBD5E1" />
-                            <TextBlock x:Name="TxtVfdTargetVal" Grid.Column="1" Text="50.0 Hz" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"
+                            <TextBlock Text="Keypad Target:" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="TxtVfdTargetVal" Grid.Column="1" Text="50.0 Hz" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}"
                                        FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
                         </Grid>
                         <Slider x:Name="SliderVfdFreq" Minimum="0" Maximum="60" Value="50" ValueChanged="OnVfdSliderChanged" />

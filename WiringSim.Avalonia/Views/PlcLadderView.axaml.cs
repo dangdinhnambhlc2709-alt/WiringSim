@@ -219,63 +219,33 @@ public partial class PlcLadderView : UserControl
 
     private static MobileTiaPalette GetPalette()
     {
-        bool isLight = !ThemeManager.IsEffectiveDark;
-        if (isLight)
-        {
-            return new MobileTiaPalette(
-                IsLight: true,
-                PageBg: "#ECEFF4",
-                HeaderBg: "#F8FAFC",
-                HeaderBorder: "#CBD5E1",
-                CardHeaderBg: "#DCDFE4",
-                CardHeaderFg: "#111827",
-                CommentBg: "#FFFFFF",
-                CommentBorder: "#CBD5E1",
-                CanvasBg: "#FFFFFF",
-                CanvasBorder: "#CBD5E1",
-                WireOffline: "#111827",
-                WireOnlineTrue: "#16A34A",
-                WireOnlineFalse: "#2563EB",
-                BoxFill: "#D8DCE4",
-                BoxHeaderFill: "#C9CFD9",
-                BoxBorderOffline: "#94A3B8",
-                BoxText: "#111827",
-                ParamStub: "#E68A00",
-                AddrTeal: "#008080",
-                SymbolFg: "#111827",
-                LiteralBlue: "#2563EB",
-                LiveBadgeBg: "#C8CDD5",
-                LiveBadgeFg: "#111827",
-                SelectionBlue: "#2563EB",
-                FooterBg: "#E2E8F0");
-        }
-
+        var lp = ThemeTokenCatalog.GetLadderPalette(ThemeManager.IsEffectiveDark);
         return new MobileTiaPalette(
-            IsLight: false,
-            PageBg: "#0B0F17",
-            HeaderBg: "#111827",
-            HeaderBorder: "#1F2D42",
-            CardHeaderBg: "#1E293B",
-            CardHeaderFg: "#F1F5F9",
-            CommentBg: "#0F172A",
-            CommentBorder: "#334155",
-            CanvasBg: "#0F172A",
-            CanvasBorder: "#334155",
-            WireOffline: "#CBD5E1",
-            WireOnlineTrue: "#22C55E",
-            WireOnlineFalse: "#3B82F6",
-            BoxFill: "#1E293B",
-            BoxHeaderFill: "#293548",
-            BoxBorderOffline: "#475569",
-            BoxText: "#F8FAFC",
-            ParamStub: "#F59E0B",
-            AddrTeal: "#2DD4BF",
-            SymbolFg: "#F1F5F9",
-            LiteralBlue: "#60A5FA",
-            LiveBadgeBg: "#334155",
-            LiveBadgeFg: "#F8FAFC",
-            SelectionBlue: "#38BDF8",
-            FooterBg: "#0F172A");
+            IsLight: lp.IsLight,
+            PageBg: lp.OuterBg,
+            HeaderBg: lp.ToolbarHeaderBg,
+            HeaderBorder: lp.ToolbarBorder,
+            CardHeaderBg: lp.CardHeaderBg,
+            CardHeaderFg: lp.CardHeaderFg,
+            CommentBg: lp.CommentBg,
+            CommentBorder: lp.CommentBorder,
+            CanvasBg: lp.CanvasBg,
+            CanvasBorder: lp.CanvasBorder,
+            WireOffline: lp.WireOffline,
+            WireOnlineTrue: lp.WireOnlineTrue,
+            WireOnlineFalse: lp.WireOnlineFalse,
+            BoxFill: lp.BoxFill,
+            BoxHeaderFill: lp.BoxHeaderFill,
+            BoxBorderOffline: lp.BoxBorderOffline,
+            BoxText: lp.BoxText,
+            ParamStub: lp.ParamStub,
+            AddrTeal: lp.AddrTeal,
+            SymbolFg: lp.SymbolFg,
+            LiteralBlue: lp.LiteralBlue,
+            LiveBadgeBg: lp.LiveBadgeBg,
+            LiveBadgeFg: lp.LiveBadgeFg,
+            SelectionBlue: lp.SelectionBlue,
+            FooterBg: lp.FooterBg);
     }
 
     private void OnThemeChanged()
@@ -294,16 +264,20 @@ public partial class PlcLadderView : UserControl
             _lastBuiltDbNumber = _selectedDbNumber;
             _lastBuiltDbIsInstance = _selectedDbIsInstance;
         }
+        RefreshLiveState();
     }
 
     private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
     {
-        ThemeManager.ToggleTheme();
+        int next = ThemeManager.IsEffectiveDark ? AppSettingsService.ThemeLight : AppSettingsService.ThemeDark;
+        AppSettingsService.SaveThemePreference(next);
+        ThemeManager.ApplyTheme(next, persist: false);
     }
 
     private void ApplyThemeChrome()
     {
         var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         Background = ComponentRenderer.CreateSolid(pal.PageBg);
         PlcHeaderBorder.Background = ComponentRenderer.CreateSolid(pal.HeaderBg);
         PlcHeaderBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
@@ -311,7 +285,7 @@ public partial class PlcLadderView : UserControl
         BottomToolbarBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
         PlcFooterBorder.Background = ComponentRenderer.CreateSolid(pal.FooterBg);
         PlcFooterBorder.BorderBrush = ComponentRenderer.CreateSolid(pal.HeaderBorder);
-        TxtPlcStatusBar.Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#334155" : "#94A3B8");
+        TxtPlcStatusBar.Foreground = ComponentRenderer.CreateSolid(tokens["TextMutedBrush"]);
         IconPlcTheme.Data = AppIcon.ResolveGeometry(pal.IsLight ? "Icon.ThemeLight" : "Icon.ThemeDark");
         TxtPlcTheme.Text = LocalizationManager.Get(pal.IsLight ? "Str.Plc.AvThemeLight" : "Str.Plc.AvThemeDark");
     }
@@ -367,20 +341,22 @@ public partial class PlcLadderView : UserControl
     {
         if (_plc is null) return;
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool powered = _plc.IsPowered;
         bool running = powered && _plc.CpuState == PlcCpuState.Run;
 
         TxtCpuBadge.Text = !powered ? "OFF" : (running ? "RUN" : "STOP");
-        var dotColor = ComponentRenderer.CreateSolid(!powered ? "#94A3B8" : (running ? "#4ADE80" : "#FBBF24"));
-        TxtCpuBadge.Foreground = dotColor;
-        CpuStateDot.Background = dotColor;
-        CpuStateBadge.Background = ComponentRenderer.CreateSolid(!powered ? "#1E293B" : (running ? "#14532D" : "#78350F"));
+        var badgeFg = ComponentRenderer.CreateSolid(!powered ? tokens["TextMutedBrush"] : "#FFFFFF");
+        TxtCpuBadge.Foreground = badgeFg;
+        CpuStateDot.Background = badgeFg;
+        CpuStateBadge.Background = ComponentRenderer.CreateSolid(
+            !powered ? tokens["ButtonBgBrush"] : (running ? tokens["AccentSuccessFillBrush"] : tokens["AccentWarningFillBrush"]));
 
         for (int i = 0; i < _diChips.Count && i < _plc.Runtime.Di.Length; i++)
-            StyleIoChip(_diChips[i], powered && _plc.Runtime.Di[i], "#15803D", "#4ADE80");
+            StyleIoChip(_diChips[i], powered && _plc.Runtime.Di[i], tokens["AccentSuccessFillBrush"], tokens["AccentGreenBrush"], tokens);
 
         for (int i = 0; i < _dqChips.Count && i < _plc.Runtime.Dq.Length; i++)
-            StyleIoChip(_dqChips[i], powered && _plc.Runtime.Dq[i], "#0284C7", "#38BDF8");
+            StyleIoChip(_dqChips[i], powered && _plc.Runtime.Dq[i], tokens["AccentPrimaryFillBrush"], tokens["AccentBlueBrush"], tokens);
 
         bool live = _onlineMonitoring && running;
         if (TabLadderPanel.IsVisible && !NodeEditorOverlay.IsVisible && !BlockPickerOverlay.IsVisible)
@@ -599,6 +575,7 @@ public partial class PlcLadderView : UserControl
 
     private void RenderDiagnostics(PlcCompileResult res)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         DiagnosticsHost.Children.Clear();
         if (res.Diagnostics.Count == 0)
         {
@@ -606,7 +583,7 @@ public partial class PlcLadderView : UserControl
             {
                 Text = "OK - 0 errors, 0 warnings.",
                 FontSize = 11.5,
-                Foreground = ComponentRenderer.CreateSolid("#4ADE80")
+                Foreground = ComponentRenderer.CreateSolid(tokens["AccentGreenBrush"])
             });
             return;
         }
@@ -628,7 +605,7 @@ public partial class PlcLadderView : UserControl
                     Text = $"{(d.IsError ? "[ERR]" : "[WARN]")} {codePrefix}{nwPart.TrimStart()} {d.Message}".Replace("  ", " "),
                     FontSize = 11.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = ComponentRenderer.CreateSolid(d.IsError ? "#F87171" : "#FBBF24")
+                    Foreground = ComponentRenderer.CreateSolid(d.IsError ? tokens["DangerRedBrush"] : tokens["AccentWarningBrush"])
                 }
             };
             diagBtn.Click += (_, _) => JumpToDiagnostic(capturedDiag);
@@ -1036,21 +1013,22 @@ public partial class PlcLadderView : UserControl
     {
         if (_plc is null) return;
         var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool isOnline = _onlineMonitoring && _plc.IsPowered && _plc.CpuState == PlcCpuState.Run;
 
         var selBlue = ComponentRenderer.CreateSolid(pal.SelectionBlue);
         var canvasBorder = ComponentRenderer.CreateSolid(pal.CanvasBorder);
         var canvasBg = ComponentRenderer.CreateSolid(pal.CanvasBg);
-        var badgeSelBg = ComponentRenderer.CreateSolid("#0284C7");
+        var badgeSelBg = ComponentRenderer.CreateSolid(tokens["AccentPrimaryFillBrush"]);
         var badgeSelFg = ComponentRenderer.CreateSolid("#FFFFFF");
-        var badgeNormBg = ComponentRenderer.CreateSolid(pal.IsLight ? "#CBD5E1" : "#334155");
+        var badgeNormBg = ComponentRenderer.CreateSolid(tokens["ButtonBgBrush"]);
         var badgeNormFg = ComponentRenderer.CreateSolid(pal.CardHeaderFg);
-        var inlineSelBg = ComponentRenderer.CreateSolid(pal.IsLight ? "#DBEAFE" : "#1E3A8A");
+        var inlineSelBg = ComponentRenderer.CreateSolid(tokens["BannerInfoBgBrush"]);
         var wireOffline = ComponentRenderer.CreateSolid(pal.WireOffline);
         var wireOnlineTrue = ComponentRenderer.CreateSolid(pal.WireOnlineTrue);
         var wireOnlineFalse = ComponentRenderer.CreateSolid(pal.WireOnlineFalse);
         var boxBorderOffline = ComponentRenderer.CreateSolid(pal.BoxBorderOffline);
-        var pinNormBorder = ComponentRenderer.CreateSolid(pal.IsLight ? "#64748B" : "#475569");
+        var pinNormBorder = ComponentRenderer.CreateSolid(tokens["ButtonBorderBrush"]);
 
         foreach (var cv in _networkCardVisuals)
         {
@@ -1139,6 +1117,7 @@ public partial class PlcLadderView : UserControl
         if (_plc is null) return;
 
         var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool live = _onlineMonitoring && _plc.IsPowered && _plc.CpuState == PlcCpuState.Run;
         var nets = _plc.DraftProgram.Networks;
         double minCanvasW = Math.Max(540, Bounds.Width - 44);
@@ -1200,7 +1179,7 @@ public partial class PlcLadderView : UserControl
                 FontSize = 12,
                 FontWeight = FontWeight.Bold,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid(isSelNet ? "#0284C7" : (pal.IsLight ? "#CBD5E1" : "#334155")),
+                Background = ComponentRenderer.CreateSolid(isSelNet ? tokens["AccentPrimaryFillBrush"] : tokens["ButtonBgBrush"]),
                 Foreground = ComponentRenderer.CreateSolid(isSelNet ? "#FFFFFF" : pal.CardHeaderFg)
             };
             nwBadge.Click += (_, _) =>
@@ -1260,7 +1239,7 @@ public partial class PlcLadderView : UserControl
                 FontSize = 13,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid(pal.IsLight ? "#CBD5E1" : "#334155"),
+                Background = ComponentRenderer.CreateSolid(tokens["ButtonBgBrush"]),
                 Foreground = ComponentRenderer.CreateSolid(pal.CardHeaderFg)
             };
             btnDup.Click += (_, _) =>
@@ -1284,7 +1263,7 @@ public partial class PlcLadderView : UserControl
                 CornerRadius = new CornerRadius(6),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#991B1B"),
+                Background = ComponentRenderer.CreateSolid(tokens["AccentDangerFillBrush"]),
                 Foreground = Brushes.White
             };
             btnDel.Click += (_, _) =>
@@ -1326,7 +1305,7 @@ public partial class PlcLadderView : UserControl
                     Padding = new Thickness(2, 2),
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
-                    Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#475569" : "#94A3B8")
+                    Foreground = ComponentRenderer.CreateSolid(tokens["TextSecondaryBrush"])
                 };
                 tbCmt.LostFocus += (_, _) =>
                 {
@@ -1403,6 +1382,7 @@ public partial class PlcLadderView : UserControl
             };
             canvas.Children.Add(emptyWire);
 
+            var hintTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             var hintBtn = new Button
             {
                 Content = "+ Chạm vào đây rồi chọn lệnh ở thanh dưới",
@@ -1410,8 +1390,8 @@ public partial class PlcLadderView : UserControl
                 Padding = new Thickness(12, 0),
                 CornerRadius = new CornerRadius(7),
                 FontSize = 11.5,
-                Background = ComponentRenderer.CreateSolid(pal.IsLight ? "#EFF6FF" : "#1E293B"),
-                Foreground = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+                Background = ComponentRenderer.CreateSolid(hintTokens["BannerInfoBgBrush"]),
+                Foreground = ComponentRenderer.CreateSolid(hintTokens["BannerInfoFgBrush"]),
                 BorderBrush = ComponentRenderer.CreateSolid(pal.SelectionBlue),
                 BorderThickness = new Thickness(1)
             };
@@ -1586,13 +1566,14 @@ public partial class PlcLadderView : UserControl
         const double leadLen = 18.0;
         double wireY = nl.PrimaryFlowY;
 
+        var stubTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         // Khung chọn cảm ứng cho nhánh rỗng
         var selBox = new Border
         {
             Width = leadLen + 30.0,
             Height = 32.0,
             CornerRadius = new CornerRadius(5),
-            Background = isSelected ? ComponentRenderer.CreateSolid(pal.IsLight ? "#DBEAFE" : "#1E3A8A") : Brushes.Transparent,
+            Background = isSelected ? ComponentRenderer.CreateSolid(stubTokens["BannerInfoBgBrush"]) : Brushes.Transparent,
             BorderBrush = isSelected ? ComponentRenderer.CreateSolid(pal.SelectionBlue) : Brushes.Transparent,
             BorderThickness = new Thickness(isSelected ? 1.8 : 0),
             Cursor = new Cursor(StandardCursorType.Hand)
@@ -1646,13 +1627,14 @@ public partial class PlcLadderView : UserControl
 
     private static Border CreateCloseBranchArrowVisual(bool isActiveClosing)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         return new Border
         {
             Width = 24,
             Height = 24,
             CornerRadius = new CornerRadius(4),
-            Background = ComponentRenderer.CreateSolid(isActiveClosing ? "#F59E0B" : "#1D4ED8"),
-            BorderBrush = ComponentRenderer.CreateSolid(isActiveClosing ? "#FEF08A" : "#93C5FD"),
+            Background = ComponentRenderer.CreateSolid(isActiveClosing ? tokens["AccentWarningFillBrush"] : tokens["AccentPrimaryFillBrush"]),
+            BorderBrush = ComponentRenderer.CreateSolid(isActiveClosing ? tokens["AccentWarningBrush"] : tokens["AccentBlueBrush"]),
             BorderThickness = new Thickness(isActiveClosing ? 1.8 : 1.0),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = new TextBlock
@@ -1819,8 +1801,9 @@ public partial class PlcLadderView : UserControl
 
         LadderBranchCloseService.CollectTargets(s.Graph, s.Layout, s.TailNodeId, s.TailPin, _dragCloseTargets);
 
-        s.PreviewBlueBrush = ComponentRenderer.CreateSolid(s.Palette.IsLight ? "#2563EB" : "#38BDF8");
-        s.PreviewGreenBrush = ComponentRenderer.CreateSolid("#22C55E");
+        var dragTokens = ThemeTokenCatalog.GetChromeTokens(!s.Palette.IsLight);
+        s.PreviewBlueBrush = ComponentRenderer.CreateSolid(s.Palette.SelectionBlue);
+        s.PreviewGreenBrush = ComponentRenderer.CreateSolid(s.Palette.WireOnlineTrue);
 
         var pts = new Points
         {
@@ -1846,7 +1829,7 @@ public partial class PlcLadderView : UserControl
         {
             Width = 22,
             Height = 22,
-            Fill = ComponentRenderer.CreateSolid("#3322C55E"),
+            Fill = ComponentRenderer.CreateSolid("#33" + s.Palette.WireOnlineTrue.TrimStart('#')),
             Stroke = s.PreviewGreenBrush,
             StrokeThickness = 2.4,
             IsHitTestVisible = false,
@@ -1866,13 +1849,14 @@ public partial class PlcLadderView : UserControl
         };
         s.Canvas.Children.Add(s.TargetGlowDot);
 
+        string dangerHex = dragTokens["DangerRedBrush"];
         s.ForbiddenBadge = new Border
         {
             Width = 24,
             Height = 24,
             CornerRadius = new CornerRadius(12),
-            Background = ComponentRenderer.CreateSolid(s.Palette.IsLight ? "#EEFFFFFF" : "#EE0F172A"),
-            BorderBrush = ComponentRenderer.CreateSolid("#EF4444"),
+            Background = ComponentRenderer.CreateSolid("#EE" + s.Palette.CanvasBg.TrimStart('#')),
+            BorderBrush = ComponentRenderer.CreateSolid(dangerHex),
             BorderThickness = new Thickness(1.4),
             IsHitTestVisible = false,
             IsVisible = false,
@@ -1880,7 +1864,7 @@ public partial class PlcLadderView : UserControl
             Child = new TextBlock
             {
                 Text = "⊘",
-                Foreground = ComponentRenderer.CreateSolid("#EF4444"),
+                Foreground = ComponentRenderer.CreateSolid(dangerHex),
                 FontSize = 15,
                 FontWeight = FontWeight.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -2216,6 +2200,7 @@ public partial class PlcLadderView : UserControl
         canvas.Children.Add(labelStack);
 
         // Khung tương tác cảm ứng cho ký hiệu tiếp điểm / cuộn dây
+        var inlineTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         string glyph = FormatInlineGlyph(node.Kind);
         var glyphBorder = new Border
         {
@@ -2223,7 +2208,7 @@ public partial class PlcLadderView : UserControl
             Height = 32,
             CornerRadius = new CornerRadius(5),
             Background = ComponentRenderer.CreateSolid(isSelected
-                ? (pal.IsLight ? "#DBEAFE" : "#1E3A8A")
+                ? inlineTokens["BannerInfoBgBrush"]
                 : pal.CanvasBg),
             BorderBrush = ComponentRenderer.CreateSolid(isSelected ? pal.SelectionBlue : "Transparent"),
             BorderThickness = new Thickness(isSelected ? 1.8 : 0),
@@ -2504,13 +2489,14 @@ public partial class PlcLadderView : UserControl
                                 _selectedNetworkIndex == netIdx;
 
                 // Cổng chạm cảm ứng chọn chân BooleanFlow (để nối tiếp điểm/nhánh vào R, S1, CU, CD, LD, IN, EN hoặc tách nhánh từ Q, QU, QD, ENO)
+                var pinTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
                 var portBtn = new Border
                 {
                     Width = 18,
                     Height = 18,
                     CornerRadius = new CornerRadius(9),
                     Background = ComponentRenderer.CreateSolid(isSelPin ? pal.SelectionBlue : "Transparent"),
-                    BorderBrush = ComponentRenderer.CreateSolid(isSelPin ? "#FFFFFF" : (pal.IsLight ? "#64748B" : "#475569")),
+                    BorderBrush = ComponentRenderer.CreateSolid(isSelPin ? "#FFFFFF" : pinTokens["ButtonBorderBrush"]),
                     BorderThickness = new Thickness(isSelPin ? 2.0 : 1.0),
                     Opacity = isSelPin ? 1.0 : 0.45,
                     Cursor = new Cursor(StandardCursorType.Hand)
@@ -2610,12 +2596,13 @@ public partial class PlcLadderView : UserControl
 
         if (isEmpty)
         {
+            var emptyTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             stack.Children.Add(new TextBlock
             {
                 Text = pinName is PlcPinNames.Et ? "T#0ms" : "...",
                 FontFamily = AppFonts.JetBrainsMono,
                 FontSize = 10,
-                Foreground = ComponentRenderer.CreateSolid(pal.IsLight ? "#64748B" : "#94A3B8"),
+                Foreground = ComponentRenderer.CreateSolid(emptyTokens["TextMutedBrush"]),
                 HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
             });
         }
@@ -2677,6 +2664,7 @@ public partial class PlcLadderView : UserControl
         double y,
         bool isAfterOutputPin)
     {
+        var dotTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         var btn = new Button
         {
             Content = "●",
@@ -2687,7 +2675,7 @@ public partial class PlcLadderView : UserControl
             FontSize = 11,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Background = ComponentRenderer.CreateSolid("#2563EB"),
+            Background = ComponentRenderer.CreateSolid(dotTokens["AccentPrimaryFillBrush"]),
             Foreground = Brushes.White,
             BorderBrush = Brushes.White,
             BorderThickness = new Thickness(1.5)
@@ -2847,6 +2835,7 @@ public partial class PlcLadderView : UserControl
                 (LadderElementKind.EdgePositive, "--|P|--"),
                 (LadderElementKind.EdgeNegative, "--|N|--")
             };
+            var swTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             foreach (var (cKind, cLbl) in contactOptions)
             {
                 bool active = node.Kind == cKind;
@@ -2859,9 +2848,9 @@ public partial class PlcLadderView : UserControl
                     FontFamily = AppFonts.JetBrainsMono,
                     FontSize = 12,
                     FontWeight = FontWeight.Bold,
-                    Background = ComponentRenderer.CreateSolid(active ? "#0284C7" : "#1E293B"),
-                    Foreground = Brushes.White,
-                    BorderBrush = ComponentRenderer.CreateSolid(active ? "#38BDF8" : "#334155"),
+                    Background = ComponentRenderer.CreateSolid(active ? swTokens["AccentPrimaryFillBrush"] : swTokens["ButtonBgBrush"]),
+                    Foreground = ComponentRenderer.CreateSolid(active ? "#FFFFFF" : swTokens["TextPrimaryBrush"]),
+                    BorderBrush = ComponentRenderer.CreateSolid(active ? swTokens["AccentBlueBrush"] : swTokens["ButtonBorderBrush"]),
                     BorderThickness = new Thickness(1)
                 };
                 chip.Click += (_, _) =>
@@ -2922,12 +2911,13 @@ public partial class PlcLadderView : UserControl
 
     private void AddDynamicPinRow(string pinKey, string label, string currentValue, string watermark)
     {
+        var rowTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("118,*"), ColumnSpacing = 8 };
         var lbl = new TextBlock
         {
             Text = label,
             FontSize = 11.5,
-            Foreground = ComponentRenderer.CreateSolid("#CBD5E1"),
+            Foreground = ComponentRenderer.CreateSolid(rowTokens["TextSecondaryBrush"]),
             VerticalAlignment = VerticalAlignment.Center
         };
         var tb = new TextBox
@@ -2952,8 +2942,9 @@ public partial class PlcLadderView : UserControl
 
     private void HighlightActivePinBox()
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         foreach (var (k, tb) in _dynamicPinBoxes)
-            tb.BorderBrush = ComponentRenderer.CreateSolid(k == _activePickerPinKey ? "#38BDF8" : "#334155");
+            tb.BorderBrush = ComponentRenderer.CreateSolid(k == _activePickerPinKey ? tokens["AccentBlueBrush"] : tokens["ButtonBorderBrush"]);
 
         string dispPin = _activePickerPinKey == "__OPERAND__" ? "Address / DB" : _activePickerPinKey;
         TxtActivePinPickerHint.Text = LocalizationManager.Format("Str.Plc.AvPinPickerHint", dispPin);
@@ -2964,6 +2955,10 @@ public partial class PlcLadderView : UserControl
         QuickTagChipsHost.Children.Clear();
         QuickConstChipsHost.Children.Clear();
         if (_plc is null) return;
+
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        string chipBg = tokens["ButtonBgBrush"];
+        string chipBorder = tokens["ButtonBorderBrush"];
 
         // Ưu tiên đẩy các Tag phù hợp kiểu chân đang chọn (VD: Time/DInt cho PT/ET) lên đầu danh sách Tag Picker!
         bool preferTimeOrNumeric = _activePickerPinKey is PlcPinNames.Pt or PlcPinNames.Et or PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out;
@@ -2977,7 +2972,7 @@ public partial class PlcLadderView : UserControl
         {
             string addr = tag.Address;
             string disp = string.IsNullOrWhiteSpace(tag.Name) ? addr : $"\"{tag.Name}\" ({addr})";
-            AddChipButton(QuickTagChipsHost, disp, "#1E293B", "#93C5FD", () => ApplyQuickPickerValue(addr));
+            AddChipButton(QuickTagChipsHost, disp, chipBg, tokens["AccentBlueBrush"], chipBorder, () => ApplyQuickPickerValue(addr));
         }
         // R4 (BH-14): Gợi ý trường Global DB tập trung từ Core (EnumerateDbMemberSuggestions)
         string? pinTypeHint = _activePickerPinKey switch
@@ -2990,25 +2985,25 @@ public partial class PlcLadderView : UserControl
         foreach (var sug in PlcDataBlockEditorService.EnumerateDbMemberSuggestions(_plc.DraftProgram, pinTypeHint))
         {
             string operand = sug.SymbolicOperand;
-            AddChipButton(QuickTagChipsHost, $"{operand} ({sug.DataType})", "#134E4A", "#5EEAD4", () => ApplyQuickPickerValue(operand));
+            AddChipButton(QuickTagChipsHost, $"{operand} ({sug.DataType})", tokens["SubtleSurfaceBrush"], tokens["AccentPlcTealBrush"], tokens["AccentPlcTealBrush"], () => ApplyQuickPickerValue(operand));
         }
 
         // System & Clock Memory
         foreach (var sys in _plc.DraftProgram.GetSystemAndClockTags())
         {
             string sym = $"\"{sys.Name}\"";
-            AddChipButton(QuickTagChipsHost, $"{sys.Name} ({sys.Address})", "#1E293B", "#FBBF24", () => ApplyQuickPickerValue(sym));
+            AddChipButton(QuickTagChipsHost, $"{sys.Name} ({sys.Address})", chipBg, tokens["AccentWarningBrush"], chipBorder, () => ApplyQuickPickerValue(sym));
         }
 
         // Hằng số thông dụng (Time / Int / DInt / Bool)
         foreach (string c in new[] { "T#1s", "T#3s", "T#5s", "T#10s", "1000", "5", "1", "0" })
         {
             string captured = c;
-            AddChipButton(QuickConstChipsHost, captured, "#172554", "#60A5FA", () => ApplyQuickPickerValue(captured));
+            AddChipButton(QuickConstChipsHost, captured, tokens["BannerInfoBgBrush"], tokens["BannerInfoFgBrush"], tokens["AccentBlueBrush"], () => ApplyQuickPickerValue(captured));
         }
     }
 
-    private static void AddChipButton(StackPanel host, string text, string bgHex, string fgHex, Action onClick)
+    private static void AddChipButton(StackPanel host, string text, string bgHex, string fgHex, string borderHex, Action onClick)
     {
         var chip = new Button
         {
@@ -3025,7 +3020,7 @@ public partial class PlcLadderView : UserControl
             CornerRadius = new CornerRadius(6),
             VerticalContentAlignment = VerticalAlignment.Center,
             Background = ComponentRenderer.CreateSolid(bgHex),
-            BorderBrush = ComponentRenderer.CreateSolid("#334155"),
+            BorderBrush = ComponentRenderer.CreateSolid(borderHex),
             BorderThickness = new Thickness(1)
         };
         chip.Click += (_, _) => onClick();
@@ -3192,6 +3187,7 @@ public partial class PlcLadderView : UserControl
         _tagsTabDirty = false;
 
         var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool live = _onlineMonitoring && _plc.IsPowered;
 
         for (int i = 0; i < _plc.DraftProgram.Tags.Count; i++)
@@ -3206,13 +3202,13 @@ public partial class PlcLadderView : UserControl
                 ColumnSpacing = 8
             };
 
-            row.Children.Add(MakeCell(tag.Name, pal.IsLight ? "#111827" : "#F8FAFC", FontWeight.Bold, 0));
+            row.Children.Add(MakeCell(tag.Name, tokens["TextPrimaryBrush"], FontWeight.Bold, 0));
             row.Children.Add(MakeCell(tag.Address, pal.AddrTeal, FontWeight.SemiBold, 1, mono: true));
-            row.Children.Add(MakeCell(tag.DataType, pal.IsLight ? "#475569" : "#94A3B8", FontWeight.Normal, 2));
-            var liveCell = MakeCell(liveVal, live && liveVal.StartsWith("TRUE") ? "#22C55E" : (pal.IsLight ? "#D97706" : "#FACC15"), FontWeight.Bold, 3, mono: true);
+            row.Children.Add(MakeCell(tag.DataType, tokens["TextSecondaryBrush"], FontWeight.Normal, 2));
+            var liveCell = MakeCell(liveVal, live && liveVal.StartsWith("TRUE") ? tokens["AccentGreenBrush"] : tokens["AccentWarningBrush"], FontWeight.Bold, 3, mono: true);
             _tagLiveTextBlocks[i] = liveCell;
             row.Children.Add(liveCell);
-            row.Children.Add(MakeCell(tag.Comment, pal.IsLight ? "#64748B" : "#94A3B8", FontWeight.Normal, 4));
+            row.Children.Add(MakeCell(tag.Comment, tokens["TextMutedBrush"], FontWeight.Normal, 4));
 
             var delBtn = new Button
             {
@@ -3223,7 +3219,7 @@ public partial class PlcLadderView : UserControl
                 CornerRadius = new CornerRadius(7),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = ComponentRenderer.CreateSolid("#7F1D1D"),
+                Background = ComponentRenderer.CreateSolid(tokens["AccentDangerFillBrush"]),
                 Foreground = Brushes.White
             };
             delBtn.Click += (_, _) =>
@@ -3258,10 +3254,10 @@ public partial class PlcLadderView : UserControl
             return;
         }
 
-        var pal = GetPalette();
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         bool live = _onlineMonitoring && _plc.IsPowered;
-        var greenBrush = ComponentRenderer.CreateSolid("#22C55E");
-        var normalBrush = ComponentRenderer.CreateSolid(pal.IsLight ? "#D97706" : "#FACC15");
+        var greenBrush = ComponentRenderer.CreateSolid(tokens["AccentGreenBrush"]);
+        var normalBrush = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]);
 
         for (int i = 0; i < tags.Count; i++)
         {
@@ -3310,33 +3306,37 @@ public partial class PlcLadderView : UserControl
         }
     }
 
-    private static Border CreateIoChip(string label) => new()
+    private static Border CreateIoChip(string label)
     {
-        Width = 54,
-        Height = 32,
-        Margin = new Thickness(3),
-        CornerRadius = new CornerRadius(7),
-        Background = ComponentRenderer.CreateSolid("#1E293B"),
-        BorderBrush = ComponentRenderer.CreateSolid("#334155"),
-        BorderThickness = new Thickness(1),
-        Child = new TextBlock
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        return new Border
         {
-            Text = label,
-            FontSize = 11,
-            FontWeight = FontWeight.Bold,
-            FontFamily = AppFonts.JetBrainsMono,
-            Foreground = ComponentRenderer.CreateSolid("#94A3B8"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        }
-    };
+            Width = 54,
+            Height = 32,
+            Margin = new Thickness(3),
+            CornerRadius = new CornerRadius(7),
+            Background = ComponentRenderer.CreateSolid(tokens["ButtonBgBrush"]),
+            BorderBrush = ComponentRenderer.CreateSolid(tokens["ButtonBorderBrush"]),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                FontWeight = FontWeight.Bold,
+                FontFamily = AppFonts.JetBrainsMono,
+                Foreground = ComponentRenderer.CreateSolid(tokens["TextMutedBrush"]),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
 
-    private static void StyleIoChip(Border chip, bool active, string bgHex, string borderHex)
+    private static void StyleIoChip(Border chip, bool active, string bgHex, string borderHex, IReadOnlyDictionary<string, string> tokens)
     {
-        chip.Background = ComponentRenderer.CreateSolid(active ? bgHex : "#1E293B");
-        chip.BorderBrush = ComponentRenderer.CreateSolid(active ? borderHex : "#334155");
+        chip.Background = ComponentRenderer.CreateSolid(active ? bgHex : tokens["ButtonBgBrush"]);
+        chip.BorderBrush = ComponentRenderer.CreateSolid(active ? borderHex : tokens["ButtonBorderBrush"]);
         if (chip.Child is TextBlock tb)
-            tb.Foreground = ComponentRenderer.CreateSolid(active ? "#FFFFFF" : "#94A3B8");
+            tb.Foreground = ComponentRenderer.CreateSolid(active ? "#FFFFFF" : tokens["TextMutedBrush"]);
     }
 
     private void RefreshLocalizedTexts()

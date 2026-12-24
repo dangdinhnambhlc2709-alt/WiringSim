@@ -39,8 +39,8 @@ public partial class SchematicView : UserControl
         SizeChanged += OnViewSizeChanged;
 
         ApplySafeAreaInsets(SafeAreaService.Insets);
-        BuildIecPalette();
         RefreshLocalizedTexts();
+        RefreshTheme();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -54,6 +54,7 @@ public partial class SchematicView : UserControl
         SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         ApplySafeAreaInsets(SafeAreaService.Insets);
         RefreshLocalizedTexts();
+        RefreshTheme();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -130,11 +131,38 @@ public partial class SchematicView : UserControl
 
     private void OnRunNetlistCheckClick(object? sender, RoutedEventArgs e)
     {
+        RenderNetlistCheckResults();
+        NetlistDrawer.IsVisible = true;
+    }
+
+    private void RenderNetlistCheckResults()
+    {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         var result = WiringNetlistChecker.Check(_doc.Symbols, _doc.Wires, _componentsProvider(), _wiresProvider());
 
         TxtNetlistSummary.Text = TextSanitizer.Clean(result.SummaryText);
-        NetlistSummaryBanner.Background = ComponentRenderer.CreateSolid(
-            result.IsPassed ? "#14532D" : (result.Status == NetlistCheckStatus.EmptySchematic ? "#1E293B" : "#7F1D1D"));
+        if (result.IsPassed)
+        {
+            NetlistSummaryBanner.Background = ComponentRenderer.CreateSolid(tokens["AccentSuccessFillBrush"]);
+            NetlistSummaryBanner.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentGreenBrush"]);
+            TxtNetlistSummary.Foreground = ComponentRenderer.CreateSolid("#FFFFFF");
+        }
+        else if (result.Status == NetlistCheckStatus.EmptySchematic)
+        {
+            NetlistSummaryBanner.Background = ComponentRenderer.CreateSolid(tokens["BannerInfoBgBrush"]);
+            NetlistSummaryBanner.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+            TxtNetlistSummary.Foreground = ComponentRenderer.CreateSolid(tokens["BannerInfoFgBrush"]);
+        }
+        else
+        {
+            NetlistSummaryBanner.Background = ComponentRenderer.CreateSolid(tokens["BannerDangerBgBrush"]);
+            NetlistSummaryBanner.BorderBrush = ComponentRenderer.CreateSolid(tokens["DangerRedBrush"]);
+            TxtNetlistSummary.Foreground = ComponentRenderer.CreateSolid(tokens["BannerDangerFgBrush"]);
+        }
+
+        var textBrush = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
+        var cardBg = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        var cardBorder = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
 
         NetlistIssuesHost.Children.Clear();
         foreach (var issue in result.Issues)
@@ -142,9 +170,9 @@ public partial class SchematicView : UserControl
             var captured = issue;
             string badgeHex = issue.Kind switch
             {
-                NetlistIssueKind.MissingConnection => "#EF4444",
-                NetlistIssueKind.ExtraConnection => "#F59E0B",
-                _ => "#A855F7"
+                NetlistIssueKind.MissingConnection => tokens["AccentDangerFillBrush"],
+                NetlistIssueKind.ExtraConnection => tokens["AccentWarningFillBrush"],
+                _ => tokens["AccentPrimaryFillBrush"]
             };
 
             var stack = new StackPanel { Spacing = 4 };
@@ -160,7 +188,7 @@ public partial class SchematicView : UserControl
             {
                 Text = TextSanitizer.Clean(issue.Description),
                 FontSize = 11.5,
-                Foreground = ComponentRenderer.CreateSolid("#E2E8F0"),
+                Foreground = textBrush,
                 TextWrapping = TextWrapping.Wrap
             });
 
@@ -172,15 +200,13 @@ public partial class SchematicView : UserControl
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(10, 8),
                 CornerRadius = new CornerRadius(9),
-                Background = ComponentRenderer.CreateSolid("#151D2B"),
-                BorderBrush = ComponentRenderer.CreateSolid("#273449"),
+                Background = cardBg,
+                BorderBrush = cardBorder,
                 BorderThickness = new Thickness(1)
             };
             btn.Click += (_, _) => SchematicCanvas.SetHighlightedSymbol(captured.SchematicSymbolId);
             NetlistIssuesHost.Children.Add(btn);
         }
-
-        NetlistDrawer.IsVisible = true;
     }
 
     private void OnSymbolSelected(SchematicSymbol? sym)
@@ -282,7 +308,11 @@ public partial class SchematicView : UserControl
     private void BuildIecPalette()
     {
         IecPaletteHost.Children.Clear();
-        var accentBrush = ComponentRenderer.CreateSolid("#38BDF8");
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var accentBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+        var textPrimaryBrush = ComponentRenderer.CreateSolid(tokens["TextPrimaryBrush"]);
+        var cardBgBrush = ComponentRenderer.CreateSolid(tokens["CardBgBrush"]);
+        var cardBorderBrush = ComponentRenderer.CreateSolid(tokens["BorderSubtleBrush"]);
 
         (SchematicSymbolCategory Cat, string Title, string IconKey)[] groups =
         [
@@ -344,7 +374,7 @@ public partial class SchematicView : UserControl
                     Text = item.Title,
                     FontSize = 12,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = ComponentRenderer.CreateSolid("#F1F5F9"),
+                    Foreground = textPrimaryBrush,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 };
@@ -362,8 +392,8 @@ public partial class SchematicView : UserControl
                     VerticalContentAlignment = VerticalAlignment.Center,
                     Padding = new Thickness(10, 0),
                     CornerRadius = new CornerRadius(9),
-                    Background = ComponentRenderer.CreateSolid("#151D2B"),
-                    BorderBrush = ComponentRenderer.CreateSolid("#273449"),
+                    Background = cardBgBrush,
+                    BorderBrush = cardBorderBrush,
                     BorderThickness = new Thickness(1)
                 };
                 btn.Click += (_, _) =>
@@ -389,7 +419,23 @@ public partial class SchematicView : UserControl
         BtnToggleIecDrawer.IsEnabled = isDesign;
     }
 
-    private void RefreshTheme() => SchematicCanvas.InvalidateVisual();
+    private void RefreshTheme()
+    {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        Background = ComponentRenderer.CreateSolid(tokens["AppBgBrush"]);
+        IecDrawer.Background = ComponentRenderer.CreateSolid(tokens["MenuBgBrush"]);
+        IecDrawer.BorderBrush = ComponentRenderer.CreateSolid(tokens["MenuBorderBrush"]);
+        NetlistDrawer.Background = ComponentRenderer.CreateSolid(tokens["MenuBgBrush"]);
+        NetlistDrawer.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+        QuickLinkPanel.Background = ComponentRenderer.CreateSolid(tokens["SurfaceBgBrush"]);
+        QuickLinkPanel.BorderBrush = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+        TxtQuickLinkTitle.Foreground = ComponentRenderer.CreateSolid(tokens["AccentBlueBrush"]);
+
+        BuildIecPalette();
+        if (NetlistDrawer.IsVisible)
+            RenderNetlistCheckResults();
+        SchematicCanvas.InvalidateVisual();
+    }
 
     private void RefreshLocalizedTexts()
     {

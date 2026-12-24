@@ -6,6 +6,7 @@ using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using WiringSim.Avalonia.Helpers;
 using WiringSim.Avalonia.Services;
+using WiringSim.Core.Services;
 using WiringSim.Models;
 using WiringSim.Models.Components.Control;
 using WiringSim.Models.Enums;
@@ -276,8 +277,10 @@ public sealed class AvaloniaSchematicCanvas : Control
                     ? new Point(_hoveredPin.CanvasX, _hoveredPin.CanvasY)
                     : _pointerCanvasPt;
 
-                dc.DrawEllipse(SchematicRenderer.Glow("#AA38BDF8", "#0038BDF8"), null, pA, 15, 15);
-                dc.DrawEllipse(SchematicRenderer.Solid("#38BDF8"), SchematicRenderer.Pen("#FFFFFF", 1.6), pA, 5.5, 5.5);
+                string accentBlue = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+                string blueRaw = accentBlue.TrimStart('#');
+                dc.DrawEllipse(SchematicRenderer.Glow("#AA" + blueRaw, "#00" + blueRaw), null, pA, 15, 15);
+                dc.DrawEllipse(SchematicRenderer.Solid(accentBlue), SchematicRenderer.Pen(theme.CanvasBgHex, 1.6), pA, 5.5, 5.5);
 
                 if (Point.Distance(pA, pB) > 5.0)
                 {
@@ -301,15 +304,22 @@ public sealed class AvaloniaSchematicCanvas : Control
         double step = GridStep * ZoomScale;
         if (step < 8.0) return;
 
+        double majorStep = step * 5.0;
         double sx = PanOffset.X % step; if (sx < 0) sx += step;
         double sy = PanOffset.Y % step; if (sy < 0) sy += step;
         var minor = SchematicRenderer.Solid(theme.GridDotHex);
+        var major = SchematicRenderer.Solid(theme.MajorGridDotHex);
 
         for (double x = sx; x < viewRect.Width; x += step)
         {
+            bool isMajorX = Math.Abs((x - PanOffset.X) % majorStep) < 1.0 || Math.Abs(majorStep - Math.Abs((x - PanOffset.X) % majorStep)) < 1.0;
             for (double y = sy; y < viewRect.Height; y += step)
             {
-                dc.DrawRectangle(minor, null, new Rect(x - 0.8, y - 0.8, 1.6, 1.6));
+                bool isMajorY = Math.Abs((y - PanOffset.Y) % majorStep) < 1.0 || Math.Abs(majorStep - Math.Abs((y - PanOffset.Y) % majorStep)) < 1.0;
+                if (isMajorX && isMajorY)
+                    dc.DrawRectangle(major, null, new Rect(x - 1.3, y - 1.3, 2.6, 2.6));
+                else
+                    dc.DrawRectangle(minor, null, new Rect(x - 0.8, y - 0.8, 1.6, 1.6));
             }
         }
     }
