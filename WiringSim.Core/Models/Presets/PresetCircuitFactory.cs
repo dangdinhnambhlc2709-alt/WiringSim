@@ -111,7 +111,7 @@ public static class PresetCircuitFactory
         var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 540, Y = 360 };
         var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 540, Y = 520 };
         var lampRun = new PilotLightComponent(PilotLightColor.Green) { DisplayName = "H1 (RUN)", X = 740, Y = 520 };
-        var lampTrip = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H2 (TRIP)", X = 880, Y = 520 };
+        var lampTrip = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H2 (TRIP)", X = 920, Y = 520 };
 
         comps.AddRange([src, qf1, km1, rn1, motor, qf2, btnStop, btnStart, lampRun, lampTrip]);
 
@@ -162,19 +162,19 @@ public static class PresetCircuitFactory
         var src = new Ac3PhaseSourceComponent { DisplayName = "3P 380V", X = 120, Y = 40 };
         var qf1 = new Mcb3PhaseComponent { DisplayName = "QF1", X = 120, Y = 180, IsOn = true };
         var km = new ContactorComponent { DisplayName = "KM", X = 120, Y = 360 };
-        var kd = new ContactorComponent { DisplayName = "KD (Δ)", X = 420, Y = 360 };
-        var ky = new ContactorComponent { DisplayName = "KY (Y)", X = 720, Y = 360 };
+        var kd = new ContactorComponent { DisplayName = "KD (Δ)", X = 440, Y = 360 };
+        var ky = new ContactorComponent { DisplayName = "KY (Y)", X = 760, Y = 360 };
         var motor = new Motor3Phase6PinComponent { DisplayName = "M1", X = 120, Y = 580, RatedPowerKw = 5.5 };
 
-        var qf2 = new Mcb1PhaseComponent { DisplayName = "QF2", X = 1040, Y = 160, IsOn = true };
-        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 1040, Y = 320 };
-        var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 1040, Y = 480 };
-        var timer = new TimerOnDelayComponent { DisplayName = "KT", X = 1220, Y = 360 };
+        var qf2 = new Mcb1PhaseComponent { DisplayName = "QF2", X = 1080, Y = 160, IsOn = true };
+        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 1080, Y = 320 };
+        var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 1080, Y = 480 };
+        var timer = new TimerOnDelayComponent { DisplayName = "KT", X = 1260, Y = 360 };
         timer.SetOperatingMode(TimerOperatingMode.StarDelta);
         timer.SetDelaySeconds(5.0);
 
-        var lampStar = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H_Y", X = 1040, Y = 640 };
-        var lampDelta = new PilotLightComponent(PilotLightColor.Green) { DisplayName = "H_Δ", X = 1180, Y = 640 };
+        var lampStar = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H_Y", X = 1080, Y = 640 };
+        var lampDelta = new PilotLightComponent(PilotLightColor.Green) { DisplayName = "H_Δ", X = 1220, Y = 640 };
 
         comps.AddRange([src, qf1, km, kd, ky, motor, qf2, btnStop, btnStart, timer, lampStar, lampDelta]);
 
@@ -281,16 +281,16 @@ public static class PresetCircuitFactory
         dc24.SetVoltage(24.0);
 
         var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 280, Y = 40, ButtonColor = PilotLightColor.Green };
-        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 420, Y = 40, ButtonColor = PilotLightColor.Red };
+        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 440, Y = 40, ButtonColor = PilotLightColor.Red };
 
         var plc = new PlcControllerComponent { DisplayName = "PLC1", X = 180, Y = 220 };
         var prog = BuildSequentialLightsProgram();
         plc.CommitDownloadedProgram(prog);
 
         var h1 = new PilotLightComponent(PilotLightColor.Green) { DisplayName = "H1 (Q0.0)", X = 180, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
-        var h2 = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H2 (Q0.1)", X = 310, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
-        var h3 = new PilotLightComponent(PilotLightColor.Red) { DisplayName = "H3 (Q0.2)", X = 440, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
-        var h4 = new PilotLightComponent(PilotLightColor.Blue) { DisplayName = "H4 1Hz (Q0.3)", X = 570, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
+        var h2 = new PilotLightComponent(PilotLightColor.Yellow) { DisplayName = "H2 (Q0.1)", X = 360, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
+        var h3 = new PilotLightComponent(PilotLightColor.Red) { DisplayName = "H3 (Q0.2)", X = 540, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
+        var h4 = new PilotLightComponent(PilotLightColor.Blue) { DisplayName = "H4 1Hz (Q0.3)", X = 760, Y = 500, VoltageRating = CoilVoltageRating.DC_24V };
 
         comps.AddRange([dc24, btnStart, btnStop, plc, h1, h2, h3, h4]);
 
@@ -534,24 +534,24 @@ public static class PresetCircuitFactory
         var ol1 = new ThermalOverloadRelayComponent { DisplayName = "OL1", X = 40, Y = 520, CurrentRange = ThermalCurrentRange.Range_9_13A };
         var m1 = new Motor3Phase3PinComponent { DisplayName = "M1", X = 40, Y = 700, RatedPowerKw = 2.2 };
 
-        var km2 = new ContactorComponent { DisplayName = "KM2", X = 260, Y = 340, CoilRating = CoilVoltageRating.DC_24V };
-        var ol2 = new ThermalOverloadRelayComponent { DisplayName = "OL2", X = 260, Y = 520, CurrentRange = ThermalCurrentRange.Range_9_13A };
-        var m2 = new Motor3Phase3PinComponent { DisplayName = "M2", X = 260, Y = 700, RatedPowerKw = 2.2 };
+        var km2 = new ContactorComponent { DisplayName = "KM2", X = 340, Y = 340, CoilRating = CoilVoltageRating.DC_24V };
+        var ol2 = new ThermalOverloadRelayComponent { DisplayName = "OL2", X = 340, Y = 520, CurrentRange = ThermalCurrentRange.Range_9_13A };
+        var m2 = new Motor3Phase3PinComponent { DisplayName = "M2", X = 340, Y = 700, RatedPowerKw = 2.2 };
 
-        var km3 = new ContactorComponent { DisplayName = "KM3", X = 480, Y = 340, CoilRating = CoilVoltageRating.DC_24V };
-        var ol3 = new ThermalOverloadRelayComponent { DisplayName = "OL3", X = 480, Y = 520, CurrentRange = ThermalCurrentRange.Range_9_13A };
-        var m3 = new Motor3Phase3PinComponent { DisplayName = "M3", X = 480, Y = 700, RatedPowerKw = 2.2 };
+        var km3 = new ContactorComponent { DisplayName = "KM3", X = 640, Y = 340, CoilRating = CoilVoltageRating.DC_24V };
+        var ol3 = new ThermalOverloadRelayComponent { DisplayName = "OL3", X = 640, Y = 520, CurrentRange = ThermalCurrentRange.Range_9_13A };
+        var m3 = new Motor3Phase3PinComponent { DisplayName = "M3", X = 640, Y = 700, RatedPowerKw = 2.2 };
 
         // 2. Mạch điều khiển 24VDC & PLC
-        var dc24 = new DcSourceComponent { DisplayName = "DC 24V", X = 740, Y = 40 };
+        var dc24 = new DcSourceComponent { DisplayName = "DC 24V", X = 960, Y = 40 };
         dc24.SetVoltage(24.0);
-        var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 920, Y = 40, ButtonColor = PilotLightColor.Green };
-        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 1040, Y = 40, ButtonColor = PilotLightColor.Red };
+        var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 1140, Y = 40, ButtonColor = PilotLightColor.Green };
+        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 1300, Y = 40, ButtonColor = PilotLightColor.Red };
 
-        var plc = new PlcControllerComponent { DisplayName = "PLC1", X = 760, Y = 220 };
+        var plc = new PlcControllerComponent { DisplayName = "PLC1", X = 960, Y = 220 };
         plc.CommitDownloadedProgram(BuildThreeMotorsSequentialProgram());
 
-        var lampFault = new PilotLightComponent(PilotLightColor.Red) { DisplayName = "H_FAULT (OL)", X = 1140, Y = 520, VoltageRating = CoilVoltageRating.DC_24V };
+        var lampFault = new PilotLightComponent(PilotLightColor.Red) { DisplayName = "H_FAULT (OL)", X = 1300, Y = 520, VoltageRating = CoilVoltageRating.DC_24V };
 
         comps.AddRange([ac3, qf1, km1, ol1, m1, km2, ol2, m2, km3, ol3, m3, dc24, btnStart, btnStop, plc, lampFault]);
 
@@ -888,7 +888,7 @@ public static class PresetCircuitFactory
         dc24.SetVoltage(24.0);
 
         var btnStart = new PushButtonComponent(isNormallyClosed: false) { DisplayName = "START", X = 280, Y = 40, ButtonColor = PilotLightColor.Green };
-        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 420, Y = 40, ButtonColor = PilotLightColor.Red };
+        var btnStop = new PushButtonComponent(isNormallyClosed: true) { DisplayName = "STOP", X = 440, Y = 40, ButtonColor = PilotLightColor.Red };
 
         var plc = new PlcControllerComponent { DisplayName = "PLC1", X = 180, Y = 220 };
         plc.CommitDownloadedProgram(BuildTrafficLightProgram());
