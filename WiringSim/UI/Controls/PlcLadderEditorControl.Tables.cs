@@ -276,8 +276,8 @@ public partial class PlcLadderEditorControl
     // 10. BẢNG KÝ HIỆU BIẾN PLC TAGS (12 KIỂU DỮ LIỆU + SYSTEM/CLOCK PREVIEW)
     // =========================================================================
 
-    private static readonly SolidColorBrush TagLiveTrueBrush = CreateBrush("#22C55E");
-    private static readonly SolidColorBrush TagLiveMutedBrush = CreateBrush("#94A3B8");
+    private static readonly SolidColorBrush TagLiveTrueBrush = CreateBrush("#157A4B");
+    private static readonly SolidColorBrush TagLiveMutedBrush = CreateBrush("#4E4942");
     private readonly List<TextBlock> _tagLiveTextBlocks = new();
     private readonly List<(PlcTagEntry Tag, TextBlock Tb)> _sysTagLiveEntries = new();
 
@@ -312,9 +312,9 @@ public partial class PlcLadderEditorControl
                 Text = LocalizationManager.Get("Str.Plc.SysClkTagSection"),
                 FontSize = 10.6,
                 FontWeight = FontWeights.Bold,
-                Foreground = CreateBrush("#D97706"),
                 Margin = new Thickness(4, 12, 0, 4)
             };
+            secHdr.SetResourceReference(TextBlock.ForegroundProperty, "AccentWarningBrush");
             TagRowsStack.Children.Add(secHdr);
 
             for (int i = 0; i < sysTags.Count; i++)
@@ -334,6 +334,9 @@ public partial class PlcLadderEditorControl
         if (_plc is null || TagRowsStack.Children.Count == 0) return;
         bool canMonitor = _isSimulating && _plc.IsPowered;
         var tags = _plc.DraftProgram.Tags;
+        var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var liveTrueBrush = ThemeManager.IsEffectiveDark ? CreateBrush(tokens["AccentGreenBrush"]) : TagLiveTrueBrush;
+        var liveMutedBrush = ThemeManager.IsEffectiveDark ? CreateBrush(tokens["TextSecondaryBrush"]) : TagLiveMutedBrush;
 
         int userCount = Math.Min(tags.Count, _tagLiveTextBlocks.Count);
         for (int i = 0; i < userCount; i++)
@@ -344,7 +347,7 @@ public partial class PlcLadderEditorControl
                 : "—";
             if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
                 tb.Text = liveVal;
-            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? TagLiveTrueBrush : TagLiveMutedBrush;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? liveTrueBrush : liveMutedBrush;
         }
 
         for (int i = 0; i < _sysTagLiveEntries.Count; i++)
@@ -355,7 +358,7 @@ public partial class PlcLadderEditorControl
                 : "—";
             if (!string.Equals(tb.Text, liveVal, StringComparison.Ordinal))
                 tb.Text = liveVal;
-            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? TagLiveTrueBrush : TagLiveMutedBrush;
+            tb.Foreground = liveVal.StartsWith("TRUE", StringComparison.Ordinal) ? liveTrueBrush : liveMutedBrush;
         }
     }
 
@@ -379,11 +382,11 @@ public partial class PlcLadderEditorControl
             Width = 22,
             Height = 16,
             CornerRadius = new CornerRadius(3),
-            Background = CreateBrush(isClock ? "#D97706" : "#0891B2"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = isClock ? "CLK" : "SYS", FontFamily = new FontFamily("Consolas"), FontSize = 7.6, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
+        badge.SetResourceReference(Border.BackgroundProperty, isClock ? "AccentWarningFillBrush" : "AccentPlcFillBrush");
         Grid.SetColumn(badge, 1);
         g.Children.Add(badge);
 
@@ -397,11 +400,13 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(typeTb, 3);
         g.Children.Add(typeTb);
 
-        var addrTb = new TextBlock { Text = tag.Address, FontFamily = new FontFamily("Consolas"), FontSize = 10.8, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#2DD4BF"), VerticalAlignment = VerticalAlignment.Center };
+        var addrTb = new TextBlock { Text = tag.Address, FontFamily = new FontFamily("Consolas"), FontSize = 10.8, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        addrTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentPlcTealBrush");
         Grid.SetColumn(addrTb, 4);
         g.Children.Add(addrTb);
 
-        liveTb = new TextBlock { Text = liveVal, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, Foreground = CreateBrush(liveVal.StartsWith("TRUE") ? "#22C55E" : "#94A3B8"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+        liveTb = new TextBlock { Text = liveVal, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+        liveTb.SetResourceReference(TextBlock.ForegroundProperty, liveVal.StartsWith("TRUE") ? "AccentGreenBrush" : "TextSecondaryBrush");
         Grid.SetColumn(liveTb, 9);
         g.Children.Add(liveTb);
 
@@ -488,11 +493,11 @@ public partial class PlcLadderEditorControl
             Width = 18,
             Height = 16,
             CornerRadius = new CornerRadius(3),
-            Background = CreateBrush(isDb ? "#0F766E" : "#2563EB"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = isDb ? "DB" : "T", FontFamily = new FontFamily("Consolas"), FontSize = 8.4, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
+        iconBadge.SetResourceReference(Border.BackgroundProperty, isDb ? "AccentPlcFillBrush" : "AccentPrimaryFillBrush");
         Grid.SetColumn(iconBadge, 1);
         g.Children.Add(iconBadge);
 
@@ -581,11 +586,11 @@ public partial class PlcLadderEditorControl
             FontFamily = new FontFamily("Consolas"),
             FontSize = 10.6,
             FontWeight = FontWeights.SemiBold,
-            Foreground = CreateBrush(liveVal.StartsWith("TRUE") ? "#22C55E" : "#94A3B8"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 4, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        tbLive.SetResourceReference(TextBlock.ForegroundProperty, liveVal.StartsWith("TRUE") ? "AccentGreenBrush" : "TextSecondaryBrush");
         Grid.SetColumn(tbLive, 9);
         g.Children.Add(tbLive);
 
@@ -612,7 +617,8 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(numTb, 0);
         g.Children.Add(numTb);
 
-        var plusTb = new TextBlock { Text = "+", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#22C55E"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var plusTb = new TextBlock { Text = "+", FontSize = 12, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        plusTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentGreenBrush");
         Grid.SetColumn(plusTb, 1);
         g.Children.Add(plusTb);
 
@@ -841,7 +847,8 @@ public partial class PlcLadderEditorControl
         g.Children.Add(exprDock);
 
         // Col 3: Resolved Address
-        var addrTb = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#2DD4BF"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var addrTb = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 10.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        addrTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentPlcTealBrush");
         Grid.SetColumn(addrTb, 3);
         g.Children.Add(addrTb);
         _watchAddrTextBlocks[entry.Id] = addrTb;
@@ -875,7 +882,8 @@ public partial class PlcLadderEditorControl
         g.Children.Add(cbFmt);
 
         // Col 6: Monitor Live Value
-        var liveTb = new TextBlock { Text = "—", FontFamily = new FontFamily("Consolas"), FontSize = 11, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#94A3B8"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        var liveTb = new TextBlock { Text = "—", FontFamily = new FontFamily("Consolas"), FontSize = 11, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        liveTb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         Grid.SetColumn(liveTb, 6);
         g.Children.Add(liveTb);
         _watchLiveTextBlocks[entry.Id] = liveTb;
@@ -890,10 +898,10 @@ public partial class PlcLadderEditorControl
         {
             Content = LocalizationManager.Get("Str.Plc.WatchModifyNow"),
             Padding = new Thickness(6, 2, 6, 2),
-            FontSize = 10.2,
-            BorderBrush = CreateBrush("#10B981")
+            FontSize = 10.2
         };
         btnMod.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
+        btnMod.SetResourceReference(Control.BorderBrushProperty, "AccentGreenBrush");
         btnMod.Click += (_, _) => ApplyWatchModify(entry);
         Grid.SetColumn(btnMod, 8);
         g.Children.Add(btnMod);
@@ -922,7 +930,10 @@ public partial class PlcLadderEditorControl
                 if (_watchLiveTextBlocks.TryGetValue(entry.Id, out var liveTb))
                 {
                     liveTb.Text = valText;
-                    liveTb.Foreground = CreateBrush(!ok ? "#EF4444" : (valText.StartsWith("TRUE") ? "#22C55E" : "#38BDF8"));
+                    var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+                    liveTb.Foreground = CreateBrush(!ok
+                        ? tokens["DangerRedBrush"]
+                        : (valText.StartsWith("TRUE") ? tokens["AccentGreenBrush"] : tokens["AccentBlueBrush"]));
                 }
             }
             else
@@ -931,7 +942,8 @@ public partial class PlcLadderEditorControl
                 if (_watchLiveTextBlocks.TryGetValue(entry.Id, out var liveTb))
                 {
                     liveTb.Text = "—";
-                    liveTb.Foreground = CreateBrush("#94A3B8");
+                    var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+                    liveTb.Foreground = CreateBrush(tokens["TextSecondaryBrush"]);
                 }
             }
         }
@@ -1292,12 +1304,12 @@ public partial class PlcLadderEditorControl
         if (res.Success)
         {
             TxtCompileSummary.Text = LocalizationManager.Format("Str.Plc.CompileOk", res.WarningCount);
-            TxtCompileSummary.Foreground = CreateBrush("#22C55E");
+            TxtCompileSummary.SetResourceReference(TextBlock.ForegroundProperty, "AccentGreenBrush");
         }
         else
         {
             TxtCompileSummary.Text = LocalizationManager.Format("Str.Plc.CompileFail", res.ErrorCount, res.WarningCount);
-            TxtCompileSummary.Foreground = CreateBrush("#EF4444");
+            TxtCompileSummary.SetResourceReference(TextBlock.ForegroundProperty, "DangerRedBrush");
         }
 
         if (res.Diagnostics.Count > 0)
@@ -1312,11 +1324,11 @@ public partial class PlcLadderEditorControl
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
-                    Foreground = CreateBrush(diag.IsError ? "#FCA5A5" : "#FDE047"),
                     FontSize = 10.8,
                     Padding = new Thickness(2, 1.5, 2, 1.5),
                     Cursor = Cursors.Hand
                 };
+                dBtn.SetResourceReference(Control.ForegroundProperty, diag.IsError ? "DangerRedBrush" : "AccentWarningBrush");
                 dBtn.Click += (_, _) => JumpToDiagnostic(diag);
                 DiagnosticsStack.Children.Add(dBtn);
             }
@@ -1469,7 +1481,7 @@ public partial class PlcLadderEditorControl
         if (!res.Success)
         {
             TxtCompileSummary.Text = LocalizationManager.Get("Str.Plc.DownloadBlocked");
-            TxtCompileSummary.Foreground = CreateBrush("#EF4444");
+            TxtCompileSummary.SetResourceReference(TextBlock.ForegroundProperty, "DangerRedBrush");
             StatusMessageChanged?.Invoke(TxtCompileSummary.Text);
             return;
         }
@@ -1483,7 +1495,7 @@ public partial class PlcLadderEditorControl
         DownloadProgressBar.Value = 0;
 
         TxtCompileSummary.Text = LocalizationManager.Format("Str.Plc.Downloading", targetPlc.DisplayName);
-        TxtCompileSummary.Foreground = CreateBrush("#F59E0B");
+        TxtCompileSummary.SetResourceReference(TextBlock.ForegroundProperty, "AccentWarningBrush");
         UpdateCpuStateBadges();
 
         const int steps = 30;
@@ -1505,7 +1517,7 @@ public partial class PlcLadderEditorControl
         BtnCompile.IsEnabled = true;
 
         TxtCompileSummary.Text = LocalizationManager.Format("Str.Plc.DownloadDone", targetPlc.DisplayName);
-        TxtCompileSummary.Foreground = CreateBrush("#22C55E");
+        TxtCompileSummary.SetResourceReference(TextBlock.ForegroundProperty, "AccentGreenBrush");
         StatusMessageChanged?.Invoke(TxtCompileSummary.Text);
 
         NotifyProgramChanged(markPendingDownload: false);

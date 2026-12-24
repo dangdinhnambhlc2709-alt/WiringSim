@@ -45,7 +45,7 @@ public static class ContextMenuBuilder
                 else
                     comp.RepairBurnout();
                 onChangedMessage(LocalizationManager.Format("Str.Status.UpdatedProp", comp.DisplayName, "OK"));
-            }, "#22C55E"));
+            }, "AccentGreenBrush"));
             menu.Items.Add(new Separator());
         }
 
@@ -97,7 +97,7 @@ public static class ContextMenuBuilder
                 menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.VfdOpenKeypad"), () =>
                 {
                     onOpenVfdKeypad?.Invoke(vfd);
-                }, "#38BDF8"));
+                }, "AccentBlueBrush"));
                 break;
             case PlcControllerComponent plc:
                 BuildPlcItems(menu, plc, onChangedMessage, onOpenPlcLadder);
@@ -198,7 +198,7 @@ public static class ContextMenuBuilder
             }
         }));
 
-        var deleteItem = CreateActionItem(LocalizationManager.Get("Str.Menu.DeleteComp"), onDeleteRequested, "#EF4444");
+        var deleteItem = CreateActionItem(LocalizationManager.Get("Str.Menu.DeleteComp"), onDeleteRequested, "DangerRedBrush");
         deleteItem.IsEnabled = isDesign;
         menu.Items.Add(deleteItem);
 
@@ -228,7 +228,7 @@ public static class ContextMenuBuilder
 
         if (onStartBranchHere is not null)
         {
-            var branchItem = CreateActionItem(LocalizationManager.Get("Str.Menu.WireBranchHere"), onStartBranchHere, "#38BDF8");
+            var branchItem = CreateActionItem(LocalizationManager.Get("Str.Menu.WireBranchHere"), onStartBranchHere, "AccentBlueBrush");
             branchItem.IsEnabled = isDesign;
             menu.Items.Add(branchItem);
         }
@@ -281,7 +281,7 @@ public static class ContextMenuBuilder
 
         menu.Items.Add(new Separator());
 
-        var delWire = CreateActionItem(LocalizationManager.Get("Str.Menu.WireDelete"), onDeleteWire, "#EF4444");
+        var delWire = CreateActionItem(LocalizationManager.Get("Str.Menu.WireDelete"), onDeleteWire, "DangerRedBrush");
         delWire.IsEnabled = isDesign;
         menu.Items.Add(delWire);
 
@@ -547,7 +547,7 @@ public static class ContextMenuBuilder
             {
                 fuse.ResetFuse();
                 notify(LocalizationManager.Format("Str.Status.UpdatedProp", fuse.DisplayName, "RESET OK"));
-            }, "#22C55E"));
+            }, "AccentGreenBrush"));
             menu.Items.Add(new Separator());
         }
 
@@ -874,13 +874,13 @@ public static class ContextMenuBuilder
         {
             rn.TestTrip();
             notify(LocalizationManager.Format("Str.Status.UpdatedProp", rn.DisplayName, "TEST TRIP"));
-        }, "#F97316"));
+        }, "AccentWarningBrush"));
 
         menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.DoReset"), () =>
         {
             rn.ManualResetAction();
             notify(LocalizationManager.Format("Str.Status.UpdatedProp", rn.DisplayName, "RESET"));
-        }, "#38BDF8"));
+        }, "AccentBlueBrush"));
     }
 
     private static void BuildTimerItems(ContextMenu menu, TimerOnDelayComponent timer, bool isDesign, Window? ownerWindow, Action<string> notify)
@@ -1142,11 +1142,11 @@ public static class ContextMenuBuilder
         menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.PlcOpenLadder"), () =>
         {
             onOpenPlcLadder?.Invoke(plc, false);
-        }, "#38BDF8"));
+        }, "AccentBlueBrush"));
         menu.Items.Add(CreateActionItem(LocalizationManager.Get("Str.Menu.PlcTagTable"), () =>
         {
             onOpenPlcLadder?.Invoke(plc, true);
-        }, "#2DD4BF"));
+        }, "AccentPlcTealBrush"));
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateCheckOption(LocalizationManager.Get("Str.Menu.PlcRun"), plc.CpuState == PlcCpuState.Run, () =>
         {
@@ -1431,12 +1431,12 @@ public static class ContextMenuBuilder
         return item;
     }
 
-    private static MenuItem CreateActionItem(string text, Action onClick, string? accentHex = null)
+    private static MenuItem CreateActionItem(string text, Action onClick, string? accentResourceKey = null)
     {
         var item = new MenuItem { Header = text };
-        if (!string.IsNullOrWhiteSpace(accentHex))
+        if (!string.IsNullOrWhiteSpace(accentResourceKey))
         {
-            item.Foreground = (Brush)new BrushConverter().ConvertFromString(accentHex)!;
+            item.SetResourceReference(Control.ForegroundProperty, accentResourceKey);
         }
         item.Click += (_, _) => onClick();
         return item;

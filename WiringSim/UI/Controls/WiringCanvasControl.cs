@@ -10,6 +10,7 @@ using WiringSim.Models.Enums;
 using WiringSim.Simulation;
 using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
+using ThemeTokenCatalog = WiringSim.Core.Services.ThemeTokenCatalog;
 
 namespace WiringSim.UI.Controls;
 
@@ -2364,8 +2365,8 @@ public sealed class WiringCanvasControl : FrameworkElement
                     dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(glowHex, "#00000000"), null, jDot.Position, 11, 11);
 
                 double r = Math.Clamp(3.6 + refWire.StrokeWidth * 0.55, 4.4, 6.2);
-                string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
-                Pen ring = ComponentRenderer.CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.1);
+                string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : theme.NameTagTextHex);
+                Pen ring = ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.1);
                 dc.DrawEllipse(ComponentRenderer.CreateSolid(fillHex), ring, jDot.Position, r, r);
             }
         }
@@ -2383,8 +2384,9 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (CurrentMode == AppMode.Design && _hoveredBranchSnapPoint.HasValue)
         {
             Point sp = _hoveredBranchSnapPoint.Value;
-            dc.DrawEllipse(ComponentRenderer.CreateRadialGlow("#AA22D3EE", "#0022D3EE"), null, sp, 14, 14);
-            dc.DrawEllipse(ComponentRenderer.CreateSolid("#22D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.8), sp, 5.5, 5.5);
+            string cyanHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentCyanBrush"];
+            dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(WithAlpha(cyanHex, "AA"), WithAlpha(cyanHex, "00")), null, sp, 14, 14);
+            dc.DrawEllipse(ComponentRenderer.CreateSolid(cyanHex), ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.8), sp, 5.5, 5.5);
         }
 
         // _hitZones chỉ lưu thiết bị trong viewport +100px đệm (DEV-12, [VERIFY-20](a))
@@ -2435,7 +2437,8 @@ public sealed class WiringCanvasControl : FrameworkElement
             {
                 Rect vb = cpComp.GetVisualBounds().ToWpf();
                 Rect ring = new(vb.X - 6, vb.Y - 6, vb.Width + 12, vb.Height + 12);
-                dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#2238BDF8"), ComponentRenderer.CreatePen("#38BDF8", 2.4), ring, 10, 10);
+                string blueHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+                dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(WithAlpha(blueHex, "22")), ComponentRenderer.CreatePen(blueHex, 2.4), ring, 10, 10);
             }
         }
 
@@ -2465,6 +2468,10 @@ public sealed class WiringCanvasControl : FrameworkElement
         var tA = FindTerm(issue.FromComponentId, issue.FromTerminalId);
         var tB = FindTerm(issue.ToComponentId, issue.ToTerminalId);
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.CanvasColors.IsDark);
+        string warnHex = tokens["AccentWarningBrush"];
+        string dangerHex = tokens["DangerRedBrush"];
+
         if (issue.Kind == NetlistIssueKind.ExtraConnection && !string.IsNullOrWhiteSpace(issue.WiringWireId))
         {
             int badIdx = _wires.FindIndex(w => string.Equals(w.Id, issue.WiringWireId, StringComparison.OrdinalIgnoreCase));
@@ -2472,7 +2479,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             {
                 var badWire = _wires[badIdx];
                 var geom = GetOrBuildWireGeometry(badWire, badIdx, ThemeManager.CanvasColors.IsDark, out _);
-                dc.DrawGeometry(null, ComponentRenderer.CreatePen("#CCF59E0B", badWire.StrokeWidth + 6.0), geom);
+                dc.DrawGeometry(null, ComponentRenderer.CreatePen(WithAlpha(warnHex, "CC"), badWire.StrokeWidth + 6.0), geom);
             }
         }
 
@@ -2481,12 +2488,12 @@ public sealed class WiringCanvasControl : FrameworkElement
             dc.DrawLine(MissingConnDashPen, new Point(tA.CanvasX, tA.CanvasY), new Point(tB.CanvasX, tB.CanvasY));
         }
 
-        string ringHex = issue.Kind == NetlistIssueKind.ExtraConnection ? "#F59E0B" : "#EF4444";
+        string ringHex = issue.Kind == NetlistIssueKind.ExtraConnection ? warnHex : dangerHex;
         foreach (var t in new[] { tA, tB })
         {
             if (t is null) continue;
             Point pt = new(t.CanvasX, t.CanvasY);
-            dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(issue.Kind == NetlistIssueKind.ExtraConnection ? "#AAF59E0B" : "#AAEF4444", "#00000000"), null, pt, 16, 16);
+            dc.DrawEllipse(ComponentRenderer.CreateRadialGlow(WithAlpha(ringHex, "AA"), "#00000000"), null, pt, 16, 16);
             dc.DrawEllipse(null, ComponentRenderer.CreatePen(ringHex, 2.4), pt, 9.0, 9.0);
         }
     }
@@ -2538,24 +2545,29 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         if (CurrentMode == AppMode.Design && isSelected)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#7738BDF8", sw + 5.8), geom);
+            string selHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(WithAlpha(selHex, "77"), sw + 5.8), geom);
             dc.DrawGeometry(null, ComponentRenderer.CreatePen(brightHex, sw + 0.8), geom);
             return;
         }
 
         if (CurrentMode == AppMode.Design && isHovered)
         {
-            dc.DrawGeometry(null, ComponentRenderer.CreatePen("#447DD3FC", sw + 4.4), geom);
+            string hovHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentCyanBrush"];
+            dc.DrawGeometry(null, ComponentRenderer.CreatePen(WithAlpha(hovHex, "44"), sw + 4.4), geom);
         }
         dc.DrawGeometry(null, ComponentRenderer.CreatePen(baseHex, isHovered ? sw + 0.6 : sw), geom);
     }
 
     private void DrawWireControlHandles(DrawingContext dc, WireModel wire, double dpiScale)
     {
-        Brush plusBg = ComponentRenderer.CreateSolid("#0284C7");
-        Pen plusRing = ComponentRenderer.CreatePen("#FFFFFF", 1.3);
-        Brush vertexBg = ComponentRenderer.CreateSolid("#FACC15");
-        Pen vertexRing = ComponentRenderer.CreatePen("#0F172A", 1.6);
+        var theme = ThemeManager.CanvasColors;
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
+        Brush plusBg = ComponentRenderer.CreateSolid(tokens["AccentPrimaryFillBrush"]);
+        Pen plusRing = ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.3);
+        Brush vertexBg = ComponentRenderer.CreateSolid(tokens["AccentWarningBrush"]);
+        Pen vertexRing = ComponentRenderer.CreatePen(theme.NameTagTextHex, 1.6);
+        Brush vertexHalo = ComponentRenderer.CreateSolid(theme.CanvasBgHex);
 
         if (RoutingStyle == WireRoutingStyle.Curved)
         {
@@ -2570,7 +2582,7 @@ public sealed class WiringCanvasControl : FrameworkElement
             foreach (var wp in wire.Waypoints)
             {
                 Point wpPt = wp.ToWpf();
-                dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, wpPt, 6.8, 6.8);
+                dc.DrawEllipse(vertexHalo, null, wpPt, 6.8, 6.8);
                 dc.DrawEllipse(vertexBg, vertexRing, wpPt, 5.2, 5.2);
             }
             return;
@@ -2590,7 +2602,7 @@ public sealed class WiringCanvasControl : FrameworkElement
         for (int i = 1; i < pts.Count - 1; i++)
         {
             Point pt = pts[i].ToWpf();
-            dc.DrawEllipse(ComponentRenderer.CreateSolid("#F8FAFC"), null, pt, 6.8, 6.8);
+            dc.DrawEllipse(vertexHalo, null, pt, 6.8, 6.8);
             dc.DrawEllipse(vertexBg, vertexRing, pt, 5.2, 5.2);
         }
     }
@@ -2648,13 +2660,15 @@ public sealed class WiringCanvasControl : FrameworkElement
         Pen dashPen = GetCachedDraftDashPen(brightHex, ActiveWireStrokeWidth);
         dc.DrawGeometry(null, dashPen, geom);
 
+        var theme = ThemeManager.CanvasColors;
+        string cyanHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentCyanBrush"];
         foreach (var wp in _draftWaypoints)
         {
-            dc.DrawEllipse(ComponentRenderer.CreateSolid("#22D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.3), wp, 4.5, 4.5);
+            dc.DrawEllipse(ComponentRenderer.CreateSolid(cyanHex), ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.3), wp, 4.5, 4.5);
         }
         if (autoCorner.HasValue)
         {
-            dc.DrawEllipse(ComponentRenderer.CreateSolid("#8822D3EE"), ComponentRenderer.CreatePen("#FFFFFF", 1.0), autoCorner.Value, 3.6, 3.6);
+            dc.DrawEllipse(ComponentRenderer.CreateSolid(WithAlpha(cyanHex, "88")), ComponentRenderer.CreatePen(theme.CanvasBgHex, 1.0), autoCorner.Value, 3.6, 3.6);
         }
     }
 
@@ -2673,8 +2687,9 @@ public sealed class WiringCanvasControl : FrameworkElement
 
         var tagFt = ComponentRenderer.FormatText(LocalizationManager.Get("Str.Vis.ShortPoint"), 10.5,
             ShortCircuitTagTypeface, Brushes.White, dpiScale);
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         Rect callout = new(p.X - tagFt.Width / 2 - 8, p.Y - 42, tagFt.Width + 16, 22);
-        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid("#EE991B1B"), ComponentRenderer.CreatePen("#FCA5A5", 1.5), callout, 5, 5);
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(tokens["AccentDangerFillBrush"]), ComponentRenderer.CreatePen(tokens["DangerRedBrush"], 1.5), callout, 5, 5);
         dc.DrawText(tagFt, new Point(callout.X + 8, callout.Y + 3));
     }
 
@@ -2695,7 +2710,8 @@ public sealed class WiringCanvasControl : FrameworkElement
         if (y < 8) y = screenPos.Y + 16;
 
         Rect rect = new(x, y, boxW, boxH);
-        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(theme.TooltipBgHex), ComponentRenderer.CreatePen("#38BDF8", 1.3), rect, 6, 6);
+        string borderHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+        dc.DrawRoundedRectangle(ComponentRenderer.CreateSolid(theme.TooltipBgHex), ComponentRenderer.CreatePen(borderHex, 1.3), rect, 6, 6);
         dc.DrawText(ft, new Point(rect.X + padX, rect.Y + padY));
     }
 
@@ -3017,12 +3033,20 @@ public sealed class WiringCanvasControl : FrameworkElement
         return null;
     }
 
+    private static string WithAlpha(string hex, string alphaHex)
+    {
+        string clean = hex.TrimStart('#');
+        if (clean.Length == 6) return $"#{alphaHex}{clean}";
+        if (clean.Length == 8) return $"#{alphaHex}{clean[2..]}";
+        return hex;
+    }
+
     public static (string BaseHex, string BrightHex, string GlowHex) GetWirePaletteColors(WireColorPreset preset, bool isDark) => preset switch
     {
         WireColorPreset.Red_L1_DCPlus => ("#DC2626", "#FF4D4D", "#66EF4444"),
         WireColorPreset.Yellow_L2 => (isDark ? "#CA8A04" : "#B45309", "#FACC15", "#66FACC15"),
         WireColorPreset.Blue_L3 => ("#2563EB", "#60A5FA", "#663B82F6"),
-        WireColorPreset.Black_N_DCMinus => (isDark ? "#525B6C" : "#1E293B", isDark ? "#94A3B8" : "#334155", "#5564748B"),
+        WireColorPreset.Black_N_DCMinus => (isDark ? "#6B655D" : "#24201C", isDark ? "#A8A095" : "#443F3A", "#557A7167"),
         WireColorPreset.Green_PE => ("#16A34A", "#4ADE80", "#6622C55E"),
         _ => ("#DC2626", "#FF4D4D", "#66EF4444")
     };

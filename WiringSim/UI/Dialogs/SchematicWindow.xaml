@@ -66,7 +66,7 @@
                     </StackPanel>
 
                     <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="12,0,8,0">
-                        <Border DockPanel.Dock="Left" Background="#0284C7" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Border DockPanel.Dock="Left" Background="{DynamicResource AccentPrimaryFillBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
                             <TextBlock Text="IEC 60617" FontSize="10" FontWeight="Bold" Foreground="White" />
                         </Border>
                         <TextBlock x:Name="TxtWindowHeader"
@@ -89,7 +89,7 @@
                 <DockPanel LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <Border x:Name="ModeBadge"
-                                Background="{DynamicResource AccentBlueBrush}"
+                                Background="{DynamicResource AccentPrimaryFillBrush}"
                                 CornerRadius="5"
                                 Padding="8,3"
                                 Margin="0,0,8,0"
@@ -111,7 +111,7 @@
                         <Button x:Name="BtnDelete"
                                 Style="{StaticResource ToolbarButtonStyle}"
                                 Content="✕"
-                                Foreground="#EF4444"
+                                Foreground="{DynamicResource DangerRedBrush}"
                                 Padding="8,4"
                                 Margin="0,0,4,0"
                                 Click="OnDeleteClick"
@@ -148,7 +148,7 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="BtnNetlistCheck"
                                 Style="{StaticResource ToolbarButtonStyle}"
-                                BorderBrush="#10B981"
+                                BorderBrush="{DynamicResource AccentGreenBrush}"
                                 Padding="12,4"
                                 FontWeight="Bold"
                                 Foreground="{DynamicResource TextPrimaryBrush}"
@@ -254,7 +254,7 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <Border x:Name="NetlistBanner" Grid.Row="0" Padding="10,6" Background="#1E293B">
+                            <Border x:Name="NetlistBanner" Grid.Row="0" Padding="10,6" Background="{DynamicResource SubtleSurfaceBrush}">
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right"
                                             Style="{StaticResource ToolbarButtonStyle}"
@@ -264,7 +264,7 @@
                                     <TextBlock x:Name="TxtNetlistSummary"
                                                FontSize="11.8"
                                                FontWeight="Bold"
-                                               Foreground="White"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
                             </Border>

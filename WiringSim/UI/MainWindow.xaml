@@ -91,7 +91,7 @@
                     <!-- Logo Vector + Tên ứng dụng ngắn gọn "WiringSim" + Tên dự án đang mở (tự cắt dấu ... khi màn hình hẹp) -->
                     <DockPanel LastChildFill="True" VerticalAlignment="Center" Margin="12,0,8,0">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource AccentBlueBrush}" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
+                            <Border Background="{DynamicResource AccentPrimaryFillBrush}" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
                                 <Path Data="M11,2 L4,12 H10 L9,20 L16,10 H10 Z"
                                       Fill="White"
                                       Stretch="Uniform"
@@ -218,7 +218,7 @@
                                 <RadioButton x:Name="RbWireControl"
                                              GroupName="WireGaugeGroup"
                                              Style="{StaticResource ModeSwitchRadioStyle}"
-                                             Tag="#0284C7"
+                                             Tag="{DynamicResource AccentPrimaryFillBrush}"
                                              IsChecked="True"
                                              Padding="7,3"
                                              FontSize="10.5"
@@ -228,7 +228,7 @@
                                 <RadioButton x:Name="RbWirePower"
                                              GroupName="WireGaugeGroup"
                                              Style="{StaticResource ModeSwitchRadioStyle}"
-                                             Tag="#D97706"
+                                             Tag="{DynamicResource AccentWarningFillBrush}"
                                              Padding="7,3"
                                              FontSize="10.5"
                                              Checked="OnWireGaugeChecked"
@@ -266,7 +266,7 @@
                                 <RadioButton x:Name="RbDesignMode"
                                              GroupName="AppModeGroup"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#0284C7"
+                                             Tag="{DynamicResource AccentPrimaryFillBrush}"
                                              IsChecked="True"
                                              Checked="OnModeRadioChecked"
                                              ToolTip="{DynamicResource Str.Mode.Design}">
@@ -275,7 +275,7 @@
                                 <RadioButton x:Name="RbSimulationMode"
                                              GroupName="AppModeGroup"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#059669"
+                                             Tag="{DynamicResource AccentSuccessFillBrush}"
                                              Checked="OnModeRadioChecked"
                                              ToolTip="{DynamicResource Str.Mode.Simulate}">
                                     <Path Data="{StaticResource Icon.Simulate}" Style="{StaticResource ToolbarIconPathStyle}" />
@@ -285,20 +285,20 @@
 
                         <Button x:Name="BtnToggleSchematic"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#0284C7"
+                                BorderBrush="{DynamicResource AccentBlueBrush}"
                                 Margin="6,0,0,0"
                                 Click="OnToggleSchematicClick"
                                 ToolTip="{DynamicResource Str.Toolbar.SchematicTip}">
-                            <Path Data="{StaticResource Icon.Schematic}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#38BDF8" />
+                            <Path Data="{StaticResource Icon.Schematic}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentBlueBrush}" />
                         </Button>
 
                         <Button x:Name="BtnTogglePlcLadder"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#009999"
+                                BorderBrush="{DynamicResource AccentPlcTealBrush}"
                                 Margin="6,0,0,0"
                                 Click="OnTogglePlcLadderClick"
                                 ToolTip="{DynamicResource Str.Toolbar.PlcLadderTip}">
-                            <Path Data="{StaticResource Icon.Plc}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#2DD4BF" />
+                            <Path Data="{StaticResource Icon.Plc}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentPlcTealBrush}" />
                         </Button>
                     </StackPanel>
                 </controls:HorizontalScrollToolbar>
@@ -354,7 +354,7 @@
                                     BorderThickness="0,1,0,0"
                                     Padding="11,8">
                                 <StackPanel>
-                                    <TextBlock Text="{DynamicResource Str.Tips.Header}" FontSize="10.2" FontWeight="Bold" Foreground="#F59E0B" Margin="0,0,0,3" />
+                                    <TextBlock Text="{DynamicResource Str.Tips.Header}" FontSize="10.2" FontWeight="Bold" Foreground="{DynamicResource AccentWarningBrush}" Margin="0,0,0,3" />
                                     <TextBlock Text="{DynamicResource Str.Tips.Line1}" FontSize="10.4" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBlock Text="{DynamicResource Str.Tips.Line2}" FontSize="10.4" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     <TextBlock Text="{DynamicResource Str.Tips.Line3}" FontSize="10.4" Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -391,8 +391,8 @@
                             HorizontalAlignment="Center"
                             Margin="20,12,20,0"
                             MaxWidth="860"
-                            Background="#E6172554"
-                            BorderBrush="#3B82F6"
+                            Background="{DynamicResource BannerInfoBgBrush}"
+                            BorderBrush="{DynamicResource AccentBlueBrush}"
                             BorderThickness="1.2"
                             CornerRadius="8"
                             Padding="14,8"
@@ -402,7 +402,7 @@
                                     Content="✕"
                                     Background="Transparent"
                                     BorderThickness="0"
-                                    Foreground="#93C5FD"
+                                    Foreground="{DynamicResource BannerInfoFgBrush}"
                                     FontWeight="Bold"
                                     Cursor="Hand"
                                     Margin="10,0,0,0"
@@ -410,8 +410,8 @@
                             <Button x:Name="BtnGuideSwitchVi"
                                     DockPanel.Dock="Right"
                                     Content="Tiếng Việt"
-                                    Background="#2563EB"
-                                    BorderBrush="#60A5FA"
+                                    Background="{DynamicResource AccentPrimaryFillBrush}"
+                                    BorderBrush="{DynamicResource AccentBlueBrush}"
                                     BorderThickness="1"
                                     Foreground="#FFFFFF"
                                     FontSize="11.5"
@@ -425,7 +425,7 @@
                             <TextBlock x:Name="TxtGuideBanner"
                                        TextWrapping="Wrap"
                                        FontSize="12"
-                                       Foreground="#E0F2FE"
+                                       Foreground="{DynamicResource BannerInfoFgBrush}"
                                        VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
@@ -436,8 +436,8 @@
                             HorizontalAlignment="Center"
                             Margin="20,14,20,0"
                             MaxWidth="920"
-                            Background="#F27F1D1D"
-                            BorderBrush="#F87171"
+                            Background="{DynamicResource BannerDangerBgBrush}"
+                            BorderBrush="{DynamicResource DangerRedBrush}"
                             BorderThickness="2"
                             CornerRadius="10"
                             Padding="18,12"
@@ -449,7 +449,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <Border Grid.Column="0" Background="#EF4444" CornerRadius="8" Width="42" Height="42" Margin="0,0,14,0" VerticalAlignment="Center">
+                            <Border Grid.Column="0" Background="{DynamicResource AccentDangerFillBrush}" CornerRadius="8" Width="42" Height="42" Margin="0,0,14,0" VerticalAlignment="Center">
                                 <TextBlock Text="⚡" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White" />
                             </Border>
 
@@ -457,16 +457,16 @@
                                 <TextBlock x:Name="TxtAlertBannerTitle"
                                            FontSize="14"
                                            FontWeight="Bold"
-                                           Foreground="#FEF2F2" />
+                                           Foreground="{DynamicResource BannerDangerFgBrush}" />
                                 <TextBlock x:Name="TxtFaultReason"
                                            FontSize="12.2"
-                                           Foreground="#FECACA"
+                                           Foreground="{DynamicResource BannerDangerFgBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,3,0,0" />
                                 <TextBlock x:Name="TxtFaultLocation"
                                            FontSize="11.8"
                                            FontWeight="SemiBold"
-                                           Foreground="#FDE047"
+                                           Foreground="{DynamicResource AccentWarningBrush}"
                                            TextWrapping="Wrap"
                                            Margin="0,3,0,0" />
                             </StackPanel>
@@ -474,9 +474,9 @@
                             <Button Grid.Column="2"
                                     Content="{DynamicResource Str.Banner.Dismiss}"
                                     Style="{StaticResource ToolbarButtonStyle}"
-                                    Background="#991B1B"
-                                    BorderBrush="#FCA5A5"
-                                    Foreground="White"
+                                    Background="{DynamicResource AccentDangerFillBrush}"
+                                    BorderBrush="{DynamicResource DangerRedBrush}"
+                                    Foreground="#FFFFFF"
                                     Margin="16,0,0,0"
                                     VerticalAlignment="Center"
                                     Click="OnDismissFaultClick" />
@@ -531,7 +531,7 @@
                 <DockPanel VerticalAlignment="Center">
                     <Border x:Name="ModeStatusBadge"
                             DockPanel.Dock="Left"
-                            Background="{DynamicResource AccentBlueBrush}"
+                            Background="{DynamicResource AccentPrimaryFillBrush}"
                             CornerRadius="4"
                             Padding="8,2"
                             Margin="0,0,10,0">

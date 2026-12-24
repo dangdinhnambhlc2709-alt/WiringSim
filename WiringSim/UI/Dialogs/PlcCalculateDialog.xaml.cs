@@ -46,13 +46,13 @@ public partial class PlcCalculateDialog : Window
     {
         string[] operators = ["+", "-", "*", "/", "MOD", "**", "(", ")", "IN1", "IN2", "IN3", "IN4", "IN5"];
         foreach (string op in operators)
-            AddTokenButton(op, op, "#38BDF8");
+            AddTokenButton(op, op, "AccentBlueBrush");
 
         foreach (string fn in PlcExpressionEvaluator.SupportedFunctions)
-            AddTokenButton(fn, $"{fn}()", "#EC4899");
+            AddTokenButton(fn, $"{fn}()", "AccentPlcTealBrush");
     }
 
-    private void AddTokenButton(string label, string insertText, string accentHex)
+    private void AddTokenButton(string label, string insertText, string accentResourceKey)
     {
         var btn = new Button
         {
@@ -61,10 +61,10 @@ public partial class PlcCalculateDialog : Window
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(7, 2.5, 7, 2.5),
-            Margin = new Thickness(0, 0, 5, 5),
-            Foreground = (SolidColorBrush)new BrushConverter().ConvertFromString(accentHex)!
+            Margin = new Thickness(0, 0, 5, 5)
         };
         btn.SetResourceReference(StyleProperty, "ToolbarButtonStyle");
+        btn.SetResourceReference(Control.ForegroundProperty, accentResourceKey);
         btn.Click += (_, _) =>
         {
             int idx = TbExpression.CaretIndex;
@@ -88,14 +88,14 @@ public partial class PlcCalculateDialog : Window
             RequiredInputs = req;
             TxtDetectedInputs.Text = LocalizationManager.Format("Str.Plc.CalcInputsDetected", req);
             TxtValidation.Text = LocalizationManager.Get("Str.Plc.CalcExprOk");
-            TxtValidation.Foreground = (SolidColorBrush)new BrushConverter().ConvertFromString("#22C55E")!;
+            TxtValidation.SetResourceReference(TextBlock.ForegroundProperty, "AccentGreenBrush");
             BtnOk.IsEnabled = true;
         }
         else
         {
             TxtDetectedInputs.Text = string.Empty;
             TxtValidation.Text = "⚠ " + err;
-            TxtValidation.Foreground = (SolidColorBrush)new BrushConverter().ConvertFromString("#EF4444")!;
+            TxtValidation.SetResourceReference(TextBlock.ForegroundProperty, "DangerRedBrush");
             BtnOk.IsEnabled = false;
         }
     }

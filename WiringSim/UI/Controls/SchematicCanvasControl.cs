@@ -9,6 +9,7 @@ using WiringSim.Models.Schematic;
 using WiringSim.Simulation;
 using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
+using ThemeTokenCatalog = WiringSim.Core.Services.ThemeTokenCatalog;
 
 namespace WiringSim.UI.Controls;
 
@@ -847,7 +848,8 @@ public sealed class SchematicCanvasControl : FrameworkElement
 
         menu.Items.Add(new Separator());
 
-        var del = new MenuItem { Header = LocalizationManager.Get("Str.Menu.DeleteComp"), Foreground = SchematicRenderer.Solid("#EF4444") };
+        var del = new MenuItem { Header = LocalizationManager.Get("Str.Menu.DeleteComp") };
+        del.SetResourceReference(Control.ForegroundProperty, "DangerRedBrush");
         del.Click += (_, _) => DeleteSelected();
         menu.Items.Add(del);
 
@@ -890,7 +892,8 @@ public sealed class SchematicCanvasControl : FrameworkElement
         menu.Items.Add(reset);
 
         menu.Items.Add(new Separator());
-        var del = new MenuItem { Header = LocalizationManager.Get("Str.Menu.DeleteWire"), Foreground = SchematicRenderer.Solid("#EF4444") };
+        var del = new MenuItem { Header = LocalizationManager.Get("Str.Menu.DeleteWire") };
+        del.SetResourceReference(Control.ForegroundProperty, "DangerRedBrush");
         del.Click += (_, _) => DeleteSelected();
         menu.Items.Add(del);
 
@@ -967,7 +970,8 @@ public sealed class SchematicCanvasControl : FrameworkElement
                 : new Point(lastPt.X, snapped.Y);
             draftPts.Add(orthoEnd);
 
-            var draftPen = SchematicRenderer.Pen("#38BDF8", ActiveWireStrokeWidth, dashed: true);
+            string draftHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+            var draftPen = SchematicRenderer.Pen(draftHex, ActiveWireStrokeWidth, dashed: true);
             for (int i = 0; i < draftPts.Count - 1; i++)
                 dc.DrawLine(draftPen, draftPts[i], draftPts[i + 1]);
         }
@@ -1037,8 +1041,10 @@ public sealed class SchematicCanvasControl : FrameworkElement
                 if (matchFrom || matchTo)
                 {
                     Point pt = new(pin.CanvasX, pin.CanvasY);
-                    dc.DrawEllipse(SchematicRenderer.Glow("#AAEF4444", "#00EF4444"), null, pt, 12.0, 12.0);
-                    dc.DrawEllipse(null, SchematicRenderer.Pen("#EF4444", 2.0), pt, 6.5, 6.5);
+                    string dangerHex = ThemeTokenCatalog.GetChromeTokens(ThemeManager.CanvasColors.IsDark)["DangerRedBrush"];
+                    string cleanDanger = dangerHex.TrimStart('#');
+                    dc.DrawEllipse(SchematicRenderer.Glow($"#AA{cleanDanger}", $"#00{cleanDanger}"), null, pt, 12.0, 12.0);
+                    dc.DrawEllipse(null, SchematicRenderer.Pen(dangerHex, 2.0), pt, 6.5, 6.5);
                 }
             }
         }

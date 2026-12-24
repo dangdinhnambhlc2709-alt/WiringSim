@@ -8,6 +8,7 @@ using WiringSim.Models.Components.Sources;
 using WiringSim.Models.Enums;
 using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
+using ThemeTokenCatalog = WiringSim.Core.Services.ThemeTokenCatalog;
 
 namespace WiringSim.UI.Controls;
 
@@ -188,9 +189,26 @@ public static partial class ComponentRenderer
     private static readonly Typeface MonoTypeface = new(new FontFamily("Consolas"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
     private static readonly Brush BurnedBodyBrush = CreateVerticalGradient("#3B181E", "#1F0D12");
-    private static readonly Pen SelectedBorderPen = CreatePen("#0284C7", 2.4);
-    private static readonly Pen HoveredBorderPen = CreatePen("#38BDF8", 1.9);
-    private static readonly Pen BurnedBorderPen = CreatePen("#EF4444", 2.5);
+    private static Pen SelectedBorderPen => CreatePen(ThemeTokenCatalog.GetChromeTokens(ThemeManager.CanvasColors.IsDark)["AccentBlueBrush"], 2.4);
+    private static Pen HoveredBorderPen => CreatePen(ThemeTokenCatalog.GetChromeTokens(ThemeManager.CanvasColors.IsDark)["AccentCyanBrush"], 1.9);
+    private static Pen BurnedBorderPen => CreatePen(ThemeTokenCatalog.GetChromeTokens(ThemeManager.CanvasColors.IsDark)["DangerRedBrush"], 2.5);
+
+    private static string WithAlpha(string hex, string alphaHex)
+    {
+        string clean = hex.TrimStart('#');
+        if (clean.Length == 6) return $"#{alphaHex}{clean}";
+        if (clean.Length == 8) return $"#{alphaHex}{clean[2..]}";
+        return hex;
+    }
+
+    private static Pen GetBorderStatePen(bool isDark, bool isBurnedOut, bool isSelected, bool isHovered, string defaultBorderHex)
+    {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(isDark);
+        if (isBurnedOut) return CreatePen(tokens["DangerRedBrush"], 2.5);
+        if (isSelected) return CreatePen(tokens["AccentBlueBrush"], 2.4);
+        if (isHovered) return CreatePen(tokens["AccentCyanBrush"], 1.9);
+        return CreatePen(defaultBorderHex, 1.5);
+    }
 
     private static readonly Dictionary<string, Action<DrawingContext, ElectricalComponent, double, List<ComponentHitZone>>> CustomRenderers = new(StringComparer.OrdinalIgnoreCase);
 
@@ -271,15 +289,13 @@ public static partial class ComponentRenderer
         if (!skipGenericCard)
         {
             Rect shadowRect = new(bodyRect.X + 2, bodyRect.Y + 3, bodyRect.Width, bodyRect.Height);
-            dc.DrawRoundedRectangle(CreateSolid(theme.IsDark ? "#55000000" : "#220F172A"), null, shadowRect, 8, 8);
+            dc.DrawRoundedRectangle(CreateSolid(theme.IsDark ? "#55000000" : "#221C1917"), null, shadowRect, 8, 8);
 
             Brush bodyFill = comp.IsBurnedOut
                 ? BurnedBodyBrush
                 : CreateVerticalGradient(theme.BodyTopHex, theme.BodyBottomHex);
 
-            Pen borderPen = comp.IsBurnedOut
-                ? BurnedBorderPen
-                : (isSelected ? SelectedBorderPen : (isHovered ? HoveredBorderPen : CreatePen(theme.BorderDefaultHex, 1.5)));
+            Pen borderPen = GetBorderStatePen(theme.IsDark, comp.IsBurnedOut, isSelected, isHovered, theme.BorderDefaultHex);
 
             dc.DrawRoundedRectangle(bodyFill, borderPen, bodyRect, 8, 8);
         }
@@ -437,12 +453,10 @@ public static partial class ComponentRenderer
 
     private static void DrawSelectionOverlay(DrawingContext dc, ElectricalComponent comp, Rect body, bool isSelected, bool isHovered)
     {
-        if (comp.IsBurnedOut)
-            dc.DrawRoundedRectangle(null, BurnedBorderPen, body, 8, 8);
-        else if (isSelected)
-            dc.DrawRoundedRectangle(null, SelectedBorderPen, body, 8, 8);
-        else if (isHovered)
-            dc.DrawRoundedRectangle(null, HoveredBorderPen, body, 8, 8);
+        if (!comp.IsBurnedOut && !isSelected && !isHovered) return;
+        var theme = ThemeManager.CanvasColors;
+        Pen pen = GetBorderStatePen(theme.IsDark, comp.IsBurnedOut, isSelected, isHovered, theme.BorderDefaultHex);
+        dc.DrawRoundedRectangle(null, pen, body, 8, 8);
     }
 
     private static void DrawBurnoutBadge(DrawingContext dc, Rect body, string text, double dpiScale)
@@ -519,17 +533,18 @@ public static partial class ComponentRenderer
 
         bool isHot = isSimulating && junc.NodeTerminal.IsEnergized;
         bool isActive = isHovered || hoveredTerminal == junc.NodeTerminal || activeWireStartTerminal == junc.NodeTerminal;
+        string accentBlueHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
 
         if (isHot)
             dc.DrawEllipse(CreateRadialGlow(glowHex, "#00000000"), null, p, 12, 12);
         else if (isSelected || isActive)
-            dc.DrawEllipse(CreateRadialGlow("#8838BDF8", "#0038BDF8"), null, p, 12, 12);
+            dc.DrawEllipse(CreateRadialGlow(WithAlpha(accentBlueHex, "88"), WithAlpha(accentBlueHex, "00")), null, p, 12, 12);
 
         double radius = isActive || isSelected ? 6.4 : 5.4;
-        string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : "#0F172A");
+        string fillHex = isHot ? brightHex : (theme.IsDark ? brightHex : theme.NameTagTextHex);
         Pen? ringPen = isSelected || isActive
-            ? CreatePen("#38BDF8", 1.8)
-            : CreatePen(theme.IsDark ? "#0B0F17" : "#FFFFFF", 1.2);
+            ? CreatePen(accentBlueHex, 1.8)
+            : CreatePen(theme.CanvasBgHex, 1.2);
 
         dc.DrawEllipse(CreateSolid(fillHex), ringPen, p, radius, radius);
     }
@@ -580,7 +595,8 @@ public static partial class ComponentRenderer
 
     private static void DrawGenericModularBlock(DrawingContext dc, ElectricalComponent comp, Rect body, CanvasThemeColors theme, double dpiScale)
     {
-        var title = FormatText(comp.TypeKey, 11, BoldTypeface, CreateSolid("#0284C7"), dpiScale);
+        string accentBlueHex = ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"];
+        var title = FormatText(comp.TypeKey, 11, BoldTypeface, CreateSolid(accentBlueHex), dpiScale);
         dc.DrawText(title, new Point(body.X + (body.Width - title.Width) / 2, body.Y + body.Height / 2 - 8));
         foreach (var t in comp.Terminals)
         {
@@ -593,23 +609,26 @@ public static partial class ComponentRenderer
     private static void DrawTerminal(DrawingContext dc, Terminal term, bool isHovered, bool isWireStart, bool isSimulating, CanvasThemeColors theme)
     {
         Point pos = new(term.CanvasX, term.CanvasY);
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
+        string cyanHex = tokens["AccentCyanBrush"];
+        string blueHex = tokens["AccentBlueBrush"];
 
         if (isWireStart)
-            dc.DrawEllipse(CreateRadialGlow("#AA22D3EE", "#0022D3EE"), null, pos, 14, 14);
+            dc.DrawEllipse(CreateRadialGlow(WithAlpha(cyanHex, "AA"), WithAlpha(cyanHex, "00")), null, pos, 14, 14);
         else if (isHovered)
-            dc.DrawEllipse(CreateRadialGlow("#8838BDF8", "#0038BDF8"), null, pos, 12, 12);
+            dc.DrawEllipse(CreateRadialGlow(WithAlpha(blueHex, "88"), WithAlpha(blueHex, "00")), null, pos, 12, 12);
         else if (isSimulating && term.IsEnergized)
             dc.DrawEllipse(CreateRadialGlow("#66FACC15", "#00FACC15"), null, pos, 10, 10);
 
         string fillHex = isWireStart
-            ? "#22D3EE"
-            : (isHovered ? "#38BDF8" : (isSimulating && term.IsEnergized ? "#FBBF24" : (theme.IsDark ? "#CBD5E1" : "#94A3B8")));
+            ? cyanHex
+            : (isHovered ? blueHex : (isSimulating && term.IsEnergized ? "#FBBF24" : (theme.IsDark ? "#D6CFC5" : "#9F968B")));
 
-        string ringHex = isWireStart || isHovered ? "#0284C7" : "#0F172A";
+        string ringHex = isWireStart || isHovered ? blueHex : theme.InsetPanelHex;
         double radius = isHovered || isWireStart ? 6.5 : 5.3;
 
         dc.DrawEllipse(CreateSolid(fillHex), CreatePen(ringHex, 1.5), pos, radius, radius);
-        dc.DrawLine(CreatePen("#1E293B", 1.1), new Point(pos.X - 2.5, pos.Y - 2.5), new Point(pos.X + 2.5, pos.Y + 2.5));
+        dc.DrawLine(CreatePen(theme.InsetPanelHex, 1.1), new Point(pos.X - 2.5, pos.Y - 2.5), new Point(pos.X + 2.5, pos.Y + 2.5));
     }
 
     private static void DrawMiniStepButton(DrawingContext dc, Rect rect, string text, double dpiScale)

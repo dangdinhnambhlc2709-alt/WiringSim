@@ -36,7 +36,7 @@
                         ToolTip="{DynamicResource Str.Plc.HideEditorTip}" />
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="#009999" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
+                    <Border Background="{DynamicResource AccentPlcFillBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                         <TextBlock Text="PLC" FontSize="10" FontWeight="Bold" Foreground="White" />
                     </Border>
                     <TextBlock x:Name="TxtPlcHeader"
@@ -59,7 +59,7 @@
                 <!-- Cố định bên phải (không cuộn): Trạng thái PLC (RUN / STOP / F / ONLINE) + Ẩn/Hiện Thư viện lệnh -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,2">
                     <Border x:Name="CpuStatePill"
-                            Background="#059669"
+                            Background="{DynamicResource AccentSuccessFillBrush}"
                             CornerRadius="4"
                             Padding="7,3"
                             Margin="0,0,6,0"
@@ -67,8 +67,8 @@
                         <TextBlock x:Name="TxtCpuState" Text="RUN" FontSize="9.8" FontWeight="Bold" Foreground="White" />
                     </Border>
                     <Border x:Name="ForcePill"
-                            Background="#DC2626"
-                            BorderBrush="#FCA5A5"
+                            Background="{DynamicResource AccentDangerFillBrush}"
+                            BorderBrush="{DynamicResource DangerRedBrush}"
                             BorderThickness="1"
                             CornerRadius="4"
                             Padding="6,2.5"
@@ -79,15 +79,15 @@
                         <TextBlock Text="F" FontSize="9.8" FontWeight="ExtraBold" Foreground="White" />
                     </Border>
                     <Border x:Name="OnlinePill"
-                            Background="#15803D"
-                            BorderBrush="#4ADE80"
+                            Background="{DynamicResource AccentSuccessFillBrush}"
+                            BorderBrush="{DynamicResource AccentGreenBrush}"
                             BorderThickness="1"
                             CornerRadius="4"
                             Padding="6,2.5"
                             Margin="0,0,6,0"
                             Visibility="Collapsed"
                             VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtOnlinePill" Text="● ONLINE" FontSize="9.5" FontWeight="Bold" Foreground="#DCFCE7" />
+                        <TextBlock x:Name="TxtOnlinePill" Text="● ONLINE" FontSize="9.5" FontWeight="Bold" Foreground="#FFFFFF" />
                     </Border>
                     <Button x:Name="BtnToggleInstructions"
                             Style="{StaticResource IconToolbarButtonStyle}"
@@ -112,7 +112,7 @@
                                 <RadioButton x:Name="RbTabLadder"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#0284C7"
+                                             Tag="{DynamicResource AccentPrimaryFillBrush}"
                                              IsChecked="True"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabLadder}"
@@ -122,7 +122,7 @@
                                 <RadioButton x:Name="RbTabTags"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#009999"
+                                             Tag="{DynamicResource AccentPlcFillBrush}"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabTags}"
                                              Margin="0,0,2,0">
@@ -131,7 +131,7 @@
                                 <RadioButton x:Name="RbTabDataBlocks"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#0F766E"
+                                             Tag="{DynamicResource AccentPlcFillBrush}"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabDb}"
                                              Margin="0,0,2,0">
@@ -140,7 +140,7 @@
                                 <RadioButton x:Name="RbTabWatch"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#7C3AED"
+                                             Tag="{DynamicResource AccentPrimaryFillBrush}"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabWatch}"
                                              Margin="0,0,2,0">
@@ -149,7 +149,7 @@
                                 <RadioButton x:Name="RbTabForce"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#DC2626"
+                                             Tag="{DynamicResource AccentDangerFillBrush}"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabForce}"
                                              Margin="0,0,2,0">
@@ -158,7 +158,7 @@
                                 <RadioButton x:Name="RbTabDiag"
                                              GroupName="PlcEditorTabs"
                                              Style="{StaticResource IconModeRadioStyle}"
-                                             Tag="#D97706"
+                                             Tag="{DynamicResource AccentWarningFillBrush}"
                                              Checked="OnTabChanged"
                                              ToolTip="{DynamicResource Str.Plc.TabDiag}">
                                     <Path Data="{StaticResource Icon.Diag}" Style="{StaticResource ToolbarIconPathStyle}" />
@@ -190,32 +190,32 @@
                         <!-- Cụm 3: Biên dịch / Tải xuống / RUN / STOP -->
                         <Button x:Name="BtnCompile"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#F59E0B"
+                                BorderBrush="{DynamicResource AccentWarningBrush}"
                                 Margin="0,0,4,0"
                                 Click="OnCompileClick"
                                 ToolTip="{DynamicResource Str.Plc.CompileTip}">
-                            <Path Data="{StaticResource Icon.Compile}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#F59E0B" />
+                            <Path Data="{StaticResource Icon.Compile}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentWarningBrush}" />
                         </Button>
                         <Button x:Name="BtnDownload"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#10B981"
+                                BorderBrush="{DynamicResource AccentGreenBrush}"
                                 Margin="0,0,4,0"
                                 Click="OnDownloadClick"
                                 ToolTip="{DynamicResource Str.Plc.DownloadTip}">
-                            <Path Data="{StaticResource Icon.Download}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#10B981" />
+                            <Path Data="{StaticResource Icon.Download}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentGreenBrush}" />
                         </Button>
                         <Button x:Name="BtnCpuRun"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 Margin="0,0,4,0"
                                 ToolTip="RUN"
                                 Click="OnCpuRunClick">
-                            <Path Data="{StaticResource Icon.Simulate}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#22C55E" />
+                            <Path Data="{StaticResource Icon.Simulate}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentGreenBrush}" />
                         </Button>
                         <Button x:Name="BtnCpuStop"
                                 Style="{StaticResource IconToolbarButtonStyle}"
                                 ToolTip="STOP"
                                 Click="OnCpuStopClick">
-                            <Path Data="{StaticResource Icon.Stop}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#F59E0B" />
+                            <Path Data="{StaticResource Icon.Stop}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentWarningBrush}" />
                         </Button>
 
                         <Rectangle Width="1" Height="18" Fill="{DynamicResource DividerBrush}" Margin="8,0" />
@@ -260,10 +260,10 @@
                         </Button>
                         <Button x:Name="BtnImportTiaPortal"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#0EA5E9"
+                                BorderBrush="{DynamicResource AccentBlueBrush}"
                                 ToolTip="{DynamicResource Str.Plc.ImportTiaTip}"
                                 Click="OnImportTiaPortalClick">
-                            <Path Data="{StaticResource Icon.ImportTia}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#38BDF8" />
+                            <Path Data="{StaticResource Icon.ImportTia}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentBlueBrush}" />
                         </Button>
                     </StackPanel>
                 </local:HorizontalScrollToolbar>
@@ -317,10 +317,10 @@
                         </Button>
                         <Button x:Name="BtnEmptyBox"
                                 Style="{StaticResource IconToolbarButtonStyle}"
-                                BorderBrush="#38BDF8"
+                                BorderBrush="{DynamicResource AccentBlueBrush}"
                                 ToolTip="Insert Empty Box [??] (Shift+F5)"
                                 Click="OnInsertEmptyBoxClick">
-                            <Path Data="{StaticResource Icon.EmptyBox}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="#38BDF8" />
+                            <Path Data="{StaticResource Icon.EmptyBox}" Style="{StaticResource ToolbarIconPathStyle}" Stroke="{DynamicResource AccentBlueBrush}" />
                         </Button>
 
                         <Rectangle Width="1" Height="16" Fill="{DynamicResource DividerBrush}" Margin="7,0" />
@@ -544,7 +544,7 @@
                                 <Button x:Name="BtnAddGlobalDb"
                                         DockPanel.Dock="Right"
                                         Style="{StaticResource ToolbarButtonStyle}"
-                                        BorderBrush="#0F766E"
+                                        BorderBrush="{DynamicResource AccentPlcTealBrush}"
                                         Padding="8,3"
                                         FontSize="11"
                                         FontWeight="SemiBold"
@@ -594,7 +594,7 @@
                                                 Click="OnEditGlobalDbClick" />
                                         <Button x:Name="BtnAddDbField"
                                                 Style="{StaticResource ToolbarButtonStyle}"
-                                                BorderBrush="#0F766E"
+                                                BorderBrush="{DynamicResource AccentPlcTealBrush}"
                                                 Padding="8,3"
                                                 Margin="0,0,6,0"
                                                 Content="{DynamicResource Str.Plc.DbAddField}"
@@ -615,7 +615,7 @@
                                         <Border x:Name="DbSelectedBadge"
                                                 CornerRadius="4"
                                                 Padding="6,2"
-                                                Background="#0F766E"
+                                                Background="{DynamicResource AccentPlcFillBrush}"
                                                 VerticalAlignment="Center">
                                             <TextBlock x:Name="TxtDbSelectedBadge"
                                                        FontSize="10"
@@ -674,14 +674,14 @@
                                 <Border x:Name="DbInstanceReadOnlyBanner"
                                         Visibility="Collapsed"
                                         Background="{DynamicResource SurfaceBgBrush}"
-                                        BorderBrush="#D97706"
+                                        BorderBrush="{DynamicResource AccentWarningBrush}"
                                         BorderThickness="1"
                                         CornerRadius="4"
                                         Padding="8,5"
                                         Margin="0,4,0,0">
                                     <TextBlock Text="{DynamicResource Str.Plc.DbInstanceReadOnlyNote}"
                                                FontSize="11"
-                                               Foreground="#D97706"
+                                               Foreground="{DynamicResource AccentWarningBrush}"
                                                TextWrapping="Wrap" />
                                 </Border>
                             </StackPanel>
@@ -694,7 +694,7 @@
                                    Margin="10,6,10,0"
                                    FontSize="11"
                                    FontWeight="SemiBold"
-                                   Foreground="#EF4444"
+                                   Foreground="{DynamicResource DangerRedBrush}"
                                    TextWrapping="Wrap" />
 
                         <!-- Bảng Fields -->
@@ -717,7 +717,7 @@
                         <DockPanel LastChildFill="True">
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                                 <Button Style="{StaticResource ToolbarButtonStyle}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.WatchAdd}" Click="OnAddWatchRowClick" />
-                                <Button Style="{StaticResource ToolbarButtonStyle}" BorderBrush="#10B981" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.WatchModifyAll}" Click="OnModifyAllWatchClick" />
+                                <Button Style="{StaticResource ToolbarButtonStyle}" BorderBrush="{DynamicResource AccentGreenBrush}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.WatchModifyAll}" Click="OnModifyAllWatchClick" />
                                 <Button Style="{StaticResource ToolbarButtonStyle}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.WatchClearForce}" Click="OnClearWatchOverridesClick" />
                                 <Button Style="{StaticResource DangerToolbarButtonStyle}" Padding="9,4" Content="{DynamicResource Str.Plc.WatchDelete}" Click="OnDeleteWatchRowClick" />
                             </StackPanel>
@@ -748,7 +748,7 @@
                         <DockPanel LastChildFill="True">
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                                 <Button Style="{StaticResource ToolbarButtonStyle}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.ForceAdd}" Click="OnAddForceRowClick" />
-                                <Button Style="{StaticResource ToolbarButtonStyle}" BorderBrush="#DC2626" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.ForceStart}" Click="OnStartForceClick" />
+                                <Button Style="{StaticResource ToolbarButtonStyle}" BorderBrush="{DynamicResource DangerRedBrush}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.ForceStart}" Click="OnStartForceClick" />
                                 <Button Style="{StaticResource ToolbarButtonStyle}" Padding="9,4" Margin="0,0,6,0" Content="{DynamicResource Str.Plc.ForceStopAll}" Click="OnStopAllForceClick" />
                                 <Button Style="{StaticResource DangerToolbarButtonStyle}" Padding="9,4" Content="{DynamicResource Str.Plc.ForceDelete}" Click="OnDeleteForceRowClick" />
                             </StackPanel>
@@ -854,7 +854,7 @@
 
                 <Button x:Name="BtnEditEquation"
                         Style="{StaticResource ToolbarButtonStyle}"
-                        BorderBrush="#EC4899"
+                        BorderBrush="{DynamicResource AccentPlcTealBrush}"
                         Padding="8,2.5"
                         Margin="0,2,6,2"
                         FontSize="10.8"
@@ -864,7 +864,7 @@
 
                 <Button x:Name="BtnInsertPinInput"
                         Style="{StaticResource ToolbarButtonStyle}"
-                        BorderBrush="#38BDF8"
+                        BorderBrush="{DynamicResource AccentBlueBrush}"
                         Padding="8,2.5"
                         Margin="0,2,6,2"
                         FontSize="10.8"
@@ -874,7 +874,7 @@
 
                 <Button x:Name="BtnInsertPinOutput"
                         Style="{StaticResource ToolbarButtonStyle}"
-                        BorderBrush="#A855F7"
+                        BorderBrush="{DynamicResource AccentCyanBrush}"
                         Padding="8,2.5"
                         Margin="0,2,6,2"
                         FontSize="10.8"
@@ -909,7 +909,7 @@
                              Height="5"
                              Minimum="0"
                              Maximum="100"
-                             Foreground="#10B981"
+                             Foreground="{DynamicResource AccentSuccessFillBrush}"
                              Background="{DynamicResource InputBgBrush}"
                              BorderThickness="0"
                              Margin="0,0,0,5"
@@ -1040,8 +1040,8 @@
                                     Margin="0,0,5,0"
                                     FontSize="12.5"
                                     FontWeight="Bold"
-                                    Foreground="#22C55E"
-                                    BorderBrush="#22C55E"
+                                    Foreground="{DynamicResource AccentGreenBrush}"
+                                    BorderBrush="{DynamicResource AccentGreenBrush}"
                                     Style="{StaticResource ToolbarButtonStyle}"
                                     Click="OnAddressPickerConfirmClick" />
                             <Button Content="✕"
@@ -1056,7 +1056,7 @@
                                    FontFamily="Consolas"
                                    FontSize="12"
                                    FontWeight="Bold"
-                                   Foreground="#2DD4BF"
+                                   Foreground="{DynamicResource AccentPlcTealBrush}"
                                    VerticalAlignment="Center" />
                     </DockPanel>
                 </StackPanel>
@@ -1120,7 +1120,7 @@
                                        FontFamily="Consolas"
                                        FontSize="10.8"
                                        FontWeight="Bold"
-                                       Foreground="#2DD4BF" />
+                                       Foreground="{DynamicResource AccentPlcTealBrush}" />
                         </DockPanel>
                     </Border>
 
@@ -1160,7 +1160,7 @@
                Placement="Bottom"
                VerticalOffset="2">
             <Border Background="{DynamicResource SurfaceBgBrush}"
-                    BorderBrush="#F59E0B"
+                    BorderBrush="{DynamicResource AccentWarningBrush}"
                     BorderThickness="1.4"
                     CornerRadius="6"
                     Padding="8"
@@ -1172,7 +1172,7 @@
                     <TextBlock Text="{DynamicResource Str.Plc.EmptyBoxPrompt}"
                                FontSize="10.4"
                                FontWeight="Bold"
-                               Foreground="#F59E0B"
+                               Foreground="{DynamicResource AccentWarningBrush}"
                                Margin="0,0,0,5" />
                     <TextBox x:Name="TbEmptyBoxCmd"
                              Padding="7,4"
@@ -1180,7 +1180,7 @@
                              FontSize="12"
                              Background="{DynamicResource InputBgBrush}"
                              Foreground="{DynamicResource TextPrimaryBrush}"
-                             BorderBrush="#F59E0B"
+                             BorderBrush="{DynamicResource AccentWarningBrush}"
                              TextChanged="OnEmptyBoxCmdTextChanged"
                              PreviewKeyDown="OnEmptyBoxCmdPreviewKeyDown" />
                     <Border BorderBrush="{DynamicResource BorderSubtleBrush}"

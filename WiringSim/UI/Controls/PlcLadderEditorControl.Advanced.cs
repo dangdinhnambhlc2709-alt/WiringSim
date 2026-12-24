@@ -272,7 +272,8 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(tbVal, 3);
         g.Children.Add(tbVal);
 
-        var liveTb = new TextBlock { Text = "—", FontFamily = new FontFamily("Consolas"), FontSize = 10.8, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#94A3B8"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+        var liveTb = new TextBlock { Text = "—", FontFamily = new FontFamily("Consolas"), FontSize = 10.8, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
+        liveTb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         Grid.SetColumn(liveTb, 4);
         g.Children.Add(liveTb);
         _forceLiveTextBlocks[entry.Id] = liveTb;
@@ -304,13 +305,19 @@ public partial class PlcLadderEditorControl
     {
         if (_plc is null) return;
         bool canMonitor = _isSimulating && _plc.IsPowered;
+        var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var mutedBrush = CreateBrush(tokens["TextSecondaryBrush"]);
+        var dangerBrush = CreateBrush(tokens["DangerRedBrush"]);
+        var greenBrush = CreateBrush(tokens["AccentGreenBrush"]);
+        var blueBrush = CreateBrush(tokens["AccentBlueBrush"]);
+
         foreach (var entry in _plc.DraftProgram.ForceEntries)
         {
             if (!_forceLiveTextBlocks.TryGetValue(entry.Id, out var tb)) continue;
             if (!canMonitor)
             {
                 tb.Text = "—";
-                tb.Foreground = CreateBrush("#94A3B8");
+                tb.Foreground = mutedBrush;
                 continue;
             }
             string readExpr = entry.Address.EndsWith(":P", StringComparison.OrdinalIgnoreCase)
@@ -318,7 +325,7 @@ public partial class PlcLadderEditorControl
                 : entry.Address;
             var (valText, ok, _) = _plc.Runtime.ReadWatchFormatted(_plc.DraftProgram, readExpr, PlcWatchFormat.Auto);
             tb.Text = ok ? valText : "ERR";
-            tb.Foreground = CreateBrush(!ok ? "#EF4444" : (valText.StartsWith("TRUE") ? "#22C55E" : "#38BDF8"));
+            tb.Foreground = !ok ? dangerBrush : (valText.StartsWith("TRUE") ? greenBrush : blueBrush);
         }
     }
 
@@ -440,11 +447,11 @@ public partial class PlcLadderEditorControl
         border.SetResourceReference(Border.BackgroundProperty, "CardBgBrush");
         border.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
 
-        string sevHex = ev.Severity switch
+        string sevResourceKey = ev.Severity switch
         {
-            PlcDiagSeverity.Error => "#EF4444",
-            PlcDiagSeverity.Warning => "#F59E0B",
-            _ => "#22C55E"
+            PlcDiagSeverity.Error => "AccentDangerFillBrush",
+            PlcDiagSeverity.Warning => "AccentWarningFillBrush",
+            _ => "AccentSuccessFillBrush"
         };
 
         var g = CreateDiagColumnsGrid();
@@ -459,19 +466,20 @@ public partial class PlcLadderEditorControl
         Grid.SetColumn(timeTb, 1);
         g.Children.Add(timeTb);
 
-        var idTb = new TextBlock { Text = ev.EventIdHex, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, Foreground = CreateBrush("#38BDF8"), VerticalAlignment = VerticalAlignment.Center };
+        var idTb = new TextBlock { Text = ev.EventIdHex, FontFamily = new FontFamily("Consolas"), FontSize = 10.4, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        idTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentBlueBrush");
         Grid.SetColumn(idTb, 2);
         g.Children.Add(idTb);
 
         var sevBadge = new Border
         {
-            Background = CreateBrush(sevHex),
             CornerRadius = new CornerRadius(3),
             Padding = new Thickness(5, 1, 5, 1),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = ev.Severity.ToString().ToUpperInvariant(), FontSize = 8.8, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
         };
+        sevBadge.SetResourceReference(Border.BackgroundProperty, sevResourceKey);
         Grid.SetColumn(sevBadge, 3);
         g.Children.Add(sevBadge);
 

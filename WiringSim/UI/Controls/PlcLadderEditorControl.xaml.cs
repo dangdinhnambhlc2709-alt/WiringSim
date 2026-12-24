@@ -444,22 +444,22 @@ public partial class PlcLadderEditorControl : UserControl
         if (_plc.IsDownloading)
         {
             TxtCpuState.Text = "LOADING";
-            CpuStatePill.Background = CreateBrush("#D97706");
+            CpuStatePill.SetResourceReference(Border.BackgroundProperty, "AccentWarningFillBrush");
         }
         else if (_plc.HasOutputShortFault || _plc.HasCompileError || _plc.CpuState == PlcCpuState.Error)
         {
             TxtCpuState.Text = "ERROR";
-            CpuStatePill.Background = CreateBrush("#DC2626");
+            CpuStatePill.SetResourceReference(Border.BackgroundProperty, "AccentDangerFillBrush");
         }
         else if (_plc.CpuState == PlcCpuState.Run)
         {
             TxtCpuState.Text = "RUN";
-            CpuStatePill.Background = CreateBrush("#059669");
+            CpuStatePill.SetResourceReference(Border.BackgroundProperty, "AccentSuccessFillBrush");
         }
         else
         {
             TxtCpuState.Text = "STOP";
-            CpuStatePill.Background = CreateBrush("#D97706");
+            CpuStatePill.SetResourceReference(Border.BackgroundProperty, "AccentWarningFillBrush");
         }
 
         ForcePill.Visibility = _plc.Runtime.HasActiveForces ? Visibility.Visible : Visibility.Collapsed;
@@ -470,18 +470,18 @@ public partial class PlcLadderEditorControl : UserControl
         {
             if (_plc.HasPendingDownload)
             {
-                OnlinePill.Background = CreateBrush("#B45309");
-                OnlinePill.BorderBrush = CreateBrush("#FBBF24");
+                OnlinePill.SetResourceReference(Border.BackgroundProperty, "AccentWarningFillBrush");
+                OnlinePill.SetResourceReference(Border.BorderBrushProperty, "AccentWarningBrush");
                 TxtOnlinePill.Text = LocalizationManager.Get("Str.Plc.OnlineOutOfSync");
-                TxtOnlinePill.Foreground = CreateBrush("#FEF3C7");
+                TxtOnlinePill.Foreground = Brushes.White;
                 OnlinePill.ToolTip = LocalizationManager.Get("Str.Plc.OnlineOutOfSyncTip");
             }
             else
             {
-                OnlinePill.Background = CreateBrush("#15803D");
-                OnlinePill.BorderBrush = CreateBrush("#4ADE80");
+                OnlinePill.SetResourceReference(Border.BackgroundProperty, "AccentSuccessFillBrush");
+                OnlinePill.SetResourceReference(Border.BorderBrushProperty, "AccentGreenBrush");
                 TxtOnlinePill.Text = "● ONLINE";
-                TxtOnlinePill.Foreground = CreateBrush("#DCFCE7");
+                TxtOnlinePill.Foreground = Brushes.White;
                 OnlinePill.ToolTip = null;
             }
         }
@@ -839,7 +839,7 @@ public partial class PlcLadderEditorControl : UserControl
         if (e.Data.GetDataPresent(FavoriteDragFormat))
         {
             e.Effects = DragDropEffects.Copy;
-            FavoritesToolbarBorder.BorderBrush = CreateBrush("#38BDF8");
+            FavoritesToolbarBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBlueBrush");
         }
         else
         {
@@ -2084,9 +2084,10 @@ public partial class PlcLadderEditorControl : UserControl
                     Action selectAction = () => ApplyAutocompleteSelection(pickMember, cleanLabel);
                     _autoRowActions.Add(selectAction);
 
+                    var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
                     AutoResultsStack.Children.Add(CreateAutocompleteRow(
                         iconText: "DB",
-                        iconBgHex: "#0F766E",
+                        iconBgHex: tokens["AccentPlcFillBrush"],
                         displayName: $".{sug.FieldName}",
                         dataType: sug.DataType,
                         absAddr: absMember,
@@ -2107,6 +2108,7 @@ public partial class PlcLadderEditorControl : UserControl
             bool hasDuplicateDbName = !_autoExpandedIsSlice &&
                 prog.GetAllDataBlocks().Count(d => d.Name.Equals(_autoExpandedTag.Name, StringComparison.OrdinalIgnoreCase)) > 1;
 
+            var memberTokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             foreach (var mem in members)
             {
                 string symbolicMember = $"\"{_autoExpandedTag.Name}\".{mem.Name}";
@@ -2118,7 +2120,7 @@ public partial class PlcLadderEditorControl : UserControl
 
                 AutoResultsStack.Children.Add(CreateAutocompleteRow(
                     iconText: _autoExpandedIsSlice ? "S" : ".",
-                    iconBgHex: _autoExpandedIsSlice ? "#7C3AED" : "#0284C7",
+                    iconBgHex: _autoExpandedIsSlice ? memberTokens["AccentPlcFillBrush"] : memberTokens["AccentPrimaryFillBrush"],
                     displayName: $".{mem.Name}  ({mem.Description})",
                     dataType: mem.DataType,
                     absAddr: absMember,
@@ -2136,6 +2138,12 @@ public partial class PlcLadderEditorControl : UserControl
         var combined = new List<(PlcTagEntry Entry, string Badge, string BgHex, bool CanExpand, bool IsSlice)>();
         var seenAddr = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        var autoTokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        string plcFillHex = autoTokens["AccentPlcFillBrush"];
+        string primaryFillHex = autoTokens["AccentPrimaryFillBrush"];
+        string warnFillHex = autoTokens["AccentWarningFillBrush"];
+        string successFillHex = autoTokens["AccentSuccessFillBrush"];
+
         // 1A. User Tags
         foreach (var tag in prog.Tags)
         {
@@ -2143,7 +2151,7 @@ public partial class PlcLadderEditorControl : UserControl
             bool isDb = norm.StartsWith("%DB", StringComparison.OrdinalIgnoreCase) && !norm.Contains('.');
             bool isSliceable = !isDb && PlcDataTypeHelper.TryParse(tag.DataType, out var dt) && PlcDataTypeHelper.CanSlice(dt);
             if (!string.IsNullOrWhiteSpace(norm)) seenAddr.Add(norm);
-            combined.Add((tag, isDb ? "DB" : "T", isDb ? "#0F766E" : "#2563EB", isDb || isSliceable, isSliceable));
+            combined.Add((tag, isDb ? "DB" : "T", isDb ? plcFillHex : primaryFillHex, isDb || isSliceable, isSliceable));
         }
 
         // 1B. Data Blocks chưa nằm trong Tags
@@ -2151,14 +2159,14 @@ public partial class PlcLadderEditorControl : UserControl
         {
             string norm = PlcProgramModel.NormalizeAddress(db.Address);
             if (seenAddr.Add(norm))
-                combined.Add((db, "DB", "#0F766E", true, false));
+                combined.Add((db, "DB", plcFillHex, true, false));
         }
 
         // 1C. System & Clock Memory (luôn có mặt trong Autocomplete khi được bật!)
         foreach (var sys in prog.GetSystemAndClockTags())
         {
             bool isClock = sys.Name.StartsWith("Clock_", StringComparison.OrdinalIgnoreCase);
-            combined.Add((sys, isClock ? "CLK" : "SYS", isClock ? "#D97706" : "#0891B2", false, false));
+            combined.Add((sys, isClock ? "CLK" : "SYS", isClock ? warnFillHex : plcFillHex, false, false));
         }
 
         var filtered = combined.Where(item =>
@@ -2181,7 +2189,7 @@ public partial class PlcLadderEditorControl : UserControl
                 _autoRowActions.Add(directAction);
                 AutoResultsStack.Children.Add(CreateAutocompleteRow(
                     iconText: "✓",
-                    iconBgHex: "#10B981",
+                    iconBgHex: successFillHex,
                     displayName: capturedVal,
                     dataType: PlcAddressHelper.IsAbsoluteAddress(query) ? "Address" : "Literal",
                     absAddr: capturedVal,
@@ -2250,7 +2258,7 @@ public partial class PlcLadderEditorControl : UserControl
 
             AutoResultsStack.Children.Add(CreateAutocompleteRow(
                 iconText: "DB",
-                iconBgHex: "#0F766E",
+                iconBgHex: plcFillHex,
                 displayName: pickOperand,
                 dataType: sug.DataType,
                 absAddr: $"DB{sug.DbNumber}.{sug.FieldName}",
@@ -2365,10 +2373,10 @@ public partial class PlcLadderEditorControl : UserControl
             FontFamily = new FontFamily("Consolas"),
             FontSize = 10.4,
             FontWeight = FontWeights.Bold,
-            Foreground = CreateBrush("#2DD4BF"),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        addrTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentPlcTealBrush");
         Grid.SetColumn(addrTb, 2);
         rowGrid.Children.Add(addrTb);
 

@@ -8,6 +8,7 @@ using WiringSim.Models.Enums;
 using WiringSim.Models.Schematic;
 using WiringSim.UI.Helpers;
 using WiringSim.UI.Services;
+using ThemeTokenCatalog = WiringSim.Core.Services.ThemeTokenCatalog;
 
 namespace WiringSim.UI.Controls;
 
@@ -145,6 +146,10 @@ public static class SchematicRenderer
     {
         var states = EvaluateWireStates(wires, wiringComponents, isSimulating);
 
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
+        string selBlueHex = tokens["AccentBlueBrush"];
+        string hovNeutralHex = AddAlpha(theme.SubTextHex, "55");
+
         foreach (var wire in wires)
         {
             topology.JumpsByWire.TryGetValue(wire, out var jumps);
@@ -158,9 +163,9 @@ public static class SchematicRenderer
             double width = wire.StrokeWidth;
 
             if (isSel)
-                dc.DrawGeometry(null, Pen("#38BDF8", width + 4.2), geom);
+                dc.DrawGeometry(null, Pen(selBlueHex, width + 4.2), geom);
             else if (isHov)
-                dc.DrawGeometry(null, Pen(theme.IsDark ? "#5594A3B8" : "#55475569", width + 3.2), geom);
+                dc.DrawGeometry(null, Pen(hovNeutralHex, width + 3.2), geom);
 
             if (isSimulating && energized)
                 dc.DrawGeometry(null, Pen(AddAlpha(wireHex, "44"), width + 3.8), geom);
@@ -184,24 +189,25 @@ public static class SchematicRenderer
         bool isSimulating,
         CanvasThemeColors theme)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
         if (isSimulating && energized)
         {
             if (phase == PhaseType.L1 || preset == WireColorPreset.Red_L1_DCPlus) return "#EF4444";
-            if (phase == PhaseType.L2 || preset == WireColorPreset.Yellow_L2) return theme.IsDark ? "#FACC15" : "#CA8A04";
+            if (phase == PhaseType.L2 || preset == WireColorPreset.Yellow_L2) return theme.IsDark ? "#FACC15" : "#B45309";
             if (phase == PhaseType.L3 || preset == WireColorPreset.Blue_L3) return "#3B82F6";
             if (phase == PhaseType.PE || preset == WireColorPreset.Green_PE) return "#22C55E";
             if (phase == PhaseType.DC_Plus) return "#EF4444";
-            if (phase is PhaseType.N or PhaseType.DC_Minus) return theme.IsDark ? "#38BDF8" : "#0284C7";
-            return "#22C55E";
+            if (phase is PhaseType.N or PhaseType.DC_Minus) return tokens["AccentBlueBrush"];
+            return tokens["AccentGreenBrush"];
         }
 
         return preset switch
         {
             WireColorPreset.Red_L1_DCPlus => theme.IsDark ? "#F87171" : "#B91C1C",
-            WireColorPreset.Yellow_L2 => theme.IsDark ? "#FDE047" : "#A16207",
+            WireColorPreset.Yellow_L2 => theme.IsDark ? "#FACC15" : "#A16207",
             WireColorPreset.Blue_L3 => theme.IsDark ? "#60A5FA" : "#1D4ED8",
             WireColorPreset.Green_PE => theme.IsDark ? "#4ADE80" : "#15803D",
-            _ => theme.IsDark ? "#94A3B8" : "#334155"
+            _ => theme.SubTextHex
         };
     }
 
@@ -231,12 +237,17 @@ public static class SchematicRenderer
         SchematicPin? activeWireStartPin,
         double dpiScale)
     {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(theme.IsDark);
+        string accentBlueHex = tokens["AccentBlueBrush"];
+        string dangerHex = tokens["DangerRedBrush"];
+        string warningHex = tokens["AccentWarningBrush"];
+
         if (sym.IsJunction)
         {
             Point pt = new(sym.Pins[0].CanvasX, sym.Pins[0].CanvasY);
-            string jHex = isSelected || isHovered ? "#38BDF8" : (theme.IsDark ? "#E2E8F0" : "#1E293B");
+            string jHex = isSelected || isHovered ? accentBlueHex : theme.NameTagTextHex;
             if (isSelected || isHovered)
-                dc.DrawEllipse(Glow("#6638BDF8", "#0038BDF8"), null, pt, 10, 10);
+                dc.DrawEllipse(Glow(AddAlpha(accentBlueHex, "66"), AddAlpha(accentBlueHex, "00")), null, pt, 10, 10);
             dc.DrawEllipse(Solid(jHex), null, pt, 3.8, 3.8);
             return;
         }
@@ -247,34 +258,32 @@ public static class SchematicRenderer
         if (isNetlistHighlighted)
         {
             Rect hl = new(visualBounds.X - 5, visualBounds.Y - 5, visualBounds.Width + 10, visualBounds.Height + 10);
-            dc.DrawRoundedRectangle(Solid("#28EF4444"), Pen("#EF4444", 1.8, dashed: true), hl, 6, 6);
+            dc.DrawRoundedRectangle(Solid(AddAlpha(dangerHex, "28")), Pen(dangerHex, 1.8, dashed: true), hl, 6, 6);
         }
         else if (isCrossProbed)
         {
             Rect cp = new(visualBounds.X - 5, visualBounds.Y - 5, visualBounds.Width + 10, visualBounds.Height + 10);
-            dc.DrawRoundedRectangle(Solid("#2238BDF8"), Pen("#38BDF8", 1.8), cp, 6, 6);
+            dc.DrawRoundedRectangle(Solid(AddAlpha(accentBlueHex, "22")), Pen(accentBlueHex, 1.8), cp, 6, 6);
         }
         else if (isSelected)
         {
             Rect sel = new(visualBounds.X - 4, visualBounds.Y - 4, visualBounds.Width + 8, visualBounds.Height + 8);
-            dc.DrawRoundedRectangle(Solid("#1A38BDF8"), Pen("#38BDF8", 1.4, dashed: true), sel, 5, 5);
+            dc.DrawRoundedRectangle(Solid(AddAlpha(accentBlueHex, "1A")), Pen(accentBlueHex, 1.4, dashed: true), sel, 5, 5);
         }
         else if (isHovered)
         {
             Rect hov = new(visualBounds.X - 3, visualBounds.Y - 3, visualBounds.Width + 6, visualBounds.Height + 6);
-            dc.DrawRoundedRectangle(Solid(theme.IsDark ? "#14FFFFFF" : "#120F172A"), Pen(theme.IsDark ? "#64748B" : "#94A3B8", 1.0), hov, 5, 5);
+            dc.DrawRoundedRectangle(Solid(AddAlpha(theme.NameTagTextHex, "12")), Pen(theme.BorderDefaultHex, 1.0), hov, 5, 5);
         }
 
         bool closed = SchematicComponentLinkHelper.IsContactClosed(sym, linked);
         bool active = isSimulating && SchematicComponentLinkHelper.IsCoilOrLoadActive(sym, linked);
         bool unlinked = !sym.IsJunction && linked is null;
 
-        string inkHex = theme.IsDark ? "#F1F5F9" : "#0F172A";
-        string mutedHex = theme.IsDark ? "#94A3B8" : "#475569";
-        string activeHex = theme.IsDark ? "#4ADE80" : "#15803D";
-        string tagHex = unlinked
-            ? (theme.IsDark ? "#FBBF24" : "#B45309")
-            : (theme.IsDark ? "#38BDF8" : "#0369A1");
+        string inkHex = theme.NameTagTextHex;
+        string mutedHex = theme.SubTextHex;
+        string activeHex = tokens["AccentGreenBrush"];
+        string tagHex = unlinked ? warningHex : accentBlueHex;
 
         bool hasRotation = sym.RotationAngle != 0;
         if (hasRotation)
@@ -450,12 +459,12 @@ public static class SchematicRenderer
             if (isSimulating && linked is TimerOnDelayComponent tm && tm.IsCoilEnergized)
             {
                 string tStr = tm.IsTimedOut ? "DONE" : $"{Math.Max(0, tm.RemainingSeconds):0.0}s";
-                var tFt = Text(tStr, 7.6, MonoTypeface, Solid(theme.IsDark ? "#FDE047" : "#A16207"), dpiScale);
+                var tFt = Text(tStr, 7.6, MonoTypeface, Solid(warningHex), dpiScale);
                 dc.DrawText(tFt, new Point(visualBounds.Right + 4.0, visualBounds.Y + visualBounds.Height / 2.0 + 7.5));
             }
             else if (isSimulating && linked is VoltmeterComponent vm && vm.MeasuredVoltage > 1.0)
             {
-                var vFt = Text($"{vm.MeasuredVoltage:0.#}V", 7.6, MonoTypeface, Solid(theme.IsDark ? "#38BDF8" : "#0369A1"), dpiScale);
+                var vFt = Text($"{vm.MeasuredVoltage:0.#}V", 7.6, MonoTypeface, Solid(accentBlueHex), dpiScale);
                 dc.DrawText(vFt, new Point(visualBounds.Right + 4.0, visualBounds.Y + visualBounds.Height / 2.0 + 7.5));
             }
 
@@ -463,7 +472,7 @@ public static class SchematicRenderer
             if (!isSimulating && unlinked)
             {
                 Point badgePt = new(visualBounds.Left + 3, visualBounds.Top + 3);
-                dc.DrawEllipse(Solid("#F59E0B"), Pen("#0F172A", 0.7), badgePt, 4.2, 4.2);
+                dc.DrawEllipse(Solid(tokens["AccentWarningFillBrush"]), Pen(theme.CanvasBgHex, 0.8), badgePt, 4.2, 4.2);
                 var qFt = Text("?", 6.8, TagTypeface, Brushes.White, dpiScale);
                 dc.DrawText(qFt, new Point(badgePt.X - qFt.Width / 2.0, badgePt.Y - qFt.Height / 2.0 - 0.3));
             }
@@ -492,12 +501,12 @@ public static class SchematicRenderer
 
             if (pinStart || pinHov)
             {
-                dc.DrawEllipse(Glow("#8838BDF8", "#0038BDF8"), null, pt, 9.0, 9.0);
-                dc.DrawEllipse(Solid(pinStart ? "#22C55E" : "#38BDF8"), Pen("#FFFFFF", 1.1), pt, 3.8, 3.8);
+                dc.DrawEllipse(Glow(AddAlpha(accentBlueHex, "88"), AddAlpha(accentBlueHex, "00")), null, pt, 9.0, 9.0);
+                dc.DrawEllipse(Solid(pinStart ? activeHex : accentBlueHex), Pen(theme.CanvasBgHex, 1.1), pt, 3.8, 3.8);
             }
             else if (!isSimulating)
             {
-                dc.DrawEllipse(Solid(theme.IsDark ? "#0F172A" : "#FFFFFF"), Pen(mutedHex, 1.0), pt, 2.5, 2.5);
+                dc.DrawEllipse(Solid(theme.CanvasBgHex), Pen(mutedHex, 1.0), pt, 2.5, 2.5);
             }
         }
     }
@@ -827,7 +836,7 @@ public static class SchematicRenderer
         double topY = y + 19.0;
         double botY = y + 41.0;
 
-        string borderHex = energized ? (theme.IsDark ? "#4ADE80" : "#15803D") : inkHex;
+        string borderHex = energized ? ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentGreenBrush"] : inkHex;
         Pen p = Pen(borderHex, energized ? 2.1 : 1.8);
 
         dc.DrawLine(p, new Point(cx, y), new Point(cx, topY));
@@ -835,7 +844,7 @@ public static class SchematicRenderer
 
         Rect box = new(cx - 15.0, topY, 30.0, botY - topY);
         if (energized)
-            dc.DrawRectangle(Solid(theme.IsDark ? "#3322C55E" : "#BBF7D0"), p, box);
+            dc.DrawRectangle(Solid(AddAlpha(borderHex, theme.IsDark ? "33" : "2E")), p, box);
         else
             dc.DrawRectangle(null, p, box);
 
@@ -899,11 +908,11 @@ public static class SchematicRenderer
         double cy = y + h / 2.0;
         const double r = 13.5;
 
-        string col = active ? (theme.IsDark ? "#38BDF8" : "#0284C7") : inkHex;
+        string col = active ? ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentBlueBrush"] : inkHex;
         Pen p = Pen(col, 1.85);
         dc.DrawLine(p, new Point(cx, y), new Point(cx, cy - r));
         dc.DrawLine(p, new Point(cx, cy + r), new Point(cx, y + h));
-        dc.DrawEllipse(active ? Solid(theme.IsDark ? "#2238BDF8" : "#E0F2FE") : null, p, new Point(cx, cy), r, r);
+        dc.DrawEllipse(active ? Solid(AddAlpha(col, theme.IsDark ? "22" : "24")) : null, p, new Point(cx, cy), r, r);
 
         var ft = Text("V", 12.0, TagTypeface, Solid(col), dpiScale);
         dc.DrawText(ft, new Point(cx - ft.Width / 2.0, cy - ft.Height / 2.0));
@@ -915,14 +924,14 @@ public static class SchematicRenderer
         double cy = y + 36.0;
         const double r = 21.0;
 
-        string col = running ? (theme.IsDark ? "#4ADE80" : "#15803D") : inkHex;
+        string col = running ? ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentGreenBrush"] : inkHex;
         Pen p = Pen(col, 1.9);
 
         dc.DrawLine(p, new Point(x + 20, y), new Point(x + 20, cy - 12));
         dc.DrawLine(p, new Point(x + 60, y), new Point(x + 60, cy - 12));
 
         if (running)
-            dc.DrawEllipse(Solid(theme.IsDark ? "#2822C55E" : "#DCFCE7"), p, new Point(cx, cy), r, r);
+            dc.DrawEllipse(Solid(AddAlpha(col, theme.IsDark ? "28" : "24")), p, new Point(cx, cy), r, r);
         else
             dc.DrawEllipse(null, p, new Point(cx, cy), r, r);
 
@@ -938,7 +947,7 @@ public static class SchematicRenderer
         double cy = y + h / 2.0;
         const double r = 24.0;
 
-        string col = running ? (theme.IsDark ? "#4ADE80" : "#15803D") : inkHex;
+        string col = running ? ThemeTokenCatalog.GetChromeTokens(theme.IsDark)["AccentGreenBrush"] : inkHex;
         Pen p = Pen(col, 1.9);
 
         // 3 đầu dây trên U1, V1, W1
@@ -963,8 +972,8 @@ public static class SchematicRenderer
 
         if (running)
         {
-            dc.DrawEllipse(Glow("#5522C55E", "#0022C55E"), null, new Point(cx, cy), r + 10, r + 10);
-            dc.DrawEllipse(Solid(theme.IsDark ? "#2822C55E" : "#DCFCE7"), p, new Point(cx, cy), r, r);
+            dc.DrawEllipse(Glow(AddAlpha(col, "55"), AddAlpha(col, "00")), null, new Point(cx, cy), r + 10, r + 10);
+            dc.DrawEllipse(Solid(AddAlpha(col, theme.IsDark ? "28" : "24")), p, new Point(cx, cy), r, r);
         }
         else
         {

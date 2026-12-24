@@ -23,7 +23,7 @@
         <!-- HEADER -->
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#009999" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
+                <Border Background="{DynamicResource AccentPlcFillBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                     <TextBlock Text="DB" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="White" />
                 </Border>
                 <TextBlock Text="{DynamicResource Str.Plc.CallOptTitle}"
@@ -64,8 +64,8 @@
                         <Border Width="44"
                                 Height="44"
                                 CornerRadius="7"
-                                Background="#0F766E"
-                                BorderBrush="#2DD4BF"
+                                Background="{DynamicResource AccentPlcFillBrush}"
+                                BorderBrush="{DynamicResource AccentPlcTealBrush}"
                                 BorderThickness="1.5"
                                 HorizontalAlignment="Center"
                                 Margin="0,0,0,8">
@@ -76,7 +76,7 @@
                                            FontWeight="Bold"
                                            Foreground="White"
                                            HorizontalAlignment="Center" />
-                                <Border Height="2" Width="22" Background="#99F6E4" CornerRadius="1" Margin="0,2,0,0" />
+                                <Border Height="2" Width="22" Background="#FFFFFF" Opacity="0.85" CornerRadius="1" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
                         <TextBlock Text="{DynamicResource Str.Plc.CallOptSingleInstance}"
@@ -181,7 +181,7 @@
                                    FontFamily="Consolas"
                                    FontSize="11.5"
                                    FontWeight="Bold"
-                                   Foreground="#2DD4BF"
+                                   Foreground="{DynamicResource AccentPlcTealBrush}"
                                    VerticalAlignment="Center"
                                    Margin="10,0,0,0" />
                     </Grid>

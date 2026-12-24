@@ -425,71 +425,46 @@ public partial class PlcLadderEditorControl
 
     private static TiaPalette GetTiaPalette()
     {
-        bool isLight = !ThemeManager.IsEffectiveDark;
-        if (isLight)
-        {
-            return new TiaPalette(
-                IsLight: true,
-                OuterBg: "#F3F4F6",
-                HeaderBg: "#DCDFE4",
-                HeaderFg: "#111827",
-                CommentBg: "#FFFFFF",
-                CommentBorder: "#E2E8F0",
-                CanvasBg: "#FFFFFF",
-                CanvasBorder: "#CBD5E1",
-                WireOffline: "#111827",
-                WireOnlineTrue: "#16A34A",
-                WireOnlineFalse: "#2563EB",
-                BoxFill: "#D8DCE4",
-                BoxHeaderFill: "#C9CFD9",
-                BoxBorderOffline: "#A8B2C1",
-                BoxText: "#111827",
-                PinLabelText: "#111827",
-                ParamStubHex: "#E68A00",
-                AddrTeal: "#008080",
-                SymbolFg: "#111827",
-                LiteralBlue: "#2563EB",
-                LiveBadgeBg: "#C8CDD5",
-                LiveBadgeFg: "#111827",
-                SelectionBlue: "#2563EB");
-        }
-
+        var p = WiringSim.Core.Services.ThemeTokenCatalog.GetLadderPalette(ThemeManager.IsEffectiveDark);
         return new TiaPalette(
-            IsLight: false,
-            OuterBg: "#0B1120",
-            HeaderBg: "#1E293B",
-            HeaderFg: "#F1F5F9",
-            CommentBg: "#0F172A",
-            CommentBorder: "#334155",
-            CanvasBg: "#0F172A",
-            CanvasBorder: "#334155",
-            WireOffline: "#CBD5E1",
-            WireOnlineTrue: "#22C55E",
-            WireOnlineFalse: "#3B82F6",
-            BoxFill: "#1E293B",
-            BoxHeaderFill: "#293548",
-            BoxBorderOffline: "#475569",
-            BoxText: "#F8FAFC",
-            PinLabelText: "#E2E8F0",
-            ParamStubHex: "#F59E0B",
-            AddrTeal: "#2DD4BF",
-            SymbolFg: "#F1F5F9",
-            LiteralBlue: "#60A5FA",
-            LiveBadgeBg: "#334155",
-            LiveBadgeFg: "#F8FAFC",
-            SelectionBlue: "#38BDF8");
+            IsLight: p.IsLight,
+            OuterBg: p.OuterBg,
+            HeaderBg: p.CardHeaderBg,
+            HeaderFg: p.CardHeaderFg,
+            CommentBg: p.CommentBg,
+            CommentBorder: p.CommentBorder,
+            CanvasBg: p.CanvasBg,
+            CanvasBorder: p.CanvasBorder,
+            WireOffline: p.WireOffline,
+            WireOnlineTrue: p.WireOnlineTrue,
+            WireOnlineFalse: p.WireOnlineFalse,
+            BoxFill: p.BoxFill,
+            BoxHeaderFill: p.BoxHeaderFill,
+            BoxBorderOffline: p.BoxBorderOffline,
+            BoxText: p.BoxText,
+            PinLabelText: p.PinLabelText,
+            ParamStubHex: p.ParamStub,
+            AddrTeal: p.AddrTeal,
+            SymbolFg: p.SymbolFg,
+            LiteralBlue: p.LiteralBlue,
+            LiveBadgeBg: p.LiveBadgeBg,
+            LiveBadgeFg: p.LiveBadgeFg,
+            SelectionBlue: p.SelectionBlue);
     }
 
     private void OnTogglePlcThemeClick(object sender, RoutedEventArgs e)
     {
-        ThemeManager.ApplyTheme(ThemeManager.IsEffectiveDark ? AppThemePreference.Light : AppThemePreference.Dark);
+        var next = ThemeManager.IsEffectiveDark ? AppThemePreference.Light : AppThemePreference.Dark;
+        WiringSim.Core.Services.AppSettingsService.SaveThemePreference((int)next);
+        ThemeManager.ApplyTheme(next);
         UpdatePlcThemeButtonLabel();
     }
 
     private void UpdatePlcThemeButtonLabel()
     {
         if (BtnTogglePlcTheme is null) return;
-        BtnTogglePlcTheme.Content = ThemeManager.IsEffectiveDark ? "☀ Light TIA" : "🌙 Dark";
+        BtnTogglePlcTheme.Content = LocalizationManager.Get(
+            ThemeManager.IsEffectiveDark ? "Str.Plc.AvThemeLight" : "Str.Plc.AvThemeDark");
     }
 
     // =========================================================================

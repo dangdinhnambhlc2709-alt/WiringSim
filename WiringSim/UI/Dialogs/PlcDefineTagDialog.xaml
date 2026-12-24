@@ -21,7 +21,7 @@
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#2563EB" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
+                <Border Background="{DynamicResource AccentPrimaryFillBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                     <TextBlock Text="TAG" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="White" />
                 </Border>
                 <TextBlock Text="{DynamicResource Str.Plc.DefineTagTitle}"
@@ -67,7 +67,7 @@
                    Grid.Row="2"
                    Margin="0,6,0,0"
                    FontSize="10.8"
-                   Foreground="#EF4444"
+                   Foreground="{DynamicResource DangerRedBrush}"
                    TextWrapping="Wrap" />
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">

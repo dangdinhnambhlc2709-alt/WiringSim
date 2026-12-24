@@ -173,6 +173,7 @@ public partial class MainWindow : Window
 
         ThemeManager.ThemeChanged += () =>
         {
+            _settings.Theme = ThemeManager.CurrentPreference;
             ThemeManager.ApplyWindowDwmDarkMode(this, ThemeManager.IsEffectiveDark);
             WiringCanvas.InvalidateVisual();
         };
@@ -1015,7 +1016,7 @@ public partial class MainWindow : Window
             _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
             _simEngine.Start();
 
-            ModeStatusBadge.SetResourceReference(Border.BackgroundProperty, "AccentGreenBrush");
+            ModeStatusBadge.SetResourceReference(Border.BackgroundProperty, "AccentSuccessFillBrush");
             TxtModeBadge.Text = LocalizationManager.Get("Str.Badge.Simulate");
             PaletteContainer.IsEnabled = false;
             PaletteContainer.Opacity = 0.45;
@@ -1032,7 +1033,7 @@ public partial class MainWindow : Window
             HideShortCircuitBanner();
             WiringCanvas.SetMode(AppMode.Design);
 
-            ModeStatusBadge.SetResourceReference(Border.BackgroundProperty, "AccentBlueBrush");
+            ModeStatusBadge.SetResourceReference(Border.BackgroundProperty, "AccentPrimaryFillBrush");
             TxtModeBadge.Text = LocalizationManager.Get("Str.Badge.Design");
             PaletteContainer.IsEnabled = true;
             PaletteContainer.Opacity = 1.0;

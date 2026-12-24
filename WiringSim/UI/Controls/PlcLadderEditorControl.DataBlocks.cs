@@ -211,7 +211,7 @@ public partial class PlcLadderEditorControl
         }
 
         // 1. Nhóm GLOBAL DB bên trái
-        DbListStack.Children.Add(BuildDbGroupHeader(LocalizationManager.Get("Str.Plc.DbGroupGlobal"), "#0F766E"));
+        DbListStack.Children.Add(BuildDbGroupHeader(LocalizationManager.Get("Str.Plc.DbGroupGlobal"), "AccentPlcTealBrush"));
         if (globalDbs.Count == 0)
         {
             var emptyTb = new TextBlock
@@ -237,7 +237,7 @@ public partial class PlcLadderEditorControl
                     dbNumber: db.Number,
                     dbName: db.Name,
                     badgeText: badgeText,
-                    badgeHex: db.IsOptimized ? "#0F766E" : "#0284C7",
+                    badgeResourceKey: db.IsOptimized ? "AccentPlcFillBrush" : "AccentPrimaryFillBrush",
                     isSelected: isSel,
                     onClick: () =>
                     {
@@ -250,7 +250,7 @@ public partial class PlcLadderEditorControl
         }
 
         // 2. Nhóm INSTANCE DB (CHỈ ĐỌC) bên trái (R1 / BH-09)
-        DbListStack.Children.Add(BuildDbGroupHeader(LocalizationManager.Get("Str.Plc.DbGroupInstance"), "#D97706"));
+        DbListStack.Children.Add(BuildDbGroupHeader(LocalizationManager.Get("Str.Plc.DbGroupInstance"), "AccentWarningBrush"));
         if (instanceDbs.Count == 0)
         {
             var emptyInst = new TextBlock
@@ -273,7 +273,7 @@ public partial class PlcLadderEditorControl
                     dbNumber: inst.DbNumber,
                     dbName: $"{inst.Name} ({inst.DataType})",
                     badgeText: roBadge,
-                    badgeHex: "#B45309",
+                    badgeResourceKey: "AccentWarningFillBrush",
                     isSelected: isSel,
                     onClick: () =>
                     {
@@ -332,20 +332,24 @@ public partial class PlcLadderEditorControl
         ChkSelectedDbOptimized.IsEnabled = enabled;
     }
 
-    private static TextBlock BuildDbGroupHeader(string text, string accentHex) => new()
+    private static TextBlock BuildDbGroupHeader(string text, string accentResourceKey)
     {
-        Text = text,
-        FontSize = 10.2,
-        FontWeight = FontWeights.Bold,
-        Foreground = CreateBrush(accentHex),
-        Margin = new Thickness(4, 8, 4, 4)
-    };
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 10.2,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(4, 8, 4, 4)
+        };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, accentResourceKey);
+        return tb;
+    }
 
     private Border BuildDbListItem(
         int dbNumber,
         string dbName,
         string badgeText,
-        string badgeHex,
+        string badgeResourceKey,
         bool isSelected,
         Action onClick)
     {
@@ -360,10 +364,10 @@ public partial class PlcLadderEditorControl
             FontFamily = new FontFamily("Consolas"),
             FontSize = 11,
             FontWeight = FontWeights.Bold,
-            Foreground = CreateBrush("#0F766E"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0)
         };
+        numTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentPlcTealBrush");
         Grid.SetColumn(numTb, 0);
         row.Children.Add(numTb);
 
@@ -381,7 +385,6 @@ public partial class PlcLadderEditorControl
 
         var badge = new Border
         {
-            Background = CreateBrush(badgeHex),
             CornerRadius = new CornerRadius(3),
             Padding = new Thickness(4, 1, 4, 1),
             Margin = new Thickness(5, 0, 0, 0),
@@ -394,6 +397,7 @@ public partial class PlcLadderEditorControl
                 Foreground = Brushes.White
             }
         };
+        badge.SetResourceReference(Border.BackgroundProperty, badgeResourceKey);
         Grid.SetColumn(badge, 2);
         row.Children.Add(badge);
 
@@ -407,10 +411,7 @@ public partial class PlcLadderEditorControl
             Child = row
         };
         card.SetResourceReference(Border.BackgroundProperty, isSelected ? "MenuHoverBrush" : "AppBgBrush");
-        if (isSelected)
-            card.BorderBrush = CreateBrush("#0F766E");
-        else
-            card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+        card.SetResourceReference(Border.BorderBrushProperty, isSelected ? "AccentPlcTealBrush" : "BorderSubtleBrush");
 
         card.MouseLeftButtonDown += (_, e) =>
         {
@@ -426,7 +427,7 @@ public partial class PlcLadderEditorControl
 
         TxtDbSelectedTitle.Text = $"\"{db.Name}\" (%DB{db.Number})";
         DbSelectedBadge.Visibility = Visibility.Visible;
-        DbSelectedBadge.Background = CreateBrush(db.IsOptimized ? "#0F766E" : "#0284C7");
+        DbSelectedBadge.SetResourceReference(Border.BackgroundProperty, db.IsOptimized ? "AccentPlcFillBrush" : "AccentPrimaryFillBrush");
         TxtDbSelectedBadge.Text = db.IsOptimized
             ? LocalizationManager.Get("Str.Plc.DbBadgeOptimized")
             : LocalizationManager.Get("Str.Plc.DbBadgeStandard");
@@ -479,7 +480,7 @@ public partial class PlcLadderEditorControl
 
         TxtDbSelectedTitle.Text = $"\"{inst.Name}\" (%DB{inst.DbNumber}) — {inst.DataType}";
         DbSelectedBadge.Visibility = Visibility.Visible;
-        DbSelectedBadge.Background = CreateBrush("#B45309");
+        DbSelectedBadge.SetResourceReference(Border.BackgroundProperty, "AccentWarningFillBrush");
         TxtDbSelectedBadge.Text = LocalizationManager.Get("Str.Plc.DbBadgeReadOnly");
 
         DbGlobalPropsBar.Visibility = Visibility.Collapsed;
@@ -546,11 +547,10 @@ public partial class PlcLadderEditorControl
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase)
-                    ? CreateBrush("#22C55E")
-                    : CreateBrush("#94A3B8"),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            liveTb.SetResourceReference(TextBlock.ForegroundProperty,
+                liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? "AccentGreenBrush" : "TextSecondaryBrush");
             Grid.SetColumn(liveTb, 3);
             g.Children.Add(liveTb);
             _dbFieldLiveTextBlocks[operand] = liveTb;
@@ -619,10 +619,8 @@ public partial class PlcLadderEditorControl
             BorderThickness = new Thickness(1)
         };
         border.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
-        if (layoutRow is not null && (layoutRow.HasOverlap || layoutRow.IsOutOfRange))
-            border.BorderBrush = CreateBrush("#EF4444");
-        else
-            border.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+        border.SetResourceReference(Border.BorderBrushProperty,
+            layoutRow is not null && (layoutRow.HasOverlap || layoutRow.IsOutOfRange) ? "DangerRedBrush" : "BorderSubtleBrush");
 
         var g = CreateGlobalDbFieldGrid(showOffset);
 
@@ -830,13 +828,12 @@ public partial class PlcLadderEditorControl
             FontFamily = new FontFamily("Consolas"),
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase)
-                ? CreateBrush("#22C55E")
-                : CreateBrush("#94A3B8"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0, 4, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        liveTb.SetResourceReference(TextBlock.ForegroundProperty,
+            liveVal.StartsWith("TRUE", StringComparison.OrdinalIgnoreCase) ? "AccentGreenBrush" : "TextSecondaryBrush");
         Grid.SetColumn(liveTb, 6);
         g.Children.Add(liveTb);
 
@@ -922,8 +919,9 @@ public partial class PlcLadderEditorControl
         if (IsKeyboardFocusWithinDbInputs()) return;
 
         bool canMonitor = _isSimulating && _plc.IsPowered;
-        var greenBrush = CreateBrush("#22C55E");
-        var mutedBrush = CreateBrush("#94A3B8");
+        var tokens = WiringSim.Core.Services.ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        var greenBrush = CreateBrush(tokens["AccentGreenBrush"]);
+        var mutedBrush = CreateBrush(tokens["TextSecondaryBrush"]);
 
         foreach (var (operand, tb) in _dbFieldLiveTextBlocks)
         {

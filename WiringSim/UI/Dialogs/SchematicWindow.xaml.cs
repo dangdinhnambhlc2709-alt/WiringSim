@@ -97,7 +97,7 @@ public partial class SchematicWindow : Window
         if (!isDesign)
             QuickLinkBar.Visibility = Visibility.Collapsed;
 
-        ModeBadge.SetResourceReference(Border.BackgroundProperty, isDesign ? "AccentBlueBrush" : "AccentGreenBrush");
+        ModeBadge.SetResourceReference(Border.BackgroundProperty, isDesign ? "AccentPrimaryFillBrush" : "AccentSuccessFillBrush");
         TxtModeBadge.Text = LocalizationManager.Get(isDesign ? "Str.Badge.Design" : "Str.Badge.Simulate");
     }
 
@@ -129,12 +129,21 @@ public partial class SchematicWindow : Window
         NetlistResultPanel.Visibility = Visibility.Visible;
         TxtNetlistSummary.Text = result.SummaryText;
 
-        NetlistBanner.Background = result.Status switch
+        if (result.Status == NetlistCheckStatus.Passed)
         {
-            NetlistCheckStatus.Passed => Controls.SchematicRenderer.Solid("#059669"),
-            NetlistCheckStatus.EmptySchematic => Controls.SchematicRenderer.Solid("#475569"),
-            _ => Controls.SchematicRenderer.Solid("#DC2626")
-        };
+            NetlistBanner.SetResourceReference(Border.BackgroundProperty, "AccentSuccessFillBrush");
+            TxtNetlistSummary.Foreground = Brushes.White;
+        }
+        else if (result.Status == NetlistCheckStatus.EmptySchematic)
+        {
+            NetlistBanner.SetResourceReference(Border.BackgroundProperty, "SubtleSurfaceBrush");
+            TxtNetlistSummary.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        }
+        else
+        {
+            NetlistBanner.SetResourceReference(Border.BackgroundProperty, "AccentDangerFillBrush");
+            TxtNetlistSummary.Foreground = Brushes.White;
+        }
 
         LstNetlistIssues.Items.Clear();
         if (result.IsPassed)
@@ -143,9 +152,9 @@ public partial class SchematicWindow : Window
             {
                 Text = LocalizationManager.Get("Str.Sch.Netlist.AllMatchHint"),
                 FontSize = 11.5,
-                Foreground = Controls.SchematicRenderer.Solid("#10B981"),
                 Margin = new Thickness(6, 6, 6, 6)
             };
+            okRow.SetResourceReference(TextBlock.ForegroundProperty, "AccentGreenBrush");
             LstNetlistIssues.Items.Add(okRow);
             SchematicCanvas.HighlightNetlistIssue(null);
             NetlistIssueSelected?.Invoke(null);
@@ -154,17 +163,16 @@ public partial class SchematicWindow : Window
 
         foreach (var issue in result.Issues)
         {
-            string badgeHex = issue.Kind switch
+            string badgeResourceKey = issue.Kind switch
             {
-                NetlistIssueKind.MissingConnection => "#EF4444",
-                NetlistIssueKind.ExtraConnection => "#F59E0B",
-                _ => "#8B5CF6"
+                NetlistIssueKind.MissingConnection => "AccentDangerFillBrush",
+                NetlistIssueKind.ExtraConnection => "AccentWarningFillBrush",
+                _ => "AccentPrimaryFillBrush"
             };
 
             var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2) };
             var badge = new Border
             {
-                Background = Controls.SchematicRenderer.Solid(badgeHex),
                 CornerRadius = new CornerRadius(3),
                 Padding = new Thickness(6, 1.5, 6, 1.5),
                 Margin = new Thickness(0, 0, 8, 0),
@@ -176,6 +184,7 @@ public partial class SchematicWindow : Window
                     Foreground = Brushes.White
                 }
             };
+            badge.SetResourceReference(Border.BackgroundProperty, badgeResourceKey);
             var desc = new TextBlock
             {
                 Text = issue.Description,
