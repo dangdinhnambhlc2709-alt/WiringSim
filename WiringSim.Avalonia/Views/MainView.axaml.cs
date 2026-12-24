@@ -39,6 +39,8 @@ public partial class MainView : UserControl
     private bool _updatingVfdSlider;
     private int _paletteColumns = 2;
     private int _plcMonitorTickDivider;
+    private bool _statusRepeatsProjectTitle;
+    private double _lastLayoutWidth;
 
     private AppUpdateCheckResult? _latestUpdateResult;
     private bool _isCheckingUpdates;
@@ -67,7 +69,7 @@ public partial class MainView : UserControl
         WiringCanvas.CircuitModified += OnCircuitModified;
         WiringCanvas.SelectionChanged += UpdateHudState;
         WiringCanvas.UserInteractedInSimulation += OnUserInteractedInSimulation;
-        WiringCanvas.StatusMessageChanged += msg => TxtStatusMessage.Text = msg;
+        WiringCanvas.StatusMessageChanged += msg => SetStatusMessage(msg);
         WiringCanvas.ZoomChanged += z => TxtZoomInfo.Text = $"{Math.Round(z * 100)}%";
         WiringCanvas.VfdControlRequested += OpenVfdOverlay;
         WiringCanvas.PlcControlRequested += OpenPlcLadderForComponent;
@@ -131,11 +133,29 @@ public partial class MainView : UserControl
         ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
     }
 
+    private void SetStatusMessage(string? msg, bool forceRepeatTitle = false)
+    {
+        string clean = msg ?? string.Empty;
+        _statusRepeatsProjectTitle = forceRepeatTitle
+            || (!string.IsNullOrWhiteSpace(_projectTitle) && clean.Contains(_projectTitle, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrWhiteSpace(TxtProjectName.Text) && clean.Contains(TxtProjectName.Text, StringComparison.OrdinalIgnoreCase));
+
+        TxtStatusMessage.Text = clean;
+        double effectiveWidth = _lastLayoutWidth > 0 ? _lastLayoutWidth : Bounds.Width;
+        TxtStatusMessage.IsVisible = effectiveWidth >= 1050.0
+            && !_statusRepeatsProjectTitle
+            && !string.IsNullOrWhiteSpace(clean);
+    }
+
     private void ApplyResponsiveLayout(double width, double height)
     {
         if (width < 100) return;
 
+        _lastLayoutWidth = width;
         bool isWideOrTablet = width >= 800.0;
+        bool isCompactStatus = width < 1050.0;
+        bool isPortraitNarrow = width < 640.0;
+        bool isIconOnlyBottomActions = width < 420.0;
 
         // 1. Chiều rộng Ngăn kéo Menu chính co giãn theo kích thước màn hình
         MainMenuDrawer.Width = isWideOrTablet
@@ -154,9 +174,46 @@ public partial class MainView : UserControl
             BuildComponentPalette();
         }
 
-        // 3. Thanh trạng thái đáy tự thu gọn để không bị cắt chữ trên màn hình nhỏ
-        TxtStatusMessage.IsVisible = isWideOrTablet;
-        TxtProjectName.MaxWidth = isWideOrTablet ? 200.0 : 120.0;
+        // 3. Thanh đáy & thanh trạng thái responsive (chống chồng đè ở mọi độ rộng)
+        TxtBtnRotate.IsVisible = !isIconOnlyBottomActions;
+        TxtBtnDelete.IsVisible = !isIconOnlyBottomActions;
+
+        if (isPortraitNarrow)
+        {
+            BottomHudGrid.RowSpacing = 6.0;
+            Grid.SetRow(StatusPillBorder, 0);
+            Grid.SetColumn(StatusPillBorder, 0);
+            Grid.SetColumnSpan(StatusPillBorder, 2);
+            StatusPillBorder.HorizontalAlignment = HorizontalAlignment.Left;
+
+            Grid.SetRow(BottomActionsPanel, 1);
+            Grid.SetColumn(BottomActionsPanel, 0);
+            Grid.SetColumnSpan(BottomActionsPanel, 2);
+            BottomActionsPanel.HorizontalAlignment = HorizontalAlignment.Left;
+
+            TxtCircuitStats.IsVisible = false;
+            TxtStatusMessage.IsVisible = false;
+            TxtProjectName.MaxWidth = Math.Max(110.0, width - 210.0);
+        }
+        else
+        {
+            BottomHudGrid.RowSpacing = 0.0;
+            Grid.SetRow(BottomActionsPanel, 0);
+            Grid.SetColumn(BottomActionsPanel, 0);
+            Grid.SetColumnSpan(BottomActionsPanel, 1);
+            BottomActionsPanel.HorizontalAlignment = HorizontalAlignment.Left;
+
+            Grid.SetRow(StatusPillBorder, 0);
+            Grid.SetColumn(StatusPillBorder, 1);
+            Grid.SetColumnSpan(StatusPillBorder, 1);
+            StatusPillBorder.HorizontalAlignment = HorizontalAlignment.Right;
+
+            TxtCircuitStats.IsVisible = true;
+            TxtProjectName.MaxWidth = isCompactStatus ? 170.0 : 200.0;
+            TxtStatusMessage.IsVisible = !isCompactStatus
+                && !_statusRepeatsProjectTitle
+                && !string.IsNullOrWhiteSpace(TxtStatusMessage.Text);
+        }
 
         // 4. Giới hạn chiều cao modal hợp lý trên màn hình ngang
         PresetsCard.MaxHeight = Math.Max(260.0, height - 48.0);
@@ -206,7 +263,8 @@ public partial class MainView : UserControl
             _suppressDirtyTracking = false;
         }
 
-        TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.NewCanvas");
+        UpdateProjectLabel();
+        SetStatusMessage(LocalizationManager.Get("Str.Status.NewCanvas"));
         UpdateHudState();
     }
 
@@ -293,7 +351,7 @@ public partial class MainView : UserControl
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
         if (storage is null || !storage.CanOpen)
         {
-            TxtStatusMessage.Text = "StorageProvider unavailable.";
+            SetStatusMessage("StorageProvider unavailable.");
             return;
         }
 
@@ -336,12 +394,13 @@ public partial class MainView : UserControl
                 _suppressDirtyTracking = false;
             }
 
-            TxtStatusMessage.Text = LocalizationManager.Format("Str.Status.LoadedFile", _projectTitle, comps.Count, wires.Count);
+            UpdateProjectLabel();
+            SetStatusMessage(LocalizationManager.Format("Str.Status.LoadedFile", _projectTitle, comps.Count, wires.Count));
             UpdateHudState();
         }
         catch (Exception ex)
         {
-            TxtStatusMessage.Text = LocalizationManager.Format("Str.Dialog.FileError", ex.Message);
+            SetStatusMessage(LocalizationManager.Format("Str.Dialog.FileError", ex.Message));
         }
     }
 
@@ -350,7 +409,7 @@ public partial class MainView : UserControl
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
         if (storage is null || !storage.CanSave)
         {
-            TxtStatusMessage.Text = "StorageProvider unavailable.";
+            SetStatusMessage("StorageProvider unavailable.");
             return false;
         }
 
@@ -393,13 +452,14 @@ public partial class MainView : UserControl
             _currentStorageFile = target;
             _projectTitle = titleToSave;
             _isDirty = false;
-            TxtStatusMessage.Text = LocalizationManager.Format("Str.Status.SavedFile", target.Name);
+            UpdateProjectLabel();
+            SetStatusMessage(LocalizationManager.Format("Str.Status.SavedFile", target.Name));
             UpdateHudState();
             return true;
         }
         catch (Exception ex)
         {
-            TxtStatusMessage.Text = LocalizationManager.Format("Str.Dialog.FileError", ex.Message);
+            SetStatusMessage(LocalizationManager.Format("Str.Dialog.FileError", ex.Message));
             return false;
         }
     }
@@ -431,14 +491,14 @@ public partial class MainView : UserControl
             _simEngine.BindCircuit(WiringCanvas.Components, WiringCanvas.Wires);
             _simEngine.Start();
             WiringCanvas.SetAnimationRunning(true);
-            TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.ModeSim");
+            SetStatusMessage(LocalizationManager.Get("Str.Status.ModeSim"));
         }
         else
         {
             _isSimPaused = false;
             _simEngine.Stop();
             WiringCanvas.SetAnimationRunning(false);
-            TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.ModeDesign");
+            SetStatusMessage(LocalizationManager.Get("Str.Status.ModeDesign"));
         }
 
         UpdateHudState();
@@ -590,7 +650,7 @@ public partial class MainView : UserControl
 
         if (plc is null)
         {
-            TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.NoPlcInCircuit");
+            SetStatusMessage(LocalizationManager.Get("Str.Av.NoPlcInCircuit"));
             PaletteBackdrop.IsVisible = true;
             return;
         }
@@ -612,14 +672,14 @@ public partial class MainView : UserControl
     private void OnUndoClick(object? sender, RoutedEventArgs e)
     {
         WiringCanvas.Undo();
-        TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.Undone");
+        SetStatusMessage(LocalizationManager.Get("Str.Status.Undone"));
         UpdateHudState();
     }
 
     private void OnRedoClick(object? sender, RoutedEventArgs e)
     {
         WiringCanvas.Redo();
-        TxtStatusMessage.Text = LocalizationManager.Get("Str.Status.Redone");
+        SetStatusMessage(LocalizationManager.Get("Str.Status.Redone"));
         UpdateHudState();
     }
 
@@ -746,7 +806,7 @@ public partial class MainView : UserControl
             if (isManual)
             {
                 BtnMenuCheckUpdate.IsEnabled = false;
-                TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.UpdateChecking");
+                SetStatusMessage(LocalizationManager.Get("Str.Av.UpdateChecking"));
             }
 
             var result = await GitHubUpdateService.CheckForUpdateAsync();
@@ -858,12 +918,12 @@ public partial class MainView : UserControl
             if (launcher is not null && Uri.TryCreate(_latestUpdateResult.BestDownloadUrl, UriKind.Absolute, out var uri))
             {
                 await launcher.LaunchUriAsync(uri);
-                TxtStatusMessage.Text = LocalizationManager.Get("Str.Av.UpdateBrowserOpened");
+                SetStatusMessage(LocalizationManager.Get("Str.Av.UpdateBrowserOpened"));
             }
         }
         catch (Exception ex)
         {
-            TxtStatusMessage.Text = TextSanitizer.Clean(ex.Message);
+            SetStatusMessage(TextSanitizer.Clean(ex.Message));
         }
     }
 
@@ -993,7 +1053,7 @@ public partial class MainView : UserControl
                     if (WiringCanvas.CurrentMode == AppMode.Simulation)
                         SetAppMode(AppMode.Design);
                     var added = WiringCanvas.AddComponentAtViewportCenter(captured);
-                    TxtStatusMessage.Text = $"+ {added.DisplayName} ({captured.Title})";
+                    SetStatusMessage($"+ {added.DisplayName} ({captured.Title})");
                     PaletteBackdrop.IsVisible = false;
                 };
 
@@ -1091,7 +1151,8 @@ public partial class MainView : UserControl
             _suppressDirtyTracking = false;
         }
 
-        TxtStatusMessage.Text = TextSanitizer.Clean(LocalizationManager.Format("Str.Status.PresetLoaded", preset.Name));
+        UpdateProjectLabel();
+        SetStatusMessage(TextSanitizer.Clean(LocalizationManager.Format("Str.Status.PresetLoaded", preset.Name)));
         UpdateHudState();
     }
 

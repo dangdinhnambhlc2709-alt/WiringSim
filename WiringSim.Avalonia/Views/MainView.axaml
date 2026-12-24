@@ -218,51 +218,66 @@
                 </Grid>
             </Border>
 
-            <!-- Cụm 4 nút thao tác nhanh góc dưới-trái -->
-            <StackPanel Orientation="Horizontal"
-                        Spacing="8"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Bottom">
-                <Button x:Name="BtnUndo" Classes="HudBtn" Width="44" Padding="0" Click="OnUndoClick">
-                    <controls:AppIcon Data="{StaticResource Icon.Undo}" Width="18" Height="18" />
-                </Button>
-                <Button x:Name="BtnRedo" Classes="HudBtn" Width="44" Padding="0" Click="OnRedoClick">
-                    <controls:AppIcon Data="{StaticResource Icon.Redo}" Width="18" Height="18" />
-                </Button>
-                <Button x:Name="BtnRotate" Classes="HudBtn" Click="OnRotateClick">
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <controls:AppIcon Data="{StaticResource Icon.Rotate}" Width="17" Height="17" />
-                        <TextBlock x:Name="TxtBtnRotate" Text="Rotate" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="BtnDelete" Classes="HudBtn" Click="OnDeleteClick">
-                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="17" Height="17" />
-                        <TextBlock x:Name="TxtBtnDelete" Text="Delete" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-
-            <!-- Thanh trạng thái góc dưới-phải (tự rút gọn trên điện thoại nhỏ) -->
-            <Border x:Name="StatusPillBorder"
-                    VerticalAlignment="Bottom"
-                    HorizontalAlignment="Right"
-                    Padding="12,7"
-                    CornerRadius="10"
-                    Background="{DynamicResource SurfaceBgBrush}"
-                    BorderBrush="{DynamicResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    IsHitTestVisible="False">
-                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtProjectName" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TxtModeBadge" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
-                    <TextBlock x:Name="TxtStatusMessage" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="TxtCircuitStats" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
-                               FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
-                    <TextBlock x:Name="TxtZoomInfo" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center"
-                               FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" Text="100%" />
+            <!-- Thanh đáy responsive: 1 hàng chống chồng đè (>=640dp) / 2 hàng gọn (<640dp portrait) -->
+            <Grid x:Name="BottomHudGrid"
+                  VerticalAlignment="Bottom"
+                  RowDefinitions="Auto,Auto"
+                  ColumnDefinitions="Auto,*"
+                  ColumnSpacing="8"
+                  RowSpacing="0">
+                <!-- Cụm 4 nút thao tác nhanh góc dưới-trái -->
+                <StackPanel x:Name="BottomActionsPanel"
+                            Grid.Row="0"
+                            Grid.Column="0"
+                            Grid.ColumnSpan="1"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom">
+                    <Button x:Name="BtnUndo" Classes="HudBtn" Width="44" Padding="0" Click="OnUndoClick">
+                        <controls:AppIcon Data="{StaticResource Icon.Undo}" Width="18" Height="18" />
+                    </Button>
+                    <Button x:Name="BtnRedo" Classes="HudBtn" Width="44" Padding="0" Click="OnRedoClick">
+                        <controls:AppIcon Data="{StaticResource Icon.Redo}" Width="18" Height="18" />
+                    </Button>
+                    <Button x:Name="BtnRotate" Classes="HudBtn" Click="OnRotateClick">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Rotate}" Width="17" Height="17" />
+                            <TextBlock x:Name="TxtBtnRotate" Text="Rotate" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnDelete" Classes="HudBtn" Click="OnDeleteClick">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <controls:AppIcon Data="{StaticResource Icon.Trash}" Width="17" Height="17" />
+                            <TextBlock x:Name="TxtBtnDelete" Text="Delete" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
-            </Border>
+
+                <!-- Thanh trạng thái góc dưới-phải (tự rút gọn trên điện thoại nhỏ) -->
+                <Border x:Name="StatusPillBorder"
+                        Grid.Row="0"
+                        Grid.Column="1"
+                        Grid.ColumnSpan="1"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Right"
+                        Padding="12,7"
+                        CornerRadius="10"
+                        Background="{DynamicResource SurfaceBgBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtProjectName" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="TxtModeBadge" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtStatusMessage" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="TxtCircuitStats" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                                   FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" />
+                        <TextBlock x:Name="TxtZoomInfo" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBlueBrush}" VerticalAlignment="Center"
+                                   FontFamily="avares://WiringSim.Avalonia/Assets/Fonts#JetBrains Mono" Text="100%" />
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- =============================================================== -->

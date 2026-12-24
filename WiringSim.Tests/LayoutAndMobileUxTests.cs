@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using WiringSim.Models;
 using WiringSim.Models.Enums;
 using WiringSim.Models.Presets;
@@ -8,6 +9,7 @@ namespace WiringSim.Tests;
 /// <summary>
 /// Bộ kiểm thử tự động cho POST-FEAT-006 (Layout &amp; Mobile UX):
 /// - S73 (L1): Kiểm 0 chồng đè thân thiết bị và 0 chồng đè nhãn tên trên cả 7/7 mạch mẫu.
+/// - S74 (L2): Kiểm cấu trúc thanh đáy BottomHudGrid chống chồng đè, breakpoint responsive, helper SetStatusMessage khử lặp tên mạch &amp; tripwires.
 /// </summary>
 public class LayoutAndMobileUxTests
 {
@@ -94,6 +96,121 @@ public class LayoutAndMobileUxTests
         Assert.True(km3.Left - km2.Right >= 60.0, $"Expected KM2->KM3 gap >= 60 px, actual = {km3.Left - km2.Right:0.#} px.");
     }
 
+    [Fact]
+    public void S74_AvaloniaBottomStatusBar_NonOverlappingGrid_ResponsiveBreakpoints_AndNoDuplicateTitle()
+    {
+        string repoRoot = FindRepoRoot();
+        string axamlPath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "MainView.axaml");
+        string codePath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "MainView.axaml.cs");
+        string schematicCodePath = Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "SchematicView.axaml.cs");
+
+        string axaml = File.ReadAllText(axamlPath);
+        string codeRaw = File.ReadAllText(codePath);
+        string code = StripCSharpComments(codeRaw);
+        string schematicCode = StripCSharpComments(File.ReadAllText(schematicCodePath));
+
+        // 1. MainView.axaml: BottomHudGrid với RowDefinitions="Auto,Auto", ColumnDefinitions="Auto,*",
+        //    BottomActionsPanel ở Column 0 (chứa BtnUndo/BtnRedo/BtnRotate/BtnDelete) và StatusPillBorder ở Column 1.
+        Match bottomGridMatch = Regex.Match(axaml, @"<Grid\s+x:Name=""BottomHudGrid""[\s\S]*?>");
+        Assert.True(bottomGridMatch.Success, "MainView.axaml must define <Grid x:Name=\"BottomHudGrid\" ...>.");
+        Assert.Contains("RowDefinitions=\"Auto,Auto\"", bottomGridMatch.Value);
+        Assert.Contains("ColumnDefinitions=\"Auto,*\"", bottomGridMatch.Value);
+
+        Match actionsMatch = Regex.Match(axaml, @"<StackPanel\s+x:Name=""BottomActionsPanel""[\s\S]*?</StackPanel>\s*</Button>\s*</StackPanel>");
+        Assert.True(actionsMatch.Success, "BottomHudGrid must contain <StackPanel x:Name=\"BottomActionsPanel\" ...>.");
+        Assert.Contains("Grid.Column=\"0\"", actionsMatch.Value);
+        Assert.Contains("x:Name=\"BtnUndo\"", actionsMatch.Value);
+        Assert.Contains("x:Name=\"BtnRedo\"", actionsMatch.Value);
+        Assert.Contains("x:Name=\"BtnRotate\"", actionsMatch.Value);
+        Assert.Contains("x:Name=\"BtnDelete\"", actionsMatch.Value);
+
+        Match pillMatch = Regex.Match(axaml, @"<Border\s+x:Name=""StatusPillBorder""[\s\S]*?>");
+        Assert.True(pillMatch.Success, "MainView.axaml must contain <Border x:Name=\"StatusPillBorder\" ...>.");
+        Assert.Contains("Grid.Column=\"1\"", pillMatch.Value);
+
+        // 2. MainView.axaml.cs: ApplyResponsiveLayout tách riêng 3 ngưỡng (< 1050, < 640, < 420) và SetColumnSpan(..., 2).
+        string applyResponsiveBody = ExtractMethodBody(code, "private void ApplyResponsiveLayout(");
+        Assert.Matches(@"bool\s+isCompactStatus\s*=\s*width\s*<\s*1050(\.0)?\s*;", applyResponsiveBody);
+        Assert.Matches(@"bool\s+isPortraitNarrow\s*=\s*width\s*<\s*640(\.0)?\s*;", applyResponsiveBody);
+        Assert.Matches(@"width\s*<\s*420(\.0)?\b", applyResponsiveBody);
+        Assert.DoesNotMatch(@"width\s*<\s*340(\.0)?\b", applyResponsiveBody);
+        Assert.Matches(@"Grid\.SetColumnSpan\(\s*StatusPillBorder\s*,\s*2\s*\)", applyResponsiveBody);
+        Assert.Matches(@"Grid\.SetColumnSpan\(\s*BottomActionsPanel\s*,\s*2\s*\)", applyResponsiveBody);
+
+        // 3. Helper SetStatusMessage( duy nhất gán TxtStatusMessage.Text = và kiểm _statusRepeatsProjectTitle.
+        Assert.Contains("_statusRepeatsProjectTitle", code);
+        string setStatusBody = ExtractMethodBody(code, "private void SetStatusMessage(");
+        Assert.Contains("_statusRepeatsProjectTitle", setStatusBody);
+        Assert.Contains("TxtStatusMessage.Text =", setStatusBody);
+
+        int directStatusAssignCount = Regex.Matches(code, @"\bTxtStatusMessage\.Text\s*=").Count;
+        Assert.Equal(1, directStatusAssignCount);
+
+        Assert.Matches(@"StatusMessageChanged\s*\+=\s*msg\s*=>\s*SetStatusMessage\(\s*msg\s*\)", code);
+        string loadPresetBody = ExtractMethodBody(code, "private void LoadPreset(");
+        Assert.Contains("SetStatusMessage(", loadPresetBody);
+        string openProjectBody = ExtractMethodBody(code, "private async Task OpenProjectAsync(");
+        Assert.Contains("SetStatusMessage(", openProjectBody);
+
+        // 4. Tripwires bảo toàn (S40, S64, S69, S72).
+        string safeAreaBody = ExtractMethodBody(code, "private void ApplySafeAreaInsets(");
+        Assert.Contains("insets.Left", safeAreaBody);
+        Assert.Contains("insets.Top", safeAreaBody);
+        Assert.Contains("insets.Right", safeAreaBody);
+        Assert.Contains("insets.Bottom", safeAreaBody);
+
+        string toggleThemeBody = ExtractMethodBody(code, "private void OnToggleThemeClick(");
+        Assert.Contains("AppSettingsService.SaveThemePreference(", toggleThemeBody);
+
+        string applyChromeBody = ExtractMethodBody(code, "private void ApplyUiChromeTheme(");
+        Assert.Contains("ThemeTokenCatalog", applyChromeBody);
+
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+        {
+            Assert.DoesNotContain(bannedHex, axaml, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(bannedHex, code, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.DoesNotMatch(@"\bisVi\s*\?", code);
+        Assert.Contains("ThemeManager.ThemeChanged -= RefreshTheme;", schematicCode);
+    }
+
     private static bool RectsOverlap(SimRect a, SimRect b) =>
         a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WiringSim.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Cannot locate WiringSim.sln from AppContext.BaseDirectory.");
+    }
+
+    private static string StripCSharpComments(string source) =>
+        Regex.Replace(source, @"/\*[\s\S]*?\*/|//[^\r\n]*", string.Empty);
+
+    private static string ExtractMethodBody(string source, string signaturePrefix)
+    {
+        int start = source.IndexOf(signaturePrefix, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Method signature not found: {signaturePrefix}");
+        int braceStart = source.IndexOf('{', start);
+        Assert.True(braceStart >= 0, $"Opening brace not found for: {signaturePrefix}");
+
+        int depth = 0;
+        for (int i = braceStart; i < source.Length; i++)
+        {
+            if (source[i] == '{') depth++;
+            else if (source[i] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return source.Substring(braceStart, i - braceStart + 1);
+            }
+        }
+        throw new InvalidOperationException($"Unbalanced braces for: {signaturePrefix}");
+    }
 }
