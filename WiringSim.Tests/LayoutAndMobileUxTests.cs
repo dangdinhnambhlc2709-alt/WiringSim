@@ -553,6 +553,154 @@ public class LayoutAndMobileUxTests
         Assert.Contains("RebuildTagsUi();", refreshBody, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void S79_PlcLadderView_ResponsiveToolbars_NoDownloadClip_AndSafeAreaPreserved()
+    {
+        string repoRoot = FindRepoRoot();
+        string plcAxamlRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8);
+        string plcAxaml = StripXmlComments(plcAxamlRaw);
+        string plcCs = StripCSharpCommentsPreservingStrings(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8));
+
+        // 1. Top toolbar uses responsive 2-row PlcHeaderGrid with PlcHeaderNavPanel & PlcHeaderActionPanel (0 ScrollViewer wrapper)
+        int headerStart = plcAxaml.IndexOf("<Border x:Name=\"PlcHeaderBorder\"", StringComparison.Ordinal);
+        int tabLadderStart = plcAxaml.IndexOf("<Grid x:Name=\"TabLadderPanel\"", StringComparison.Ordinal);
+        Assert.True(headerStart >= 0 && tabLadderStart > headerStart, "PlcHeaderBorder / TabLadderPanel section not found.");
+        string headerSection = plcAxaml[headerStart..tabLadderStart];
+        Assert.Contains("<Grid x:Name=\"PlcHeaderGrid\"", headerSection, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"PlcHeaderNavPanel\"", headerSection, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"PlcHeaderActionPanel\"", headerSection, StringComparison.Ordinal);
+        Assert.DoesNotContain("<ScrollViewer", headerSection, StringComparison.Ordinal);
+        Assert.Contains("<Button x:Name=\"BtnTabTags\"", headerSection, StringComparison.Ordinal);
+        Assert.Contains("<Button x:Name=\"BtnDownload\"", headerSection, StringComparison.Ordinal);
+
+        // 2. SizeChanged -> OnViewSizeChanged -> ApplyResponsiveLayout with 1150 and 640 breakpoints
+        string ctorBody = ExtractMethodBody(plcCs, "public PlcLadderView()");
+        Assert.Contains("SizeChanged += OnViewSizeChanged;", ctorBody, StringComparison.Ordinal);
+
+        string sizeChangedBody = ExtractMethodBody(plcCs, "private void OnViewSizeChanged(");
+        Assert.Contains("ApplyResponsiveLayout(", sizeChangedBody, StringComparison.Ordinal);
+
+        string responsiveBody = ExtractMethodBody(plcCs, "private void ApplyResponsiveLayout(");
+        Assert.Contains("1150", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("640", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("PlcHeaderGrid", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetRow(PlcHeaderNavPanel", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetColumn(PlcHeaderNavPanel", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetColumnSpan(PlcHeaderNavPanel", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetRow(PlcHeaderActionPanel", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetColumn(PlcHeaderActionPanel", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("Grid.SetColumnSpan(PlcHeaderActionPanel", responsiveBody, StringComparison.Ordinal);
+
+        // 3. BottomToolbarBorder uses HorizontalScrollBarVisibility="Hidden" and uniform Height="36" (no Height="38")
+        int bottomStart = plcAxaml.IndexOf("<Border x:Name=\"BottomToolbarBorder\"", StringComparison.Ordinal);
+        int tabTagsStart = plcAxaml.IndexOf("<Grid x:Name=\"TabTagsPanel\"", StringComparison.Ordinal);
+        Assert.True(bottomStart >= 0 && tabTagsStart > bottomStart, "BottomToolbarBorder / TabTagsPanel section not found.");
+        string bottomSection = plcAxaml[bottomStart..tabTagsStart];
+        Assert.Contains("HorizontalScrollBarVisibility=\"Hidden\"", bottomSection, StringComparison.Ordinal);
+        Assert.DoesNotContain("HorizontalScrollBarVisibility=\"Auto\"", bottomSection, StringComparison.Ordinal);
+        Assert.DoesNotContain("Height=\"38\"", bottomSection, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"BtnOpenBlockPicker\" Classes=\"PlcBtn PlcBtnActive\" Height=\"36\"", bottomSection, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"BtnDeleteSelection\" Classes=\"PlcBtn PlcDanger\" Height=\"36\"", bottomSection, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"BtnAddNetwork\" Classes=\"PlcBtn PlcBtnActive\" Height=\"36\"", bottomSection, StringComparison.Ordinal);
+
+        // 4. Preserve all 11 CrossPlatformSyncTests x:Names, 28 instruction Tags, and S40 4-edge ApplySafeAreaInsets
+        foreach (string requiredName in new[]
+        {
+            "BtnUndo", "BtnRedo", "BtnOpenBranch", "BtnCloseBranch",
+            "BtnOpenBlockPicker", "BtnDeleteSelection", "BtnAddNetwork",
+            "BtnThemeToggle", "QuickTagChipsHost", "DynamicPinEditorsHost", "ContactSwitchChipsHost"
+        })
+        {
+            Assert.Contains($"x:Name=\"{requiredName}\"", plcAxaml, StringComparison.Ordinal);
+        }
+
+        string[] required28Tags =
+        [
+            "ContactNO", "ContactNC", "EdgePositive", "EdgeNegative",
+            "CoilOut", "CoilNegate", "CoilSet", "CoilReset",
+            "FlipFlopRS", "FlipFlopSR",
+            "TimerTON", "TimerTOF", "TimerTP", "TimerTONR",
+            "CounterCTU", "CounterCTD", "CounterCTUD",
+            "MathAdd", "MathSub", "MathMul", "MathDiv", "Move",
+            "CmpEqual", "CmpNotEqual", "CmpGreater", "CmpLess", "CmpGreaterOrEqual", "CmpLessOrEqual"
+        ];
+        foreach (string tag in required28Tags)
+        {
+            Assert.Contains($"Tag=\"{tag}\"", plcAxaml, StringComparison.Ordinal);
+        }
+
+        string safeAreaBody = ExtractMethodBody(plcCs, "private void ApplySafeAreaInsets(");
+        foreach (string target in new[] { "TabDataBlocksPanel", "DbEditorOverlay", "DbFieldEditorOverlay", "NodeEditorOverlay", "BlockPickerOverlay" })
+        {
+            string? line = safeAreaBody.Split('\n').FirstOrDefault(l => l.Contains(target, StringComparison.Ordinal));
+            Assert.NotNull(line);
+            Assert.Contains("insets.Left", line, StringComparison.Ordinal);
+            Assert.Contains("insets.Top", line, StringComparison.Ordinal);
+            Assert.Contains("insets.Right", line, StringComparison.Ordinal);
+            Assert.Contains("insets.Bottom", line, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void S80_PlcLadderView_NodeEditor_LigatureFreeContactGlyphs_AndWrappingTagChips()
+    {
+        string repoRoot = FindRepoRoot();
+        string plcAxaml = StripXmlComments(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8));
+        string plcCs = StripCSharpCommentsPreservingStrings(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8));
+
+        // 1. OpenGraphNodeEditor uses ligature-free canonical contact glyphs (-| |-, -|/|-, -|P|-, -|N|-) and clean TxtNodeEditTitle
+        string openEditorBody = ExtractMethodBody(plcCs, "private void OpenGraphNodeEditor(");
+        foreach (string ligatureGlyph in new[] { "\"--||--\"", "\"--|/|--\"", "\"--|P|--\"", "\"--|N|--\"" })
+        {
+            Assert.DoesNotContain(ligatureGlyph, openEditorBody, StringComparison.Ordinal);
+        }
+        foreach (string cleanGlyph in new[] { "\"-| |-\"", "\"-|/|-\"", "\"-|P|-\"", "\"-|N|-\"" })
+        {
+            Assert.Contains(cleanGlyph, openEditorBody, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("meta?.IsInlineGlyph", openEditorBody, StringComparison.Ordinal);
+        Assert.Contains("FormatInlineGlyph(node.Kind)", openEditorBody, StringComparison.Ordinal);
+        Assert.Contains("TxtNodeEditTitle.FontFamily = AppFonts.JetBrainsMono;", openEditorBody, StringComparison.Ordinal);
+        Assert.Contains("TxtNodeEditTitle.FontFamily = AppFonts.Inter;", openEditorBody, StringComparison.Ordinal);
+
+        // 2. S52 short-circuit preserved: _editingGraphNode.Kind == cKind before SwitchContactKind(
+        int switchIdx = openEditorBody.IndexOf("SwitchContactKind(", StringComparison.Ordinal);
+        Assert.True(switchIdx > 0, "SwitchContactKind( not found in OpenGraphNodeEditor.");
+        int chipClickIdx = openEditorBody.LastIndexOf("chip.Click", switchIdx, StringComparison.Ordinal);
+        Assert.True(chipClickIdx >= 0, "chip.Click not found before SwitchContactKind(.");
+        string chipClickSlice = openEditorBody[chipClickIdx..switchIdx];
+        Assert.True(
+            chipClickSlice.Contains("_editingGraphNode.Kind == cKind", StringComparison.Ordinal) ||
+            chipClickSlice.Contains("cKind == _editingGraphNode.Kind", StringComparison.Ordinal),
+            "S52 short-circuit missing before SwitchContactKind(.");
+
+        // 3. QuickTagChipsHost & QuickConstChipsHost are WrapPanels inside bounded vertical ScrollViewers
+        Assert.Contains("<WrapPanel x:Name=\"QuickTagChipsHost\" Orientation=\"Horizontal\" />", plcAxaml, StringComparison.Ordinal);
+        Assert.Contains("<WrapPanel x:Name=\"QuickConstChipsHost\" Orientation=\"Horizontal\" />", plcAxaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<StackPanel x:Name=\"QuickTagChipsHost\"", plcAxaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<StackPanel x:Name=\"QuickConstChipsHost\"", plcAxaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("MaxHeight=\"40\"", plcAxaml, StringComparison.Ordinal);
+
+        // 4. AddChipButton accepts Panel host, applies TextTrimming.CharacterEllipsis + MaxWidth
+        string addChipBody = ExtractMethodBody(plcCs, "private static void AddChipButton(Panel host,");
+        Assert.Contains("TextTrimming.CharacterEllipsis", addChipBody, StringComparison.Ordinal);
+        Assert.Contains("MaxWidth =", addChipBody, StringComparison.Ordinal);
+
+        // 5. Modal card Borders named & clamped in ApplyResponsiveLayout
+        foreach (string cardName in new[] { "BlockPickerCard", "NodeEditorCard", "DbConfirmOverlayCard" })
+        {
+            Assert.Contains($"x:Name=\"{cardName}\"", plcAxaml, StringComparison.Ordinal);
+        }
+        string responsiveBody = ExtractMethodBody(plcCs, "private void ApplyResponsiveLayout(");
+        Assert.Contains("BlockPickerCard.MaxHeight", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("NodeEditorCard.MaxHeight", responsiveBody, StringComparison.Ordinal);
+        Assert.Contains("DbConfirmOverlayCard.MaxHeight", responsiveBody, StringComparison.Ordinal);
+    }
+
     private static string StripXmlComments(string source) =>
         Regex.Replace(source, @"<!--[\s\S]*?-->", string.Empty);
 

@@ -140,6 +140,7 @@ public partial class PlcLadderView : UserControl
 
     private readonly List<Border> _diChips = new();
     private readonly List<Border> _dqChips = new();
+    private bool? _lastIsCompactPortrait;
 
     public event Action? CloseRequested;
     public event Action? ProgramModified;
@@ -149,10 +150,13 @@ public partial class PlcLadderView : UserControl
     {
         InitializeComponent();
         BuildIoChips();
+        SizeChanged += OnViewSizeChanged;
         ApplySafeAreaInsets(SafeAreaService.Insets);
         ApplyThemeChrome();
         RefreshLocalizedTexts();
         UpdateUndoRedoButtons();
+        if (Bounds.Width > 0 && Bounds.Height > 0)
+            ApplyResponsiveLayout(Bounds.Width, Bounds.Height);
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -165,6 +169,8 @@ public partial class PlcLadderView : UserControl
         SafeAreaService.InsetsChanged -= ApplySafeAreaInsets;
         SafeAreaService.InsetsChanged += ApplySafeAreaInsets;
         ApplySafeAreaInsets(SafeAreaService.Insets);
+        if (Bounds.Width > 0 && Bounds.Height > 0)
+            ApplyResponsiveLayout(Bounds.Width, Bounds.Height);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -290,6 +296,75 @@ public partial class PlcLadderView : UserControl
         TxtPlcTheme.Text = LocalizationManager.Get(pal.IsLight ? "Str.Plc.AvThemeLight" : "Str.Plc.AvThemeDark");
     }
 
+    private void OnViewSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    private void ApplyResponsiveLayout(double width, double height)
+    {
+        if (width < 100.0) return;
+
+        bool isTwoRowHeader = width < 1150.0;
+        bool isPortraitCompact = width < 640.0;
+
+        if (isTwoRowHeader)
+        {
+            PlcHeaderGrid.RowSpacing = 5.0;
+            Grid.SetRow(PlcHeaderNavPanel, 0);
+            Grid.SetColumn(PlcHeaderNavPanel, 0);
+            Grid.SetColumnSpan(PlcHeaderNavPanel, 2);
+
+            Grid.SetRow(PlcHeaderActionPanel, 1);
+            Grid.SetColumn(PlcHeaderActionPanel, 0);
+            Grid.SetColumnSpan(PlcHeaderActionPanel, 2);
+            PlcHeaderActionPanel.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        else
+        {
+            PlcHeaderGrid.RowSpacing = 0.0;
+            Grid.SetRow(PlcHeaderNavPanel, 0);
+            Grid.SetColumn(PlcHeaderNavPanel, 0);
+            Grid.SetColumnSpan(PlcHeaderNavPanel, 1);
+
+            Grid.SetRow(PlcHeaderActionPanel, 0);
+            Grid.SetColumn(PlcHeaderActionPanel, 1);
+            Grid.SetColumnSpan(PlcHeaderActionPanel, 1);
+            PlcHeaderActionPanel.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+
+        if (_lastIsCompactPortrait != isPortraitCompact)
+        {
+            _lastIsCompactPortrait = isPortraitCompact;
+            var btnPadding = isPortraitCompact ? new Thickness(6, 0) : new Thickness(10, 0);
+            double btnFontSize = isPortraitCompact ? 11.5 : 12.0;
+
+            ApplyHeaderButtonSizing(PlcHeaderNavPanel, btnPadding, btnFontSize);
+            ApplyHeaderButtonSizing(PlcHeaderActionPanel, btnPadding, btnFontSize);
+        }
+
+        if (height >= 100.0)
+        {
+            double modalMaxH = Math.Max(240.0, height - 40.0);
+            BlockPickerCard.MaxHeight = Math.Min(520.0, modalMaxH);
+            NodeEditorCard.MaxHeight = Math.Min(560.0, modalMaxH);
+            DbFieldEditorOverlayCard.MaxHeight = Math.Min(580.0, modalMaxH);
+            DbConfirmOverlayCard.MaxHeight = Math.Min(480.0, modalMaxH);
+        }
+    }
+
+    private static void ApplyHeaderButtonSizing(Panel panel, Thickness padding, double fontSize)
+    {
+        for (int i = 0; i < panel.Children.Count; i++)
+        {
+            if (panel.Children[i] is Button btn)
+            {
+                btn.Padding = padding;
+                btn.FontSize = fontSize;
+            }
+        }
+    }
+
     private void ApplySafeAreaInsets(Thickness insets)
     {
         PlcHeaderBorder.Padding = new Thickness(10 + insets.Left, 6 + insets.Top, 10 + insets.Right, 6);
@@ -299,6 +374,8 @@ public partial class PlcLadderView : UserControl
         DbEditorOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
         DbFieldEditorOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
         DbConfirmOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
+        NodeEditorOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
+        BlockPickerOverlay.Padding = new Thickness(16 + insets.Left, 16 + insets.Top, 16 + insets.Right, 16 + insets.Bottom);
     }
 
     public void BindPlc(PlcControllerComponent plc)
@@ -2802,7 +2879,16 @@ public partial class PlcLadderView : UserControl
         DynamicPinEditorsHost.Children.Clear();
 
         var meta = PlcInstructionCatalog.Get(node.Kind);
-        TxtNodeEditTitle.Text = $"{meta?.BoxHeader ?? node.Kind.ToString()} ({meta?.Symbol ?? node.Kind.ToString()})";
+        if (meta?.IsInlineGlyph == true)
+        {
+            TxtNodeEditTitle.FontFamily = AppFonts.JetBrainsMono;
+            TxtNodeEditTitle.Text = FormatInlineGlyph(node.Kind);
+        }
+        else
+        {
+            TxtNodeEditTitle.FontFamily = AppFonts.Inter;
+            TxtNodeEditTitle.Text = meta?.BoxHeader ?? node.Kind.ToString();
+        }
 
         bool isStub = node.Kind == LadderElementKind.OpenBranchStub;
         if (isStub)
@@ -2825,7 +2911,7 @@ public partial class PlcLadderView : UserControl
         QuickTagChipsHost.IsVisible = true;
         QuickConstChipsHost.IsVisible = true;
 
-        // 1. Bộ chuyển đổi nhanh tiếp điểm tại chỗ (--||--, --|/|--, --|P|--, --|N|--) giống Ảnh 7
+        // 1. Quick in-place contact switcher (-| |-, -|/|-, -|P|-, -|N|-) — ligature-free canonical glyphs
         ContactSwitchChipsHost.Children.Clear();
         bool isSwitchable = LadderGraphEditorService.IsSwitchableContact(node.Kind);
         ContactSwitchRow.IsVisible = isSwitchable;
@@ -2833,10 +2919,10 @@ public partial class PlcLadderView : UserControl
         {
             var contactOptions = new (LadderElementKind Kind, string Label)[]
             {
-                (LadderElementKind.ContactNO, "--||--"),
-                (LadderElementKind.ContactNC, "--|/|--"),
-                (LadderElementKind.EdgePositive, "--|P|--"),
-                (LadderElementKind.EdgeNegative, "--|N|--")
+                (LadderElementKind.ContactNO, "-| |-"),
+                (LadderElementKind.ContactNC, "-|/|-"),
+                (LadderElementKind.EdgePositive, "-|P|-"),
+                (LadderElementKind.EdgeNegative, "-|N|-")
             };
             var swTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             foreach (var (cKind, cLbl) in contactOptions)
@@ -3006,7 +3092,7 @@ public partial class PlcLadderView : UserControl
         }
     }
 
-    private static void AddChipButton(StackPanel host, string text, string bgHex, string fgHex, string borderHex, Action onClick)
+    private static void AddChipButton(Panel host, string text, string bgHex, string fgHex, string borderHex, Action onClick)
     {
         var chip = new Button
         {
@@ -3016,9 +3102,12 @@ public partial class PlcLadderView : UserControl
                 FontSize = 11,
                 FontFamily = AppFonts.JetBrainsMono,
                 Foreground = ComponentRenderer.CreateSolid(fgHex),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             },
             Height = 30,
+            MaxWidth = 210,
+            Margin = new Thickness(0, 0, 5, 5),
             Padding = new Thickness(9, 0),
             CornerRadius = new CornerRadius(6),
             VerticalContentAlignment = VerticalAlignment.Center,
