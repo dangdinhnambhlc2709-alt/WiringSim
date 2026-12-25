@@ -130,6 +130,8 @@ public static class PlcDataTypeHelper
 
     public static bool IsFloatingPoint(PlcDataType dt) => dt is PlcDataType.Real or PlcDataType.LReal;
 
+    public static bool IsBitStringType(PlcDataType dt) => dt is PlcDataType.Byte or PlcDataType.Word or PlcDataType.DWord;
+
     public static bool CanSlice(PlcDataType dt) => dt is not (PlcDataType.Bool or PlcDataType.String or PlcDataType.DTL or PlcDataType.LReal);
 
     public static (double Min, double Max) GetNumericBounds(PlcDataType dt) => dt switch
@@ -491,11 +493,14 @@ public static partial class OperandResolver
     public const int MaxDbCount = 99;      // %DB1..%DB99
     public const int MaxDbBytes = 256;     // %DBn.DBB0..255
 
-    [GeneratedRegex(@"^(?:TIME|T)#(?<neg>-)?(?<body>[0-9A-Za-z_.]+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:TIME|T)#(?<neg>-)?(?<body>[0-9A-Za-z_.,]+)$", RegexOptions.IgnoreCase)]
     private static partial Regex TimePrefixRegex();
 
-    [GeneratedRegex(@"(?<val>\d+(?:\.\d+)?)(?<unit>MS|D|H|M|S)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<val>\d+(?:[.,]\d+)?)(?<unit>MS|D|H|M|S)", RegexOptions.IgnoreCase)]
     private static partial Regex TimeSegmentRegex();
+
+    [GeneratedRegex(@"^\d+(?:[.,]\d+)?(?:MS|D|H|M|S)(?:_?\d+(?:[.,]\d+)?(?:MS|D|H|M|S))*$", RegexOptions.IgnoreCase)]
+    private static partial Regex TimeShorthandBodyRegex();
 
     [GeneratedRegex(@"^(?:(?<prefix>B|W|DW)#)?(?<base>2|8|16)#(?<digits>[0-9A-Fa-f_]+)$", RegexOptions.IgnoreCase)]
     private static partial Regex RadixLiteralRegex();
@@ -526,7 +531,9 @@ public static partial class OperandResolver
         if (!pm.Success) return false;
 
         bool isNeg = pm.Groups["neg"].Success;
-        string body = pm.Groups["body"].Value.Replace("_", "", StringComparison.Ordinal);
+        string body = pm.Groups["body"].Value
+            .Replace("_", "", StringComparison.Ordinal)
+            .Replace(',', '.');
         if (string.IsNullOrEmpty(body)) return false;
 
         var matches = TimeSegmentRegex().Matches(body);
@@ -570,6 +577,43 @@ public static partial class OperandResolver
             return true;
         }
         seconds = 0.0;
+        return false;
+    }
+
+    /// <summary>
+    /// Normalizes Timer PT comma decimals and bare duration shorthand (e.g. "5s" -> "T#5s", "500ms" -> "T#500ms",
+    /// "2,5s" -> "T#2.5s", "T#2,5s" -> "T#2.5s"). Rejects negative durations and bare integers without units.
+    /// </summary>
+    public static bool TryNormalizeTimeShorthand(string? raw, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string trimmed = raw.Trim();
+
+        if (trimmed.StartsWith("T#", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("TIME#", StringComparison.OrdinalIgnoreCase))
+        {
+            int hashIdx = trimmed.IndexOf('#');
+            string body = trimmed[(hashIdx + 1)..].Replace(',', '.');
+            if (body.Length == 0 || body[0] == '-') return false;
+            string candidate = $"T#{body}";
+            if (TryParseTimeMs(candidate, out int ms) && ms >= 0)
+            {
+                normalized = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        if (trimmed[0] == '-') return false;
+        if (!TimeShorthandBodyRegex().IsMatch(trimmed)) return false;
+
+        string shorthandCandidate = $"T#{trimmed.Replace(',', '.')}";
+        if (TryParseTimeMs(shorthandCandidate, out int shortMs) && shortMs >= 0)
+        {
+            normalized = shorthandCandidate;
+            return true;
+        }
         return false;
     }
 

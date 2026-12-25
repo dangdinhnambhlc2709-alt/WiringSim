@@ -449,6 +449,7 @@ public static partial class PlcProgramCompiler
             case LadderElementKind.FlipFlopRS:
                 if (!IsValidBitAddress(node.Operand, allowInputsAndDb: false, out string ffErr, out string? ffCode, program))
                     errWithCode($"NW{netNum} (Q): {ffErr}", ffCode);
+                ValidateSecondaryFlowPinExpressions(program, node, netNum, errWithCode);
                 break;
 
             case LadderElementKind.RTrig:
@@ -470,8 +471,21 @@ public static partial class PlcProgramCompiler
                 if (!IsValidTimeOperand(pt, out _, out string? ptCode, program))
                     errWithCode(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, pt), ptCode);
                 string et = Pin(PlcPinNames.Et);
-                if (!string.IsNullOrWhiteSpace(et) && !IsValidNumericOrAddress(et, true, out string etErr, out string? etCode, program))
-                    errWithCode($"NW{netNum} (ET): {etErr}", etCode);
+                if (!string.IsNullOrWhiteSpace(et))
+                {
+                    if (!IsValidNumericOrAddress(et, true, out string etErr, out string? etCode, program))
+                    {
+                        errWithCode($"NW{netNum} (ET): {etErr}", etCode);
+                    }
+                    else
+                    {
+                        var etOp = OperandResolver.Resolve(et, program);
+                        int effectiveBytes = ResolveOperandByteWidth(etOp);
+                        if (effectiveBytes < 4)
+                            errWithCode($"NW{netNum} (ET): {LocalizationManager.Format("Str.Plc.ErrInvalidWordAddr", et)}", PlcDiagnosticCodes.OperandInvalidOrAccess);
+                    }
+                }
+                ValidateSecondaryFlowPinExpressions(program, node, netNum, errWithCode);
                 break;
             }
 
@@ -500,8 +514,26 @@ public static partial class PlcProgramCompiler
                 if (!IsValidNumericOrAddress(pv, false, out _, out string? pvCode, program))
                     errWithCode(LocalizationManager.Format("Str.Plc.ErrInvalidPv", netNum, pv), pvCode);
                 string cv = Pin(PlcPinNames.Cv);
-                if (!string.IsNullOrWhiteSpace(cv) && !IsValidNumericOrAddress(cv, true, out string cvErr, out string? cvCode, program))
-                    errWithCode($"NW{netNum} (CV): {cvErr}", cvCode);
+                if (!string.IsNullOrWhiteSpace(cv))
+                {
+                    if (!IsValidNumericOrAddress(cv, true, out string cvErr, out string? cvCode, program))
+                    {
+                        errWithCode($"NW{netNum} (CV): {cvErr}", cvCode);
+                    }
+                    else
+                    {
+                        PlcDataType counterDt = PlcDataTypeHelper.TryParse(node.DataType, out var parsedDt) &&
+                                                !PlcDataTypeHelper.IsFloatingPoint(parsedDt) && parsedDt != PlcDataType.Bool
+                            ? parsedDt
+                            : PlcDataType.Int;
+                        int requiredBytes = PlcDataTypeHelper.ByteSize(counterDt);
+                        var cvOp = OperandResolver.Resolve(cv, program);
+                        int effectiveBytes = ResolveOperandByteWidth(cvOp);
+                        if (requiredBytes > 0 && effectiveBytes < requiredBytes)
+                            errWithCode($"NW{netNum} (CV): {LocalizationManager.Format("Str.Plc.ErrInvalidWordAddr", cv)}", PlcDiagnosticCodes.OperandInvalidOrAccess);
+                    }
+                }
+                ValidateSecondaryFlowPinExpressions(program, node, netNum, errWithCode);
                 break;
             }
 
@@ -722,6 +754,35 @@ public static partial class PlcProgramCompiler
 
             if (!IsValidNumericOrAddress(val, pinDef.MustBeWritable, out string pinErr, out string? pinCode, program))
                 errWithCode($"NW{netNum} ({pinDef.Name}): {pinErr}", pinCode);
+        }
+    }
+
+    private static int ResolveOperandByteWidth(ResolvedOperand op)
+    {
+        if (op.SliceKind == PlcSliceKind.Byte) return 1;
+        if (op.SliceKind == PlcSliceKind.Word) return 2;
+        return op.AccessSizeBytes > 0 ? op.AccessSizeBytes : PlcDataTypeHelper.ByteSize(op.InferredType);
+    }
+
+    private static void ValidateSecondaryFlowPinExpressions(
+        PlcProgramModel program,
+        LadderGraphNode node,
+        int netNum,
+        Action<string, string?> errWithCode)
+    {
+        string primaryIn = PlcPinSchema.GetPrimaryFlowInputPin(node.Kind);
+        var flowInputs = PlcPinSchema.GetBooleanFlowInputPins(node.Kind);
+        for (int i = 0; i < flowInputs.Count; i++)
+        {
+            string pinName = flowInputs[i].Name;
+            if (pinName.Equals(primaryIn, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (node.Pins.TryGetValue(pinName, out var binding) && !string.IsNullOrWhiteSpace(binding.Expression))
+            {
+                if (!IsValidBitAddress(binding.Expression, allowInputsAndDb: true, out string pinErr, out string? pinCode, program))
+                    errWithCode($"NW{netNum} ({pinName}): {pinErr}", pinCode ?? PlcDiagnosticCodes.OperandInvalidOrAccess);
+            }
         }
     }
 }

@@ -474,7 +474,13 @@ public sealed partial class PlcRuntimeEngine
             TimerDbs[dbKey] = st = new PlcTimerDbState();
 
         // Đọc động giá trị đặt PT từ hằng số (T#...) hoặc biến nhớ (VD: %MD12)
-        TryReadTimeSeconds(node.GetPinExpression(PlcPinNames.Pt), out double ptSec);
+        string ptExpr = node.GetPinExpression(PlcPinNames.Pt);
+        double ptSec = 0.0;
+        if (!string.IsNullOrWhiteSpace(ptExpr) && !TryReadTimeSeconds(ptExpr, out ptSec))
+        {
+            SetRuntimeError(0x8205);
+            ptSec = 0.0;
+        }
         if (ptSec < 0.0 || double.IsNaN(ptSec) || double.IsInfinity(ptSec)) ptSec = 0.0;
         long ptMs = (long)Math.Round(ptSec * 1000.0);
 
@@ -483,7 +489,12 @@ public sealed partial class PlcRuntimeEngine
         // Xuất thời gian đã trôi qua ET (ms, kiểu Time) ra chân ET nếu người dùng có gán địa chỉ Tag (VD: %MD16)
         string etTarget = node.GetPinExpression(PlcPinNames.Et);
         if (!string.IsNullOrWhiteSpace(etTarget))
-            WriteTypedValue(etTarget, PlcValue.FromTimeMs((int)Math.Round(st.ElapsedSeconds * 1000.0)));
+        {
+            if (HasOperandDbError(etTarget))
+                SetRuntimeError(0x8205);
+            else
+                WriteTypedValue(etTarget, PlcValue.FromTimeMs((int)Math.Round(st.ElapsedSeconds * 1000.0)));
+        }
 
         if (collect)
         {
@@ -637,6 +648,11 @@ public sealed partial class PlcRuntimeEngine
     private void WriteCounterCvIfBound(string cvTarget, long cv, PlcDataType counterDt)
     {
         if (string.IsNullOrWhiteSpace(cvTarget)) return;
+        if (HasOperandDbError(cvTarget))
+        {
+            SetRuntimeError(0x8205);
+            return;
+        }
         if (PlcValue.TryFromDouble(cv, counterDt, out var cvVal))
             WriteTypedValue(cvTarget, cvVal);
         else

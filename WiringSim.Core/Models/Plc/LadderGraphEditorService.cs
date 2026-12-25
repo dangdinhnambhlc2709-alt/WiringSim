@@ -44,6 +44,11 @@ public static class LadderGraphEditorService
             node.Pins.Remove(PlcPinNames.Ld);
             node.Pins.Remove(PlcPinNames.Cd);
         }
+        else if (kind is LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative
+                 or LadderElementKind.CoilEdgePositive or LadderElementKind.CoilEdgeNegative)
+        {
+            node.SetPin(PlcPinNames.MBit, AllocateFreeMemoryBit(program));
+        }
 
         if (PlcPinSchema.RequiresInstanceDb(kind))
         {
@@ -561,8 +566,15 @@ public static class LadderGraphEditorService
 
         bool hadKey = node.Pins.ContainsKey(pinName);
         string normalized = trimmed;
-        if (PlcAddressHelper.IsAbsoluteAddress(trimmed))
+        if (pinName.Equals(PlcPinNames.Pt, StringComparison.OrdinalIgnoreCase) &&
+            OperandResolver.TryNormalizeTimeShorthand(trimmed, out string normPt))
+        {
+            normalized = normPt;
+        }
+        else if (PlcAddressHelper.IsAbsoluteAddress(trimmed))
+        {
             normalized = PlcAddressHelper.NormalizeAddress(trimmed);
+        }
 
         string symbol = program is not null ? program.ResolveTagName(normalized) : string.Empty;
         node.SetPin(pinName, normalized, symbol, negated);
@@ -1200,11 +1212,12 @@ public static class LadderGraphEditorService
             reservedBytes.Add(1);
         }
 
-        int clampedStart = Math.Clamp(startByte, 0, 255);
+        int maxByte = OperandResolver.MaxMemoryBytes - 1;
+        int clampedStart = Math.Clamp(startByte, 0, maxByte);
         for (int pass = 0; pass < 2; pass++)
         {
             int fromByte = pass == 0 ? clampedStart : 0;
-            int toByte = pass == 0 ? 255 : clampedStart - 1;
+            int toByte = pass == 0 ? maxByte : clampedStart - 1;
             for (int b = fromByte; b <= toByte; b++)
             {
                 if (reservedBytes.Contains(b)) continue;
@@ -1217,7 +1230,7 @@ public static class LadderGraphEditorService
             }
         }
 
-        return "%M255.7";
+        return $"%M{maxByte}.7";
     }
 
     public static bool IsSwitchableContact(LadderElementKind kind) => kind is

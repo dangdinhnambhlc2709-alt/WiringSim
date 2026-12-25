@@ -198,9 +198,9 @@ public static partial class PlcProgramCompiler
             return true;
         }
 
-        // Cho phép truyền biến kiểu Time / DInt / Word vào PT (VD: %MD10, "DELAY_TIME", "T1".PT)
+        // Cho phép truyền biến kiểu Time / DInt / Word vào PT (VD: %MD10, "DELAY_TIME", "T1".PT); từ chối hằng số nguyên trơn (VD: "5")
         var op = OperandResolver.Resolve(raw, program);
-        if (op.IsValid && op.IsReadable && !op.IsBitAccess &&
+        if (op.IsValid && !op.IsLiteral && op.IsReadable && !op.IsBitAccess &&
             (op.InferredType is PlcDataType.Time or PlcDataType.DInt or PlcDataType.Int or PlcDataType.UInt or PlcDataType.UDInt or PlcDataType.Word or PlcDataType.DWord))
         {
             return true;
@@ -2186,26 +2186,68 @@ public sealed partial class PlcRuntimeEngine
                 }
 
                 var v = ReadTypedValue(inOp, targetDt);
-                PlcValue MoveConvert(PlcValue src, PlcDataType dstType)
+                static PlcDataType ResolveMoveDestType(ResolvedOperand dstOp, PlcDataType fallbackDt)
                 {
-                    if (src.TryConvertTo(dstType, out var c)) return c;
-                    // Nếu không ép kiểu số học trực tiếp được (VD: Word 16#FFFF -> Int), bảo toàn nguyên mẫu bit theo chuẩn MOVE
-                    return PlcValue.FromRawBits(src.AsRawUInt32, dstType);
+                    if (dstOp.SliceKind == PlcSliceKind.Byte) return PlcDataType.Byte;
+                    if (dstOp.SliceKind == PlcSliceKind.Word) return PlcDataType.Word;
+                    return dstOp.IsValid && !dstOp.IsBitAccess ? dstOp.InferredType : fallbackDt;
                 }
 
-                PlcDataType outDt1 = outOp1.IsValid && !outOp1.IsBitAccess ? outOp1.InferredType : targetDt;
-                var converted1 = MoveConvert(v, outDt1);
-                WriteTypedValue(outOp1, converted1);
-
-                if (node.Kind == LadderElementKind.Move && node.ExtraOutputs is not null)
+                static bool TryMoveConvert(PlcValue src, PlcDataType dstType, out PlcValue result)
                 {
-                    for (int i = 0; i < node.ExtraOutputs.Count; i++)
+                    if (src.TryConvertTo(dstType, out result))
+                        return true;
+
+                    // Preserve raw bit patterns only for same-width bit-string conversions (e.g., Word 16#FFFF -> Int -1).
+                    if ((PlcDataTypeHelper.IsBitStringType(src.DataType) || PlcDataTypeHelper.IsBitStringType(dstType)) &&
+                        PlcDataTypeHelper.ByteSize(src.DataType) == PlcDataTypeHelper.ByteSize(dstType))
+                    {
+                        result = PlcValue.FromRawBits(src.AsRawUInt32, dstType);
+                        return true;
+                    }
+
+                    result = default;
+                    return false;
+                }
+
+                PlcDataType outDt1 = ResolveMoveDestType(outOp1, targetDt);
+                if (!TryMoveConvert(v, outDt1, out var converted1))
+                {
+                    SetRuntimeError(0x8203);
+                    if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
+                    return false;
+                }
+
+                bool hasExtraOutputs = node.Kind == LadderElementKind.Move && node.ExtraOutputs is { Count: > 0 };
+                if (hasExtraOutputs)
+                {
+                    for (int i = 0; i < node.ExtraOutputs!.Count; i++)
                     {
                         string extraOut = node.ExtraOutputs[i];
                         if (string.IsNullOrWhiteSpace(extraOut)) continue;
                         var exOp = ResolveOp(extraOut);
-                        PlcDataType exDt = exOp.IsValid && !exOp.IsBitAccess ? exOp.InferredType : targetDt;
-                        WriteTypedValue(exOp, MoveConvert(v, exDt));
+                        PlcDataType exDt = ResolveMoveDestType(exOp, targetDt);
+                        if (!TryMoveConvert(v, exDt, out _))
+                        {
+                            SetRuntimeError(0x8203);
+                            if (CollectLiveOverlay) LiveNodeStatusText[node.Id] = "OVF (ENO=0)";
+                            return false;
+                        }
+                    }
+                }
+
+                WriteTypedValue(outOp1, converted1);
+
+                if (hasExtraOutputs)
+                {
+                    for (int i = 0; i < node.ExtraOutputs!.Count; i++)
+                    {
+                        string extraOut = node.ExtraOutputs[i];
+                        if (string.IsNullOrWhiteSpace(extraOut)) continue;
+                        var exOp = ResolveOp(extraOut);
+                        PlcDataType exDt = ResolveMoveDestType(exOp, targetDt);
+                        if (TryMoveConvert(v, exDt, out var exConv))
+                            WriteTypedValue(exOp, exConv);
                     }
                 }
 
