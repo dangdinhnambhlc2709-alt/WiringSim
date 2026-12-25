@@ -2,14 +2,14 @@ Canary UTF-8: » ← %DB
 
 # POST-FEAT-006b — PlcLadderView Mobile Polish & Inline Delay Hint
 
-- **Spec Version:** `v1.1`
-- **Status:** `APPROVED` *(G4 signed 2026-12-25; 3-batch Allowlist `P1 -> P2 -> P3` locked, `L1388` = Option A-strict, `0` JSON edits, `0` new `DEV`, ratchet `168 -> 173/173`)*
+- **Spec Version:** `v1.2`
+- **Status:** `IMPLEMENTED` *(G5 passed 2026-12-25; commit chain `b87b4a8 -> 2ea4628 (P1) -> 997bc78 (P2) -> e36a427 (P3)`, `173/173` Passed, `0` Core / `0` JSON / `0` Android / `0` WPF edits; `INFO-L3b-3` & `INFO-L3b-2` closed)*
 - **Priority:** `P1`
 - **Platform Scope:** `WiringSim.Avalonia` + `WiringSim.Tests` *(**`0` `WiringSim.Core` files**, **`0` `WiringSim.Android` files**, **`0` `WiringSim` (WPF) files**; note explicitly that `TextSanitizer.cs` lives in `WiringSim.Avalonia/Services/TextSanitizer.cs`, **NOT** `WiringSim.Core`)*
-- **Mandatory Reference:** [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.10`, baseline `168/168` Unit Tests Passed)
+- **Mandatory Reference:** [00_PROJECT_INVARIANTS.md](./00_PROJECT_INVARIANTS.md) (`v1.11`, baseline ratcheted `168 -> 173/173` Unit Tests Passed)
 - **Prior Carve-Out Reference:** [POST-FEAT-006-Layout-UX.md](./POST-FEAT-006-Layout-UX.md) (`v1.3 IMPLEMENTED`, §10.4–§10.5 `INFO-L3b-3` & `INFO-L3b-2`)
 - **Template Followed:** [TEMPLATE_FEATURE_SPEC.md](./TEMPLATE_FEATURE_SPEC.md) (`v1.1`, 10-section structure)
-- **Created / Updated:** `2026-12-25` (`v1.1`)
+- **Created / Updated:** `2026-12-25` (`v1.2`)
 
 ---
 
@@ -192,8 +192,9 @@ All five new tests are `[Fact]` methods in `WiringSim.Tests/LayoutAndMobileUxTes
 - **Inherited Register:** `DEV-01` through `DEV-18` (verified across `specs/FEAT-001..006*.md` and `specs/POST-FEAT-006-Layout-UX.md`).
 - **New Deviations:** **`0`** (`[VERIFY-44] = (A)` Option A-strict locked; `DEV-19` unused / Option B rejected).
 - **`INFO` Closure Tracking:**
-  - `INFO-L3b-3` (`PlcLadderView.*` mobile polish: NO-GLYPH boxes, VI-in-EN, toolbar truncation/scrollbars, `%I0.2` modal glyphs/chips) -> **closed after `P1` + `P2`**.
-  - `INFO-L3b-2` (`AddInlineDelayEditor` silent invalid input) -> **closed after `P3`**.
+  - `INFO-L3b-3` (`PlcLadderView.*` mobile polish: NO-GLYPH boxes, VI-in-EN, toolbar truncation/scrollbars, `%I0.2` modal glyphs/chips) -> **CLOSED** (`P1` `2ea4628` + `P2` `997bc78`, verified at G5 on `Pixel 4a (5G)` API 34).
+  - `INFO-L3b-2` (`AddInlineDelayEditor` silent invalid input) -> **CLOSED** (`P3` `e36a427`, verified at G5 on `Pixel 4a (5G)` API 34).
+  - **Out-of-Scope Carve-Out (`POST-FEAT-006c`):** Separate PLC compiler/runtime/editor findings **`PLC-01..PLC-10`** (audited in `D:\APPS\PLC_PT_And_BlockLogic_Audit.md`, including Timer `PT` shorthand/comma-decimal parsing, `%M10.0` edge collision, bare-int `"5"` -> `5 ms`, missing `HasPendingDownload` cue, and `"Selected [--||--]"` in `UpdateSelectionStatusBar`) are deferred to `POST-FEAT-006c`.
 
 ---
 
@@ -220,13 +221,14 @@ All five new tests are `[Fact]` methods in `WiringSim.Tests/LayoutAndMobileUxTes
 - `[x] G2` (`2026-12-25`) — Source, `AppIcons.axaml` (`54` keys + `4` non-colliding), `Strings.en/vi.json` (`Str.Plc.ToggleInstructions` & `Str.Plc.CtxInlineEdit` verified), `AppIcon.FromResource`, `IsInlineGlyph`, `editChip` WCAG contrast (`6.45:1` Light / `2.37:1` Dark -> `6.77:1` fix), `S64` exact `[Fact]` name, and 7-file Allowlist verified.
 - `[x] G3` (`2026-12-25`) — Baseline verified (`168/168` Passed, `S30 = S49 = 0 B`, `0` Error / `0` C# Warning, `2 XA0141`).
 - `[x] G4` (`2026-12-25`) — `File Allowlist` locked & spec promoted `v1.0 IN_REVIEW -> v1.1 APPROVED` (Option A-strict locked on `L1388`, `0` JSON edits, `0` new `DEV`).
-- `[ ] G5` — Full device smoke passed on PC WPF & Android Debug/Release (`APP_CRASH_LINES = 0`), spec promoted to `IMPLEMENTED`, and `00_PROJECT_INVARIANTS.md` ratcheted to `v1.11` (`173/173` + English-only policy `C4`).
+- `[x] G5` (`2026-12-25`) — Full device smoke passed (`D:\APPS\POST_FEAT006b_G5_Full_Report.md`): PC Windows WPF Debug build (`8.3s`, `0` Warning / `0` Error), Android Release Signed APK (`62.5s`, `43.94 MB`, `0` Error / `2 XA0141`) installed via `adb -s 0B301JECB11228 install -r` -> `Success` on `Pixel 4a (5G)` API 34 (`pidof com.ddnsoftware.wiringsim` = `27191`, `TRUE_APP_CRASH_LINES = 0`; Owner confirmed P1, P2, P3, and Release quick check `"Kiểm nhanh tốt"`). Known hardware limitation: API 35+ device (`25113PN0EG`) not connected (unverified). Spec promoted `v1.1 APPROVED -> v1.2 IMPLEMENTED`, and `00_PROJECT_INVARIANTS.md` ratcheted to `v1.11` (`173/173` + English-only policy `C4`).
 
 > **G4 Sign-Off Block (`SIGNED — v1.1 APPROVED`):**
 > "I approve Gate G4 for `specs/POST-FEAT-006b-PlcLadderView-Mobile-Polish.md` **`v1.1 APPROVED`**, locking the 3-batch File Allowlist (`P1 -> P2 -> P3`, 7 files, `0` Android, `0` WPF, `0` Core), confirming `L1388` resolution = **Option A-strict (`0` JSON edits, `0` new DEV, reuse `Str.Plc.ToggleInstructions`)**, Constraints `C1..C6`, and baseline ratchet `168 -> 173/173` (`S77..S81`)."
 > — **Owner:** Đặng Đình Nam · **Layer 1 Reviewer:** Qwen Web · **Date:** `2026-12-25`
 
 ### 10.4. Changelog
+- **`v1.2` (`2026-12-25`, `IMPLEMENTED`):** Closed `POST-FEAT-006b` after passing Gate `G5` (`D:\APPS\POST_FEAT006b_G5_Full_Report.md`). Completed 3 sequential batches (`168 -> 173/173` Passed, `S30 = S49 = 0 B`, `0` Core / `0` JSON / `0` Android / `0` WPF edits): Spec `v1.1` (`b87b4a8`), Batch `P1` (`2ea4628`, `7` files `+380/-68`, `170/170`, Evidence `13/13` `SHA256 = 16C881DDB1262C30DE328EC208F4015BB9DAA768AC00B7293BB995DA2E4EC8A3`), Batch `P2` (`997bc78`, `3` files `+282/-42`, `172/172`, Evidence `12/12` `SHA256 = 25F412F5D886895A5C9704F606DFFBBF58C9DAEAA2F82096AF41B4CEB1BBE40D`), Batch `P3` (`e36a427`, `2` files `+92/-3`, `173/173`, Evidence `10/10` `SHA256 = 54F5A2A7ACFF691FEB34500F9CDC416BE9261930CBE5A30E2586FAB675B975DB`). Closed `INFO-L3b-3` (`P1`+`P2`) and `INFO-L3b-2` (`P3`). Marked `[x] G5` (PC WPF Debug pass, Android Release `43.94 MB` on `Pixel 4a (5G)` API 34, `PID = 27191`, `TRUE_APP_CRASH_LINES = 0`, API 35+ hardware unverified). Carved out separate read-only audit findings `PLC-01..PLC-10` (incl. Timer `PT` bug & `"Selected [--||--]"`) to `POST-FEAT-006c`.
 - **`v1.1` (`2026-12-25`, `APPROVED`):** Gate G4 signed by Owner (Đặng Đình Nam) and Layer 1 Reviewer (Qwen Web). Applied 4 approved edits: (1) synced §3 `BH-03` with §6.1 locking `L1388` to Option A-strict (`"+ " + LocalizationManager.Get("Str.Plc.ToggleInstructions")`, verified EN=`"Instructions"` / VI=`"Thư viện lệnh"`, `0` JSON edits, `0` new `DEV`, Option B/`DEV-19` rejected) and `editChip` `ToolTip.Tip` (`Str.Plc.CtxInlineEdit`); (2) tightened §5 `S77` to static/source-contract verification with runtime `CleanDisplayLabel` verification in `G5-smoke-lite P1`; (3) recorded verified P1/P2 pre-check contracts (`Str.Plc.ToggleInstructions`, `Str.Plc.CtxInlineEdit`, `AppIcon.FromResource` signature, `IsInlineGlyph`, exact `S64` `[Fact]` name, and `editChip` Dark-mode `2.37:1` contrast fix using `AccentPrimaryFillBrush` `6.77:1`); (4) added explicit symbol/`x:Name` target-location rule over reference line hints in §4.3 & Appendix D. Marked `[x] G2`, `[x] G3`, `[x] G4`.
 - **`v1.0` (`2026-12-25`, `IN_REVIEW`):** Initial pure-English draft based on `D:\APPS\POST_FEAT006b_Survey_Step0.md` and read-only G2 verification (`AppIcons.axaml` 54 keys, `Strings.en/vi.json` 1096 keys / 45 actual unreferenced / 44 `S60` orphans, case-sensitive `S78` scan confirming `0` false positives, exact AXAML/CS line spans, and transparent G4 decision point for `L1388`).
 
