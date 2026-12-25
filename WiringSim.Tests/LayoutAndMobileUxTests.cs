@@ -701,6 +701,71 @@ public class LayoutAndMobileUxTests
         Assert.Contains("DbConfirmOverlayCard.MaxHeight", responsiveBody, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void S81_AvaloniaPropertySheet_AddInlineDelayEditor_ShowsInlineHintOnInvalidInput_PreservesTouchHeight()
+    {
+        string repoRoot = FindRepoRoot();
+        string builderRaw = File.ReadAllText(
+            Path.Combine(repoRoot, "WiringSim.Avalonia", "Helpers", "AvaloniaPropertySheetBuilder.cs"),
+            Encoding.UTF8);
+        string builderCode = StripCSharpCommentsPreservingStrings(builderRaw);
+        string methodBody = ExtractMethodBody(builderCode, "private static void AddInlineDelayEditor(");
+
+        // 1. Declares hintText TextBlock added to root immediately after row, hidden initially with wrapping
+        Assert.Contains("var hintText = new TextBlock", methodBody, StringComparison.Ordinal);
+        Assert.Contains("IsVisible = false", methodBody, StringComparison.Ordinal);
+        Assert.Contains("TextWrapping = TextWrapping.Wrap", methodBody, StringComparison.Ordinal);
+        Assert.Contains("Foreground = palette.DangerRed", methodBody, StringComparison.Ordinal);
+        int addRowIdx = methodBody.IndexOf("root.Children.Add(row);", StringComparison.Ordinal);
+        int addHintIdx = methodBody.IndexOf("root.Children.Add(hintText);", StringComparison.Ordinal);
+        Assert.True(addRowIdx >= 0 && addHintIdx > addRowIdx, "root.Children.Add(hintText) must appear after root.Children.Add(row).");
+
+        // 2. Invalid-input branch sets hintText.Text = prompt, hintText.IsVisible = true, DangerRed border, and returns before onApply
+        int invalidIdx = methodBody.IndexOf("hintText.Text = prompt;", StringComparison.Ordinal);
+        int onApplyIdx = methodBody.IndexOf("onApply(clamped);", StringComparison.Ordinal);
+        Assert.True(invalidIdx >= 0 && onApplyIdx > invalidIdx, "Invalid-input hint branch must appear before onApply(clamped).");
+        string invalidSlice = methodBody[invalidIdx..onApplyIdx];
+        Assert.Contains("hintText.IsVisible = true;", invalidSlice, StringComparison.Ordinal);
+        Assert.Contains("delayBox.BorderBrush = palette.DangerRed;", invalidSlice, StringComparison.Ordinal);
+        Assert.Contains("return;", invalidSlice, StringComparison.Ordinal);
+
+        // 3. Both delayBox.TextChanged and valid-apply path hide hintText and restore palette.ButtonBorder
+        int textChangedIdx = methodBody.IndexOf("delayBox.TextChanged +=", StringComparison.Ordinal);
+        Assert.True(textChangedIdx >= 0, "delayBox.TextChanged handler not found in AddInlineDelayEditor.");
+        int applyBtnIdx = methodBody.IndexOf("var applyBtn =", textChangedIdx, StringComparison.Ordinal);
+        Assert.True(applyBtnIdx > textChangedIdx);
+        string textChangedSlice = methodBody[textChangedIdx..applyBtnIdx];
+        Assert.Contains("hintText.IsVisible = false;", textChangedSlice, StringComparison.Ordinal);
+        Assert.Contains("delayBox.BorderBrush = palette.ButtonBorder;", textChangedSlice, StringComparison.Ordinal);
+
+        int returnIdx = methodBody.IndexOf("return;", invalidIdx, StringComparison.Ordinal);
+        Assert.True(returnIdx > invalidIdx && onApplyIdx > returnIdx);
+        string validApplySlice = methodBody[returnIdx..onApplyIdx];
+        Assert.Contains("hintText.IsVisible = false;", validApplySlice, StringComparison.Ordinal);
+        Assert.Contains("delayBox.BorderBrush = palette.ButtonBorder;", validApplySlice, StringComparison.Ordinal);
+
+        // 4. Preserves TouchButtonMinHeight (>= 42), InvariantCulture, Replace(',', '.'), double.IsFinite, Math.Clamp
+        Assert.Matches(@"TouchButtonMinHeight\s*=\s*4[2-9](\.0)?", builderCode);
+        Assert.Contains("MinHeight = TouchButtonMinHeight", methodBody, StringComparison.Ordinal);
+        Assert.Contains("CultureInfo.InvariantCulture", methodBody, StringComparison.Ordinal);
+        Assert.Contains("Replace(',', '.')", methodBody, StringComparison.Ordinal);
+        Assert.Contains("double.IsFinite(val)", methodBody, StringComparison.Ordinal);
+        Assert.Contains("Math.Clamp(val, minSeconds, maxSeconds)", methodBody, StringComparison.Ordinal);
+
+        // 5. Zero banned WCAG hex, zero inline isVi ?, and zero new Str.* key literals (only existing Str.Dialog.Apply)
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+        {
+            Assert.DoesNotContain(bannedHex, methodBody, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotMatch(@"\bisVi\s*\?", methodBody);
+
+        var strKeysInMethod = Regex.Matches(methodBody, "\"(Str\\.[A-Za-z0-9_.]+)\"")
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(new[] { "Str.Dialog.Apply" }, strKeysInMethod);
+    }
+
     private static string StripXmlComments(string source) =>
         Regex.Replace(source, @"<!--[\s\S]*?-->", string.Empty);
 

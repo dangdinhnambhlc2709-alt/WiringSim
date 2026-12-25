@@ -2098,6 +2098,21 @@ public static class AvaloniaPropertySheetBuilder
         };
         Grid.SetColumn(delayBox, 0);
 
+        var hintText = new TextBlock
+        {
+            IsVisible = false,
+            FontSize = 11,
+            Foreground = palette.DangerRed,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, -4, 0, 0)
+        };
+
+        delayBox.TextChanged += (_, _) =>
+        {
+            hintText.IsVisible = false;
+            delayBox.BorderBrush = palette.ButtonBorder;
+        };
+
         var applyBtn = CreateActionButton(
             SanitizeDisplayLabel(LocalizationManager.Get("Str.Dialog.Apply")),
             palette.AccentFill,
@@ -2107,11 +2122,19 @@ public static class AvaloniaPropertySheetBuilder
             onClick: () =>
             {
                 string raw = (delayBox.Text ?? string.Empty).Trim().Replace(',', '.');
-                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double val) && double.IsFinite(val))
+                if (string.IsNullOrEmpty(raw) ||
+                    !(double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double val) && double.IsFinite(val)))
                 {
-                    double clamped = Math.Clamp(val, minSeconds, maxSeconds);
-                    onApply(clamped);
+                    hintText.Text = prompt;
+                    hintText.IsVisible = true;
+                    delayBox.BorderBrush = palette.DangerRed;
+                    return;
                 }
+
+                hintText.IsVisible = false;
+                delayBox.BorderBrush = palette.ButtonBorder;
+                double clamped = Math.Clamp(val, minSeconds, maxSeconds);
+                onApply(clamped);
             });
         applyBtn.Padding = new Thickness(16, 0);
         Grid.SetColumn(applyBtn, 1);
@@ -2119,6 +2142,7 @@ public static class AvaloniaPropertySheetBuilder
         row.Children.Add(delayBox);
         row.Children.Add(applyBtn);
         root.Children.Add(row);
+        root.Children.Add(hintText);
     }
 
     private static (PilotLightColor Color, string Key)[] GetFourLampColors() =>
