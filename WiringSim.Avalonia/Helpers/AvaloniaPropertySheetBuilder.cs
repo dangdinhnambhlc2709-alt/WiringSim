@@ -2166,54 +2166,8 @@ public static class AvaloniaPropertySheetBuilder
     // LÀM SẠCH NHÃN HIỂN THỊ (ĐÓNG INFO-L3a-1 & INFO-L3a-2, 0 SỬA JSON/SANITIZER)
     // =========================================================================
 
-    private static string SanitizeDisplayLabel(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return string.Empty;
-
-        string cleaned = TextSanitizer.Clean(raw);
-
-        // Lọc/thay thế khối mũi tên U+2190..U+21FF (vd: ⇄ U+21C4, ⇅ U+21C5) gây ô vuông NO GLYPH trên Skia Android
-        var sb = new StringBuilder(cleaned.Length);
-        for (int i = 0; i < cleaned.Length; i++)
-        {
-            char c = cleaned[i];
-            if (c == '\u2194')
-            {
-                sb.Append("<->");
-                continue;
-            }
-            if (c == '\u2192')
-            {
-                sb.Append("->");
-                continue;
-            }
-            if (c >= '\u2190' && c <= '\u21FF')
-                continue;
-            sb.Append(c);
-        }
-
-        string s = sb.ToString();
-        while (s.Contains("  ", StringComparison.Ordinal))
-            s = s.Replace("  ", " ", StringComparison.Ordinal);
-        s = s.Trim();
-
-        // Loại bỏ tiền tố "CW "/"CCW " bị trùng do TextSanitizer đổi ↻/↺ khi chuỗi đã chứa sẵn CW/CCW
-        if (s.StartsWith("CW ", StringComparison.Ordinal))
-        {
-            string rest = s.Substring(3).TrimStart();
-            if (rest.Contains("CW", StringComparison.OrdinalIgnoreCase))
-                s = rest;
-        }
-        else if (s.StartsWith("CCW ", StringComparison.Ordinal))
-        {
-            string rest = s.Substring(4).TrimStart();
-            if (rest.Contains("CCW", StringComparison.OrdinalIgnoreCase))
-                s = rest;
-        }
-
-        return s;
-    }
+    private static string SanitizeDisplayLabel(string? raw) =>
+        TextSanitizer.CleanDisplayLabel(raw);
 
     private sealed record SheetPalette(
         IBrush TextPrimary,

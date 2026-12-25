@@ -101,6 +101,93 @@ public static class TextSanitizer
         return result.Trim();
     }
 
+    /// <summary>
+    /// Sanitizes UI display labels (property sheets, menus, toolbars): calls <see cref="Clean"/>,
+    /// maps Unicode arrows (U+2190..U+21FF) to crisp ASCII where needed, strips unsupported
+    /// Miscellaneous Mathematical Symbols-B (U+2980..U+29FF), collapses repeated whitespace, and
+    /// deduplicates leading "CW "/"CCW " prefixes when already present in the label.
+    /// Preserves U+00BB (») verbatim and returns the original string with zero allocation on the fast-path.
+    /// </summary>
+    public static string CleanDisplayLabel(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        // Zero-allocation ASCII fast-path
+        bool needsClean = char.IsWhiteSpace(text[0])
+            || char.IsWhiteSpace(text[^1])
+            || text.StartsWith("CW ", StringComparison.Ordinal)
+            || text.StartsWith("CCW ", StringComparison.Ordinal);
+
+        if (!needsClean)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (char.IsSurrogate(c)
+                    || IsUnsupportedSymbol(c)
+                    || IsArrowOrUnsupportedMathSymbol(c)
+                    || (c == ' ' && i + 1 < text.Length && text[i + 1] == ' '))
+                {
+                    needsClean = true;
+                    break;
+                }
+            }
+        }
+        if (!needsClean)
+            return text;
+
+        string cleaned = Clean(text);
+        var sb = new StringBuilder(cleaned.Length);
+        for (int i = 0; i < cleaned.Length; i++)
+        {
+            char c = cleaned[i];
+            if (c == '\u2192')
+            {
+                sb.Append("->");
+                continue;
+            }
+            if (c == '\u2190')
+            {
+                sb.Append("<-");
+                continue;
+            }
+            if (c == '\u2194')
+            {
+                sb.Append("<->");
+                continue;
+            }
+            if (IsArrowOrUnsupportedMathSymbol(c))
+                continue;
+
+            sb.Append(c);
+        }
+
+        string s = sb.ToString();
+        while (s.Contains("  ", StringComparison.Ordinal))
+            s = s.Replace("  ", " ", StringComparison.Ordinal);
+        s = s.Trim();
+
+        if (s.StartsWith("CW ", StringComparison.Ordinal))
+        {
+            string rest = s.Substring(3).TrimStart();
+            if (rest.Contains("CW", StringComparison.OrdinalIgnoreCase))
+                s = rest;
+        }
+        else if (s.StartsWith("CCW ", StringComparison.Ordinal))
+        {
+            string rest = s.Substring(4).TrimStart();
+            if (rest.Contains("CCW", StringComparison.OrdinalIgnoreCase))
+                s = rest;
+        }
+
+        return s;
+    }
+
+    private static bool IsArrowOrUnsupportedMathSymbol(char c) =>
+        (c >= '\u2190' && c <= '\u21FF')
+        || (c >= '\u2980' && c <= '\u29FF');
+
     private static bool IsUnsupportedSymbol(char c) =>
         c == '\uFE0F'
         || c == '\uFE0E'
@@ -108,5 +195,8 @@ public static class TextSanitizer
         || (c >= '\u2300' && c <= '\u27BF')
         || (c >= '\u2B00' && c <= '\u2BFF')
         || c == '\u21BA'
-        || c == '\u21BB';
+        || c == '\u21BB'
+        || c == '\u21C4'
+        || c == '\u21C5'
+        || c == '\u29C9';
 }

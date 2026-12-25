@@ -222,7 +222,10 @@
 
                             <!-- Mở nhánh & Đóng nhánh song song (luôn hiện ngay trong màn hình dọc 412px) -->
                             <Button x:Name="BtnOpenBranch" Classes="BranchBtn" Click="OnOpenBranchClick">
-                                <TextBlock x:Name="TxtOpenBranch" Text="⑂ Open Br" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <controls:AppIcon Data="{StaticResource Icon.OpenBranch}" Width="14" Height="14" />
+                                    <TextBlock x:Name="TxtOpenBranch" Text="Open Br" VerticalAlignment="Center" />
+                                </StackPanel>
                             </Button>
                             <Button x:Name="BtnCloseBranch" Classes="BranchBtn" Click="OnCloseBranchClick">
                                 <TextBlock x:Name="TxtCloseBranch" Text="» Close Br" VerticalAlignment="Center" />

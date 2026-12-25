@@ -24,6 +24,10 @@
     <StreamGeometry x:Key="Icon.Minus">M5,12 H19</StreamGeometry>
     <StreamGeometry x:Key="Icon.Forward">M5,12 H19 M13,6 L19,12 L13,18</StreamGeometry>
     <StreamGeometry x:Key="Icon.Reverse">M19,12 H5 M11,6 L5,12 L11,18</StreamGeometry>
+    <StreamGeometry x:Key="Icon.ChevronRight">M9,6 L15,12 L9,18</StreamGeometry>
+    <StreamGeometry x:Key="Icon.ChevronDown">M6,9 L12,15 L18,9</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Copy">M9,9 H20 V20 H9 Z M5,15 H4 V4 H15 V5</StreamGeometry>
+    <StreamGeometry x:Key="Icon.OpenBranch">M4,6 H20 M10,6 V17 H19 M15,13 L19,17 L15,21</StreamGeometry>
 
     <!-- Nhóm Bản vẽ & Tệp (.json) -->
     <StreamGeometry x:Key="Icon.SectionFile">M3,7 V19 A2,2 0 0 0 5,21 H19 A2,2 0 0 0 21,19 V9 A2,2 0 0 0 19,7 H11 L9,5 H5 A2,2 0 0 0 3,7 Z</StreamGeometry>

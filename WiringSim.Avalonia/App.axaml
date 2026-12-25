@@ -110,6 +110,9 @@
         <Style Selector="Button">
             <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#Inter" />
         </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontFamily" Value="avares://WiringSim.Avalonia/Assets/Fonts#Inter" />
+        </Style>
     </Application.Styles>
 
 </Application>

@@ -1151,13 +1151,14 @@ public partial class PlcLadderView : UserControl
 
             var btnCollapse = new Button
             {
-                Content = net.IsCollapsed ? "▸" : "▾",
+                Content = AppIcon.FromResource(
+                    net.IsCollapsed ? "Icon.ChevronRight" : "Icon.ChevronDown",
+                    size: 13,
+                    foreground: ComponentRenderer.CreateSolid(pal.CardHeaderFg)),
                 Width = 28,
                 Height = 28,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(5),
-                FontSize = 13,
-                FontWeight = FontWeight.Bold,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Background = Brushes.Transparent,
@@ -1195,7 +1196,8 @@ public partial class PlcLadderView : UserControl
             var tbTitle = new TextBox
             {
                 Text = net.Title,
-                Watermark = "Tiêu đề Network...",
+                Watermark = LocalizationManager.Get("Str.Plc.CtxRenameNet"),
+                FontFamily = AppFonts.Inter,
                 FontSize = 12,
                 FontWeight = FontWeight.SemiBold,
                 MinHeight = 28,
@@ -1231,12 +1233,11 @@ public partial class PlcLadderView : UserControl
 
             var btnDup = new Button
             {
-                Content = "⧉",
+                Content = AppIcon.FromResource("Icon.Copy", size: 14, foreground: ComponentRenderer.CreateSolid(pal.CardHeaderFg)),
                 Width = 30,
                 Height = 28,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
-                FontSize = 13,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Background = ComponentRenderer.CreateSolid(tokens["ButtonBgBrush"]),
@@ -1385,7 +1386,7 @@ public partial class PlcLadderView : UserControl
             var hintTokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
             var hintBtn = new Button
             {
-                Content = "+ Chạm vào đây rồi chọn lệnh ở thanh dưới",
+                Content = "+ " + LocalizationManager.Get("Str.Plc.ToggleInstructions"),
                 Height = 32,
                 Padding = new Thickness(12, 0),
                 CornerRadius = new CornerRadius(7),
@@ -2250,21 +2251,23 @@ public partial class PlcLadderView : UserControl
         Canvas.SetTop(glyphBorder, nl.PrimaryFlowY - 16);
         canvas.Children.Add(glyphBorder);
 
-        // Nút bút chì nhỏ khi đang chọn để người dùng chạm nhanh mở sửa / đổi loại tiếp điểm
+        // Compact vector edit chip shown when an inline node is selected (WCAG >= 6.45:1 on Light & Dark)
         var editChip = new Button
         {
-            Content = LadderGraphEditorService.IsSwitchableContact(node.Kind) ? "▾ Sửa" : "✎ Sửa",
+            Content = AppIcon.FromResource("Icon.Design", size: 12, foreground: Brushes.White),
+            Width = 28,
             Height = 22,
-            Padding = new Thickness(6, 0),
+            Padding = new Thickness(0),
             CornerRadius = new CornerRadius(4),
-            FontSize = 10,
-            FontWeight = FontWeight.Bold,
-            Background = ComponentRenderer.CreateSolid(pal.SelectionBlue),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = ComponentRenderer.CreateSolid(inlineTokens["AccentPrimaryFillBrush"]),
             Foreground = Brushes.White,
             IsVisible = isSelected
         };
+        ToolTip.SetTip(editChip, LocalizationManager.Get("Str.Plc.CtxInlineEdit"));
         editChip.Click += (_, _) => OpenGraphNodeEditor(node, "__OPERAND__");
-        Canvas.SetLeft(editChip, nl.X + nl.Width * 0.5 - 24);
+        Canvas.SetLeft(editChip, nl.X + nl.Width * 0.5 - 14);
         Canvas.SetTop(editChip, nl.PrimaryFlowY + 18);
         canvas.Children.Add(editChip);
         _inlineNodeVisuals.Add(new MobileInlineVisual(netIdx, node, glyphBorder, editChip));
@@ -2890,9 +2893,9 @@ public partial class PlcLadderView : UserControl
         {
             string hint = pin.Name switch
             {
-                PlcPinNames.Pt => "T#3s hoặc %MD12",
-                PlcPinNames.Pv => "5 hoặc %MW10",
-                _ => $"{pin.DefaultDataType} hoặc Tag (%MW/%MD)"
+                PlcPinNames.Pt => "T#3s / %MD12",
+                PlcPinNames.Pv => "5 / %MW10",
+                _ => $"{pin.DefaultDataType} / Tag (%MW/%MD)"
             };
             AddDynamicPinRow(pin.Name, $"{pin.Name} ({pin.DefaultDataType}):", node.GetPinExpression(pin.Name), hint);
         }
@@ -3344,7 +3347,7 @@ public partial class PlcLadderView : UserControl
         TxtBack.Text = LocalizationManager.Get("Str.Plc.AvBack");
         TxtCompile.Text = LocalizationManager.Get("Str.Plc.AvCompile");
         TxtDownload.Text = LocalizationManager.Get("Str.Plc.AvDownload");
-        TxtOpenBranch.Text = LocalizationManager.Get("Str.Plc.AvOpenBranch");
+        TxtOpenBranch.Text = TextSanitizer.Clean(LocalizationManager.Get("Str.Plc.AvOpenBranch"));
         TxtCloseBranch.Text = LocalizationManager.Get("Str.Plc.AvCloseBranch");
         TxtBlocksBtn.Text = LocalizationManager.Get("Str.Plc.AvBlocksBtn");
         TxtDeleteSel.Text = LocalizationManager.Get("Str.Toolbar.Delete");
@@ -3358,6 +3361,10 @@ public partial class PlcLadderView : UserControl
         RefreshDbLocalizedTexts();
         ApplyThemeChrome();
         UpdateSelectionStatusBar();
+        if (_plc is not null && TabLadderPanel.IsVisible)
+        {
+            RebuildNetworksUi();
+        }
         if (_plc is not null && TabTagsPanel.IsVisible)
         {
             RebuildTagsUi();

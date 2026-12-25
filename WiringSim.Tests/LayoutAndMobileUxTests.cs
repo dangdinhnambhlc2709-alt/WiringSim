@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WiringSim.Models;
@@ -388,6 +389,256 @@ public class LayoutAndMobileUxTests
         Assert.Matches(@"TouchButtonMinHeight\s*=\s*4[2-9](\.0)?", builderCode);
         Assert.DoesNotContain("CW Rotate", builderCode, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("CCW Rotate", builderCode, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void S77_PlcLadderView_AndTextSanitizer_ZeroNoGlyphCodePoints_AndCentralizedArrowCleanup()
+    {
+        string repoRoot = FindRepoRoot();
+
+        // 1. TextSanitizer.cs static/source-contract verification (CONSTRAINT C1)
+        string sanitizerRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Services", "TextSanitizer.cs"), Encoding.UTF8);
+        string sanitizerCode = StripCSharpCommentsPreservingStrings(sanitizerRaw);
+
+        string cleanBody = ExtractMethodBody(sanitizerCode, "public static string Clean(");
+        Assert.DoesNotContain("\\u2192", cleanBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\\u2190", cleanBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\\u2194", cleanBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("sb.Append(\"->\")", cleanBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("sb.Append(\"<-", cleanBody, StringComparison.Ordinal);
+
+        string isUnsupportedBody = ExtractMethodBodyOrExpression(sanitizerCode, "private static bool IsUnsupportedSymbol(");
+        Assert.Contains("\\u29C9", isUnsupportedBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u21C4", isUnsupportedBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u21C5", isUnsupportedBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\\u00BB", isUnsupportedBody, StringComparison.OrdinalIgnoreCase);
+
+        string cleanLabelBody = ExtractMethodBody(sanitizerCode, "public static string CleanDisplayLabel(");
+        Assert.Contains("if (!needsClean)", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("return text;", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("Clean(text)", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("\\u2192", cleanLabelBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("sb.Append(\"->\")", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("\\u2190", cleanLabelBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("sb.Append(\"<-\")", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("\\u2194", cleanLabelBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("sb.Append(\"<->\")", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("IsArrowOrUnsupportedMathSymbol", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("StartsWith(\"CW \"", cleanLabelBody, StringComparison.Ordinal);
+        Assert.Contains("StartsWith(\"CCW \"", cleanLabelBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("\\u00BB", cleanLabelBody, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Contains("\\u2190", sanitizerCode, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u21FF", sanitizerCode, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u2980", sanitizerCode, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\\u29FF", sanitizerCode, StringComparison.OrdinalIgnoreCase);
+
+        // 2. AvaloniaPropertySheetBuilder delegates SanitizeDisplayLabel -> TextSanitizer.CleanDisplayLabel (preserves S76 signature)
+        string builderCode = StripCSharpCommentsPreservingStrings(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Helpers", "AvaloniaPropertySheetBuilder.cs"), Encoding.UTF8));
+        Assert.Contains("private static string SanitizeDisplayLabel(", builderCode, StringComparison.Ordinal);
+        Assert.Contains("TextSanitizer.CleanDisplayLabel(", builderCode, StringComparison.Ordinal);
+
+        // 3. Zero NO-GLYPH code points across all 3 PlcLadderView.* files (comments stripped)
+        (string PathRel, bool IsXml)[] plcFiles =
+        [
+            ("WiringSim.Avalonia/Views/PlcLadderView.axaml", true),
+            ("WiringSim.Avalonia/Views/PlcLadderView.axaml.cs", false),
+            ("WiringSim.Avalonia/Views/PlcLadderView.DataBlocks.cs", false)
+        ];
+        char[] bannedNoGlyphChars = ['\u2442', '\u25B8', '\u25BE', '\u270E', '\u270F', '\u29C9', '\u21C4', '\u21C5'];
+        var noGlyphHits = new List<string>();
+        foreach (var (rel, isXml) in plcFiles)
+        {
+            string raw = File.ReadAllText(Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar)), Encoding.UTF8);
+            string stripped = isXml ? StripXmlComments(raw) : StripCSharpCommentsPreservingStrings(raw);
+            foreach (char ch in bannedNoGlyphChars)
+            {
+                if (stripped.IndexOf(ch) >= 0)
+                    noGlyphHits.Add($"{rel}: U+{(int)ch:X4}");
+            }
+        }
+        Assert.Empty(noGlyphHits);
+
+        // 4. App.axaml styles TextBox with Inter (preserving avares:// URI); AppIcons.axaml defines all 5 required keys
+        string appAxaml = StripXmlComments(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "App.axaml"), Encoding.UTF8));
+        Assert.Matches(
+            new Regex(@"<Style\s+Selector=""TextBox""[^>]*>\s*<Setter\s+Property=""FontFamily""\s+Value=""avares://WiringSim\.Avalonia/Assets/Fonts#Inter""\s*/>\s*</Style>", RegexOptions.Singleline),
+            appAxaml);
+
+        string appIconsAxaml = StripXmlComments(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Assets", "AppIcons.axaml"), Encoding.UTF8));
+        foreach (string iconKey in new[] { "Icon.ChevronRight", "Icon.ChevronDown", "Icon.Copy", "Icon.OpenBranch", "Icon.Design" })
+        {
+            Assert.Contains($"x:Key=\"{iconKey}\"", appIconsAxaml, StringComparison.Ordinal);
+        }
+
+        // 5. PlcLadderView.axaml.cs uses TextSanitizer.Clean on Str.Plc.AvOpenBranch, AppFonts.Inter on tbTitle, and AccentPrimaryFillBrush on editChip
+        string plcCs = StripCSharpCommentsPreservingStrings(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8));
+        string refreshBody = ExtractMethodBody(plcCs, "private void RefreshLocalizedTexts()");
+        Assert.Contains("TextSanitizer.Clean(LocalizationManager.Get(\"Str.Plc.AvOpenBranch\"))", refreshBody, StringComparison.Ordinal);
+
+        string rebuildNetBody = ExtractMethodBody(plcCs, "private void RebuildNetworksUiCore()");
+        Assert.Contains("FontFamily = AppFonts.Inter", rebuildNetBody, StringComparison.Ordinal);
+        Assert.Contains("Text = net.Title,", rebuildNetBody, StringComparison.Ordinal);
+        Assert.Contains("AppIcon.FromResource(", rebuildNetBody, StringComparison.Ordinal);
+        Assert.Contains("\"Icon.ChevronRight\"", rebuildNetBody, StringComparison.Ordinal);
+        Assert.Contains("\"Icon.ChevronDown\"", rebuildNetBody, StringComparison.Ordinal);
+        Assert.Contains("\"Icon.Copy\"", rebuildNetBody, StringComparison.Ordinal);
+
+        string renderInlineBody = ExtractMethodBody(plcCs, "private void RenderInlineNode(");
+        int editChipIdx = renderInlineBody.IndexOf("var editChip = new Button", StringComparison.Ordinal);
+        Assert.True(editChipIdx >= 0, "editChip declaration not found in RenderInlineNode.");
+        int editChipEndIdx = renderInlineBody.IndexOf("Canvas.SetTop(editChip", editChipIdx, StringComparison.Ordinal);
+        Assert.True(editChipEndIdx > editChipIdx, "Canvas.SetTop(editChip not found after editChip declaration.");
+        string editChipSnippet = renderInlineBody[editChipIdx..editChipEndIdx];
+        Assert.Contains("AppIcon.FromResource(\"Icon.Design\"", editChipSnippet, StringComparison.Ordinal);
+        Assert.Contains("AccentPrimaryFillBrush", editChipSnippet, StringComparison.Ordinal);
+        Assert.DoesNotContain("pal.SelectionBlue", editChipSnippet, StringComparison.Ordinal);
+        Assert.Contains("Str.Plc.CtxInlineEdit", editChipSnippet, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void S78_PlcLadderView_ZeroHardcodedVietnameseLiterals_AndDev09Hygiene()
+    {
+        string repoRoot = FindRepoRoot();
+        (string PathRel, bool IsXml)[] plcFiles =
+        [
+            ("WiringSim.Avalonia/Views/PlcLadderView.axaml", true),
+            ("WiringSim.Avalonia/Views/PlcLadderView.axaml.cs", false),
+            ("WiringSim.Avalonia/Views/PlcLadderView.DataBlocks.cs", false)
+        ];
+
+        // Case-sensitive regex (explicitly WITHOUT RegexOptions.IgnoreCase) to avoid U+017F/U+0130 ASCII case-folding false positives
+        var vnDiacriticRx = new Regex(@"[\u00C0-\u024F\u1E00-\u1EFF]", RegexOptions.Compiled);
+        var isViRx = new Regex(@"\bisVi\s*\?", RegexOptions.Compiled);
+        string[] bannedViLiterals = ["Sửa", "Tiêu đề Network", "Chạm vào đây", "hoặc"];
+
+        var violations = new List<string>();
+        foreach (var (rel, isXml) in plcFiles)
+        {
+            string raw = File.ReadAllText(Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar)), Encoding.UTF8);
+            string stripped = isXml ? StripXmlComments(raw) : StripCSharpCommentsPreservingStrings(raw);
+
+            foreach (string banned in bannedViLiterals)
+            {
+                if (stripped.Contains(banned, StringComparison.Ordinal))
+                    violations.Add($"{rel}: contains banned literal '{banned}'");
+            }
+            if (isViRx.IsMatch(stripped))
+                violations.Add($"{rel}: contains inline isVi ?");
+
+            Match m = vnDiacriticRx.Match(stripped);
+            if (m.Success)
+                violations.Add($"{rel}: contains non-comment Latin-extended/Vietnamese char U+{(int)m.Value[0]:X4}");
+        }
+        Assert.Empty(violations);
+
+        // Verify Option A-strict localization keys are wired and S64 tripwires remain intact
+        string plcAxamlRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8);
+        Assert.Contains("x:Name=\"TxtNewTagName\" Width=\"135\" Watermark=\"Tag name (e.g. TIME 1)\"", plcAxamlRaw, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"TxtNewTagComment\" Width=\"150\" Watermark=\"Comment...\"", plcAxamlRaw, StringComparison.Ordinal);
+
+        string plcCsCode = StripCSharpCommentsPreservingStrings(
+            File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8));
+        Assert.Contains("LocalizationManager.Get(\"Str.Plc.CtxRenameNet\")", plcCsCode, StringComparison.Ordinal);
+        Assert.Contains("LocalizationManager.Get(\"Str.Plc.ToggleInstructions\")", plcCsCode, StringComparison.Ordinal);
+
+        string refreshBody = ExtractMethodBody(plcCsCode, "private void RefreshLocalizedTexts()");
+        Assert.Contains("TxtNewTagName.Watermark = LocalizationManager.Get(\"Str.Plc.AvTagNameWatermark\")", refreshBody, StringComparison.Ordinal);
+        Assert.Contains("TxtNewTagComment.Watermark = LocalizationManager.Get(\"Str.Plc.AvTagCommentWatermark\")", refreshBody, StringComparison.Ordinal);
+        Assert.Contains("_tagsTabDirty = true;", refreshBody, StringComparison.Ordinal);
+        Assert.Contains("RebuildTagsUi();", refreshBody, StringComparison.Ordinal);
+    }
+
+    private static string StripXmlComments(string source) =>
+        Regex.Replace(source, @"<!--[\s\S]*?-->", string.Empty);
+
+    private static string StripCSharpCommentsPreservingStrings(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        int i = 0;
+        while (i < source.Length)
+        {
+            char c = source[i];
+            if (c == '"' || c == '\'')
+            {
+                char quote = c;
+                bool isVerbatim = quote == '"' && i > 0 && source[i - 1] == '@';
+                sb.Append(c);
+                i++;
+                while (i < source.Length)
+                {
+                    char sc = source[i];
+                    sb.Append(sc);
+                    if (isVerbatim)
+                    {
+                        if (sc == '"')
+                        {
+                            if (i + 1 < source.Length && source[i + 1] == '"')
+                            {
+                                sb.Append(source[i + 1]);
+                                i += 2;
+                                continue;
+                            }
+                            i++;
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        if (sc == '\\' && i + 1 < source.Length)
+                        {
+                            sb.Append(source[i + 1]);
+                            i += 2;
+                            continue;
+                        }
+                        if (sc == quote)
+                        {
+                            i++;
+                            break;
+                        }
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            {
+                i += 2;
+                while (i < source.Length && source[i] != '\n')
+                    i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < source.Length && !(source[i] == '*' && source[i + 1] == '/'))
+                    i++;
+                i = Math.Min(i + 2, source.Length);
+                continue;
+            }
+            sb.Append(c);
+            i++;
+        }
+        return sb.ToString();
+    }
+
+    private static string ExtractMethodBodyOrExpression(string source, string signaturePrefix)
+    {
+        int start = source.IndexOf(signaturePrefix, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Method signature not found: {signaturePrefix}");
+        int arrowIdx = source.IndexOf("=>", start, StringComparison.Ordinal);
+        int braceIdx = source.IndexOf('{', start);
+        if (arrowIdx >= 0 && (braceIdx < 0 || arrowIdx < braceIdx))
+        {
+            int semiIdx = source.IndexOf(';', arrowIdx);
+            Assert.True(semiIdx > arrowIdx, $"Terminating semicolon not found for expression-bodied method: {signaturePrefix}");
+            return source.Substring(arrowIdx, semiIdx - arrowIdx + 1);
+        }
+        return ExtractMethodBody(source, signaturePrefix);
     }
 
     private static bool RectsOverlap(SimRect a, SimRect b) =>
