@@ -155,6 +155,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <controls:AppIcon Data="{StaticResource Icon.Download}" Width="15" Height="15" />
                             <TextBlock x:Name="TxtDownload" Text="Download" VerticalAlignment="Center" />
+                            <Border x:Name="DownloadPendingDot" Width="8" Height="8" CornerRadius="4" Background="{DynamicResource AccentWarningBrush}" BorderBrush="#FFFFFF" BorderThickness="1" VerticalAlignment="Center" IsVisible="False" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnOnline" Classes="PlcBtn PlcGreen" Margin="0,2,6,2" Click="OnToggleOnlineClick">
@@ -541,6 +542,8 @@
 
                                 <!-- Các trường chân động (Operand + toàn bộ ValueParameter & Optional BooleanFlow) -->
                                 <StackPanel x:Name="DynamicPinEditorsHost" Spacing="7" />
+
+                                <TextBlock x:Name="TxtNodeEditError" IsVisible="False" FontSize="11.5" Foreground="{DynamicResource DangerRedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
 
                                 <!-- Gợi ý chọn nhanh PLC Tag & Hằng số cho ô đang focus -->
                                 <StackPanel Spacing="4" Margin="0,4,0,0">

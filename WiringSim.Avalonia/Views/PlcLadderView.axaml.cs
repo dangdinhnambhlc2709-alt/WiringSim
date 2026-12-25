@@ -410,6 +410,7 @@ public partial class PlcLadderView : UserControl
         _lastBuiltDbIsInstance = false;
 
         ShowTab(0);
+        UpdateDownloadPendingVisual();
         RefreshLiveState();
         UpdateSelectionStatusBar();
     }
@@ -428,6 +429,8 @@ public partial class PlcLadderView : UserControl
         CpuStateDot.Background = badgeFg;
         CpuStateBadge.Background = ComponentRenderer.CreateSolid(
             !powered ? tokens["ButtonBgBrush"] : (running ? tokens["AccentSuccessFillBrush"] : tokens["AccentWarningFillBrush"]));
+        BtnOnline.Opacity = (_onlineMonitoring && !powered) ? 0.62 : 1.0;
+        BtnOnline.Classes.Set("PlcGreen", _onlineMonitoring && powered);
 
         for (int i = 0; i < _diChips.Count && i < _plc.Runtime.Di.Length; i++)
             StyleIoChip(_diChips[i], powered && _plc.Runtime.Di[i], tokens["AccentSuccessFillBrush"], tokens["AccentGreenBrush"], tokens);
@@ -537,9 +540,19 @@ public partial class PlcLadderView : UserControl
     {
         if (_plc is not null)
             _plc.HasPendingDownload = true;
+        UpdateDownloadPendingVisual();
         if (!TabTagsPanel.IsVisible) _tagsTabDirty = true;
         if (!TabDataBlocksPanel.IsVisible) _dataBlocksTabDirty = true;
         ProgramModified?.Invoke();
+    }
+
+    private void UpdateDownloadPendingVisual()
+    {
+        bool pending = _plc?.HasPendingDownload == true;
+        if (DownloadPendingDot is not null)
+            DownloadPendingDot.IsVisible = pending;
+        if (BtnDownload is not null)
+            ToolTip.SetTip(BtnDownload, LocalizationManager.Get(pending ? "Str.Plc.OnlineOutOfSyncTip" : "Str.Plc.DownloadTip"));
     }
 
     // =========================================================================
@@ -597,7 +610,9 @@ public partial class PlcLadderView : UserControl
     {
         _onlineMonitoring = !_onlineMonitoring;
         TxtOnline.Text = _onlineMonitoring ? "Online: ON" : "Online: OFF";
-        BtnOnline.Classes.Set("PlcGreen", _onlineMonitoring);
+        bool powered = _plc?.IsPowered == true;
+        BtnOnline.Opacity = (_onlineMonitoring && !powered) ? 0.62 : 1.0;
+        BtnOnline.Classes.Set("PlcGreen", _onlineMonitoring && powered);
         RefreshLiveState();
     }
 
@@ -643,6 +658,7 @@ public partial class PlcLadderView : UserControl
         }
 
         _plc.CommitDownloadedProgram(_plc.DraftProgram);
+        UpdateDownloadPendingVisual();
         ProgramModified?.Invoke();
         PlcStateChanged?.Invoke();
         RebuildNetworksUi();
@@ -2773,7 +2789,7 @@ public partial class PlcLadderView : UserControl
         if (node.Kind is LadderElementKind.CounterCTU or LadderElementKind.CounterCTD or LadderElementKind.CounterCTUD)
             return string.IsNullOrWhiteSpace(node.DataType) ? "Int" : node.DataType;
         if (PlcInstructionCatalog.SupportsDataTypeSelector(node.Kind))
-            return string.IsNullOrWhiteSpace(node.DataType) ? "Auto (DInt)" : $"Auto ({node.DataType})";
+            return string.IsNullOrWhiteSpace(node.DataType) ? "Auto (Int)" : $"Auto ({node.DataType})";
         return string.Empty;
     }
 
@@ -2838,7 +2854,10 @@ public partial class PlcLadderView : UserControl
         else if (_selectedGraphNode is not null)
         {
             var meta = PlcInstructionCatalog.Get(_selectedGraphNode.Kind);
-            TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvNodeSelectedHint", meta?.Symbol ?? _selectedGraphNode.Kind.ToString(), _selectedGraphNode.Operand);
+            string dispSymbol = meta?.IsInlineGlyph == true
+                ? FormatInlineGlyph(_selectedGraphNode.Kind)
+                : (meta?.Symbol ?? _selectedGraphNode.Kind.ToString());
+            TxtPlcStatusBar.Text = LocalizationManager.Format("Str.Plc.AvNodeSelectedHint", dispSymbol, _selectedGraphNode.Operand);
         }
         else
         {
@@ -2877,6 +2896,7 @@ public partial class PlcLadderView : UserControl
         _editingGraphNode = node;
         _dynamicPinBoxes.Clear();
         DynamicPinEditorsHost.Children.Clear();
+        ClearNodeEditError();
 
         var meta = PlcInstructionCatalog.Get(node.Kind);
         if (meta?.IsInlineGlyph == true)
@@ -2946,7 +2966,7 @@ public partial class PlcLadderView : UserControl
                 {
                     if (_editingGraphNode is null || _editingGraphNode.Kind == cKind) return;
                     PushUndoSnapshot();
-                    LadderGraphEditorService.SwitchContactKind(_editingGraphNode, cKind);
+                    LadderGraphEditorService.SwitchContactKind(_editingGraphNode, cKind, _plc.DraftProgram);
                     NotifyModified();
                     OpenGraphNodeEditor(_editingGraphNode, "__OPERAND__");
                     RebuildNetworksUi();
@@ -2986,16 +3006,32 @@ public partial class PlcLadderView : UserControl
             AddDynamicPinRow(pin.Name, $"{pin.Name} ({pin.DefaultDataType}):", node.GetPinExpression(pin.Name), hint);
         }
 
-        // Chọn ô đang focus cho Tag Picker
+        // Chọn ô đang focus cho Tag Picker và xây dựng Tag Picker chips tương ứng chân đang chọn
         _activePickerPinKey = _dynamicPinBoxes.ContainsKey(focusPinKey)
             ? focusPinKey
             : (_dynamicPinBoxes.Keys.FirstOrDefault() ?? "__OPERAND__");
-        HighlightActivePinBox();
-
-        // 5. Xây dựng Tag Picker chips từ PLC Tags + System/Clock + DB members + hằng số nhanh
-        BuildQuickTagAndConstChips();
+        HighlightActivePinBox(refreshChips: true);
 
         NodeEditorOverlay.IsVisible = true;
+    }
+
+    private void ClearNodeEditError()
+    {
+        if (TxtNodeEditError is null) return;
+        TxtNodeEditError.Text = string.Empty;
+        TxtNodeEditError.IsVisible = false;
+    }
+
+    private void ShowNodeEditError(string message, TextBox? failingBox)
+    {
+        var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
+        if (TxtNodeEditError is not null)
+        {
+            TxtNodeEditError.Text = message;
+            TxtNodeEditError.IsVisible = true;
+        }
+        if (failingBox is not null)
+            failingBox.BorderBrush = ComponentRenderer.CreateSolid(tokens["DangerRedBrush"]);
     }
 
     private void AddDynamicPinRow(string pinKey, string label, string currentValue, string watermark)
@@ -3018,8 +3054,17 @@ public partial class PlcLadderView : UserControl
         };
         tb.GotFocus += (_, _) =>
         {
+            bool changed = !string.Equals(_activePickerPinKey, pinKey, StringComparison.Ordinal);
             _activePickerPinKey = pinKey;
-            HighlightActivePinBox();
+            HighlightActivePinBox(refreshChips: changed);
+        };
+        tb.TextChanged += (_, _) =>
+        {
+            if (TxtNodeEditError is { IsVisible: true })
+            {
+                ClearNodeEditError();
+                HighlightActivePinBox(refreshChips: false);
+            }
         };
         Grid.SetColumn(lbl, 0);
         Grid.SetColumn(tb, 1);
@@ -3029,7 +3074,7 @@ public partial class PlcLadderView : UserControl
         _dynamicPinBoxes[pinKey] = tb;
     }
 
-    private void HighlightActivePinBox()
+    private void HighlightActivePinBox(bool refreshChips = true)
     {
         var tokens = ThemeTokenCatalog.GetChromeTokens(ThemeManager.IsEffectiveDark);
         foreach (var (k, tb) in _dynamicPinBoxes)
@@ -3037,6 +3082,8 @@ public partial class PlcLadderView : UserControl
 
         string dispPin = _activePickerPinKey == "__OPERAND__" ? "Address / DB" : _activePickerPinKey;
         TxtActivePinPickerHint.Text = LocalizationManager.Format("Str.Plc.AvPinPickerHint", dispPin);
+        if (refreshChips)
+            BuildQuickTagAndConstChips();
     }
 
     private void BuildQuickTagAndConstChips()
@@ -3049,8 +3096,11 @@ public partial class PlcLadderView : UserControl
         string chipBg = tokens["ButtonBgBrush"];
         string chipBorder = tokens["ButtonBorderBrush"];
 
-        // Ưu tiên đẩy các Tag phù hợp kiểu chân đang chọn (VD: Time/DInt cho PT/ET) lên đầu danh sách Tag Picker!
-        bool preferTimeOrNumeric = _activePickerPinKey is PlcPinNames.Pt or PlcPinNames.Et or PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out;
+        // Prioritize tags matching the focused pin data type (Time/Numeric for PT/ET/PV/CV/IN/IN1/IN2/OUT/OUT1)
+        bool preferTimeOrNumeric = _activePickerPinKey is PlcPinNames.Pt or PlcPinNames.Et
+            or PlcPinNames.Pv or PlcPinNames.Cv
+            or PlcPinNames.In or PlcPinNames.In1 or PlcPinNames.In2
+            or PlcPinNames.Out or PlcPinNames.Out1;
         var orderedTags = _plc.DraftProgram.Tags
             .OrderByDescending(t => preferTimeOrNumeric
                 ? (t.DataType is "Time" or "DInt" or "Int" or "Word" or "Real" ? 1 : 0)
@@ -3067,7 +3117,7 @@ public partial class PlcLadderView : UserControl
         string? pinTypeHint = _activePickerPinKey switch
         {
             PlcPinNames.Pt or PlcPinNames.Et => "Time",
-            PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out => "Int",
+            PlcPinNames.Pv or PlcPinNames.Cv or PlcPinNames.In or PlcPinNames.In1 or PlcPinNames.In2 or PlcPinNames.Out or PlcPinNames.Out1 => "Int",
             "__OPERAND__" => null,
             _ => "Bool"
         };
@@ -3084,8 +3134,11 @@ public partial class PlcLadderView : UserControl
             AddChipButton(QuickTagChipsHost, $"{sys.Name} ({sys.Address})", chipBg, tokens["AccentWarningBrush"], chipBorder, () => ApplyQuickPickerValue(sym));
         }
 
-        // Hằng số thông dụng (Time / Int / DInt / Bool)
-        foreach (string c in new[] { "T#1s", "T#3s", "T#5s", "T#10s", "1000", "5", "1", "0" })
+        // Pin-aware quick constant chips: Time-only for PT, numeric presets otherwise
+        string[] constPresets = _activePickerPinKey.Equals(PlcPinNames.Pt, StringComparison.OrdinalIgnoreCase)
+            ? ["T#500ms", "T#1s", "T#3s", "T#5s", "T#10s"]
+            : ["0", "1", "5", "10", "100", "1000"];
+        foreach (string c in constPresets)
         {
             string captured = c;
             AddChipButton(QuickConstChipsHost, captured, tokens["BannerInfoBgBrush"], tokens["BannerInfoFgBrush"], tokens["AccentBlueBrush"], () => ApplyQuickPickerValue(captured));
@@ -3136,6 +3189,12 @@ public partial class PlcLadderView : UserControl
         if (_plc is null || _editingGraphNode is null) return;
 
         var n = _editingGraphNode;
+        var prog = _plc.DraftProgram;
+        int netNum = Math.Clamp(_selectedNetworkIndex, 0, Math.Max(0, prog.Networks.Count - 1)) + 1;
+        var pinDefs = PlcPinSchema.GetValueParameterPins(n.Kind);
+        ClearNodeEditError();
+        HighlightActivePinBox(refreshChips: false);
+
         bool changed = false;
 
         string? nextDataType = null;
@@ -3157,10 +3216,16 @@ public partial class PlcLadderView : UserControl
             string raw = (tb.Text ?? string.Empty).Trim();
             if (pinKey == "__OPERAND__")
             {
-                string norm = n.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.CallBlock
+                if (!ValidateEditorOperand(n, raw, prog, out string opErr))
+                {
+                    ShowNodeEditError(opErr, tb);
+                    return;
+                }
+
+                string norm = n.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label or LadderElementKind.JumpList or LadderElementKind.Switch or LadderElementKind.CallBlock
                     ? raw
                     : PlcAddressHelper.NormalizeAddress(raw);
-                var matchTag = _plc.DraftProgram.Tags.FirstOrDefault(t =>
+                var matchTag = prog.Tags.FirstOrDefault(t =>
                     string.Equals(PlcProgramModel.NormalizeAddress(t.Address), norm, StringComparison.OrdinalIgnoreCase));
                 string sym = matchTag?.Name ?? n.SymbolName;
 
@@ -3174,6 +3239,51 @@ public partial class PlcLadderView : UserControl
             }
             else
             {
+                if (pinKey.Equals(PlcPinNames.Pt, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        ShowNodeEditError(LocalizationManager.Get("Str.Plc.ErrMissingOperand"), tb);
+                        return;
+                    }
+                    if (OperandResolver.TryNormalizeTimeShorthand(raw, out string normPt))
+                    {
+                        raw = normPt;
+                        tb.Text = normPt;
+                    }
+                    if (!PlcProgramCompiler.IsValidTimeOperand(raw, out _, prog))
+                    {
+                        ShowNodeEditError(LocalizationManager.Format("Str.Plc.ErrInvalidPt", netNum, raw), tb);
+                        return;
+                    }
+                }
+                else if (pinKey.Equals(PlcPinNames.Pv, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrWhiteSpace(raw) ||
+                        !PlcProgramCompiler.IsValidNumericOrAddress(raw, mustBeWritable: false, out _, prog))
+                    {
+                        ShowNodeEditError(LocalizationManager.Format("Str.Plc.ErrInvalidPv", netNum, raw), tb);
+                        return;
+                    }
+                }
+                else
+                {
+                    var pinDef = pinDefs.FirstOrDefault(p => p.Name.Equals(pinKey, StringComparison.OrdinalIgnoreCase));
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        if (pinDef is { IsRequired: true })
+                        {
+                            ShowNodeEditError(LocalizationManager.Get("Str.Plc.ErrMissingOperand"), tb);
+                            return;
+                        }
+                    }
+                    else if (!ValidateEditorValuePin(pinKey, pinDef, raw, prog, out string pinErr))
+                    {
+                        ShowNodeEditError(pinErr, tb);
+                        return;
+                    }
+                }
+
                 string nextExpr = PlcAddressHelper.IsAbsoluteAddress(raw)
                     ? PlcAddressHelper.NormalizeAddress(raw)
                     : raw;
@@ -3203,13 +3313,71 @@ public partial class PlcLadderView : UserControl
             n.SymbolName = nextSymbol;
 
         foreach (var (pinKey, raw) in pinUpdates)
-            LadderGraphEditorService.SetPinBinding(n, pinKey, raw, _plc.DraftProgram);
+            LadderGraphEditorService.SetPinBinding(n, pinKey, raw, prog);
 
         NodeEditorOverlay.IsVisible = false;
         _editingGraphNode = null;
         NotifyModified();
         RebuildNetworksUi();
         UpdateSelectionStatusBar();
+        TxtPlcStatusBar.Text = LocalizationManager.Get("Str.Plc.OnlineOutOfSyncTip");
+    }
+
+    private bool ValidateEditorOperand(LadderGraphNode node, string raw, PlcProgramModel prog, out string error)
+    {
+        error = string.Empty;
+        if (node.Kind is LadderElementKind.Jump or LadderElementKind.JumpNot or LadderElementKind.Label
+            or LadderElementKind.JumpList or LadderElementKind.Switch or LadderElementKind.CallBlock
+            or LadderElementKind.EmptyBox or LadderElementKind.OpenBranchStub or LadderElementKind.BranchJunction)
+        {
+            return true;
+        }
+
+        if (node.RequiresInstanceDb || node.Kind is LadderElementKind.CoilRT or LadderElementKind.CoilPT)
+            return PlcProgramCompiler.IsValidDbInstanceAddress(raw, out _, out error, prog);
+
+        if (node.Kind is LadderElementKind.ContactNO or LadderElementKind.ContactNC)
+            return PlcProgramCompiler.IsValidBitAddress(raw, allowInputsAndDb: true, out error, prog);
+
+        if (node.Kind is LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative
+            or LadderElementKind.CoilEdgePositive or LadderElementKind.CoilEdgeNegative)
+        {
+            bool allowRo = node.Kind is LadderElementKind.EdgePositive or LadderElementKind.EdgeNegative &&
+                           _dynamicPinBoxes.TryGetValue(PlcPinNames.MBit, out var mBox) &&
+                           !string.IsNullOrWhiteSpace(mBox.Text);
+            return PlcProgramCompiler.IsValidBitAddress(raw, allowInputsAndDb: allowRo, out error, prog);
+        }
+
+        if (node.Kind is LadderElementKind.CoilOut or LadderElementKind.CoilNegate or LadderElementKind.CoilSet
+            or LadderElementKind.CoilReset or LadderElementKind.PTrig or LadderElementKind.NTrig
+            or LadderElementKind.FlipFlopRS or LadderElementKind.FlipFlopSR
+            or LadderElementKind.SetBitField or LadderElementKind.ResetBitField)
+        {
+            return PlcProgramCompiler.IsValidBitAddress(raw, allowInputsAndDb: false, out error, prog);
+        }
+
+        if (node.Kind is LadderElementKind.CheckOk or LadderElementKind.CheckNotOk)
+            return PlcProgramCompiler.IsValidNumericOrAddress(raw, mustBeWritable: false, out error, prog);
+
+        return true;
+    }
+
+    private static bool ValidateEditorValuePin(string pinKey, PlcPinDefinition? pinDef, string raw, PlcProgramModel prog, out string error)
+    {
+        error = string.Empty;
+        if (pinKey is PlcPinNames.AddrLen or PlcPinNames.DirRv or PlcPinNames.Gains or PlcPinNames.LP
+            or PlcPinNames.Match or PlcPinNames.Type or PlcPinNames.Db or PlcPinNames.Src1 or PlcPinNames.Src2)
+        {
+            return true;
+        }
+
+        if (pinKey.Equals(PlcPinNames.MBit, StringComparison.OrdinalIgnoreCase))
+            return PlcProgramCompiler.IsValidBitAddress(raw, allowInputsAndDb: false, out error, prog);
+
+        if (pinDef is not null)
+            return PlcProgramCompiler.IsValidNumericOrAddress(raw, mustBeWritable: pinDef.MustBeWritable, out error, prog);
+
+        return true;
     }
 
     private void OnDeleteNodeClick(object? sender, RoutedEventArgs e)
@@ -3449,6 +3617,7 @@ public partial class PlcLadderView : UserControl
         TxtNewTagComment.Watermark = LocalizationManager.Get("Str.Plc.AvTagCommentWatermark");
         RefreshDbLocalizedTexts();
         ApplyThemeChrome();
+        UpdateDownloadPendingVisual();
         UpdateSelectionStatusBar();
         if (_plc is not null && TabLadderPanel.IsVisible)
         {

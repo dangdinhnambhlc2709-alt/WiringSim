@@ -766,6 +766,137 @@ public class LayoutAndMobileUxTests
         Assert.Equal(new[] { "Str.Dialog.Apply" }, strKeysInMethod);
     }
 
+    [Fact]
+    public void S86_PlcLadderView_NodeEditorValidation_PtChips_MovePicker_AndWpfEdgeParity()
+    {
+        string repoRoot = FindRepoRoot();
+        string plcAxamlRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8);
+        string plcAxaml = StripXmlComments(plcAxamlRaw);
+        string plcCsRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8);
+        string plcCs = StripCSharpCommentsPreservingStrings(plcCsRaw);
+        string wpfGraphRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim", "UI", "Controls", "PlcLadderEditorControl.GraphCanvas.cs"), Encoding.UTF8);
+        string wpfGraph = StripCSharpCommentsPreservingStrings(wpfGraphRaw);
+
+        // 1. TxtNodeEditError inside NodeEditorCard Grid.Row="1" scrollable StackPanel using DangerRedBrush (0 banned hex)
+        int nodeCardIdx = plcAxaml.IndexOf("x:Name=\"NodeEditorCard\"", StringComparison.Ordinal);
+        Assert.True(nodeCardIdx >= 0, "NodeEditorCard not found in PlcLadderView.axaml.");
+        string nodeCardSlice = plcAxaml[nodeCardIdx..];
+        int dynPinsIdx = nodeCardSlice.IndexOf("x:Name=\"DynamicPinEditorsHost\"", StringComparison.Ordinal);
+        int errTextIdx = nodeCardSlice.IndexOf("x:Name=\"TxtNodeEditError\"", StringComparison.Ordinal);
+        int row2Idx = nodeCardSlice.IndexOf("Grid.Row=\"2\"", StringComparison.Ordinal);
+        Assert.True(dynPinsIdx >= 0 && errTextIdx > dynPinsIdx && row2Idx > errTextIdx,
+            "TxtNodeEditError must sit inside Grid.Row=\"1\" below DynamicPinEditorsHost and above Grid.Row=\"2\".");
+        string errTagSlice = nodeCardSlice[errTextIdx..row2Idx];
+        Assert.Contains("Foreground=\"{DynamicResource DangerRedBrush}\"", errTagSlice, StringComparison.Ordinal);
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+            Assert.DoesNotContain(bannedHex, errTagSlice, StringComparison.OrdinalIgnoreCase);
+
+        // 2. OnSaveNodeEditClick validates PT (TryNormalizeTimeShorthand + IsValidTimeOperand), 1-based netNum, ShowNodeEditError before PushUndoSnapshot
+        string saveBody = ExtractMethodBody(plcCs, "private void OnSaveNodeEditClick(");
+        Assert.Contains("TryNormalizeTimeShorthand(", saveBody, StringComparison.Ordinal);
+        Assert.Contains("IsValidTimeOperand(", saveBody, StringComparison.Ordinal);
+        Assert.Contains("Str.Plc.ErrInvalidPt", saveBody, StringComparison.Ordinal);
+        Assert.Contains("Math.Clamp(_selectedNetworkIndex", saveBody, StringComparison.Ordinal);
+        Assert.Contains("ShowNodeEditError(", saveBody, StringComparison.Ordinal);
+        int lastShowErrIdx = saveBody.LastIndexOf("ShowNodeEditError(", StringComparison.Ordinal);
+        int undoIdx = saveBody.IndexOf("PushUndoSnapshot();", StringComparison.Ordinal);
+        Assert.True(lastShowErrIdx >= 0 && undoIdx > lastShowErrIdx,
+            "All validation ShowNodeEditError branches must execute and return before PushUndoSnapshot().");
+
+        string showErrBody = ExtractMethodBody(plcCs, "private void ShowNodeEditError(");
+        Assert.Contains("TxtNodeEditError.IsVisible = true;", showErrBody, StringComparison.Ordinal);
+        Assert.Contains("tokens[\"DangerRedBrush\"]", showErrBody, StringComparison.Ordinal);
+
+        string openEditorBody = ExtractMethodBody(plcCs, "private void OpenGraphNodeEditor(");
+        Assert.Contains("ClearNodeEditError();", openEditorBody, StringComparison.Ordinal);
+        string addPinRowBody = ExtractMethodBody(plcCs, "private void AddDynamicPinRow(");
+        Assert.Contains("tb.TextChanged +=", addPinRowBody, StringComparison.Ordinal);
+        Assert.Contains("ClearNodeEditError();", addPinRowBody, StringComparison.Ordinal);
+
+        // 3. OpenGraphNodeEditor calls SwitchContactKind with _plc.DraftProgram after S52 short-circuit
+        int switchIdx = openEditorBody.IndexOf("SwitchContactKind(_editingGraphNode, cKind, _plc.DraftProgram);", StringComparison.Ordinal);
+        int s52GuardIdx = openEditorBody.IndexOf("_editingGraphNode.Kind == cKind", StringComparison.Ordinal);
+        Assert.True(s52GuardIdx >= 0 && switchIdx > s52GuardIdx,
+            "OpenGraphNodeEditor must call SwitchContactKind(_editingGraphNode, cKind, _plc.DraftProgram) after S52 short-circuit.");
+
+        // 4. BuildQuickTagAndConstChips filters Time chips on PT, refreshes on HighlightActivePinBox, keeps AddChipButton(Panel host,...), and includes Move In/Out1
+        string chipsBody = ExtractMethodBody(plcCs, "private void BuildQuickTagAndConstChips(");
+        Assert.Contains("PlcPinNames.Pt", chipsBody, StringComparison.Ordinal);
+        Assert.Contains("\"T#500ms\"", chipsBody, StringComparison.Ordinal);
+        Assert.Contains("PlcPinNames.In", chipsBody, StringComparison.Ordinal);
+        Assert.Contains("PlcPinNames.Out1", chipsBody, StringComparison.Ordinal);
+
+        string highlightBody = ExtractMethodBody(plcCs, "private void HighlightActivePinBox(");
+        Assert.Contains("BuildQuickTagAndConstChips();", highlightBody, StringComparison.Ordinal);
+        Assert.Contains("private static void AddChipButton(Panel host,", plcCs, StringComparison.Ordinal);
+
+        // 5. All 4 WPF SwitchContactKind call sites pass a 3rd DraftProgram argument (0 two-arg calls left)
+        var wpfSwitchCalls = Regex.Matches(wpfGraph, @"LadderGraphEditorService\.SwitchContactKind\(([^;]+)\);");
+        Assert.Equal(4, wpfSwitchCalls.Count);
+        foreach (Match m in wpfSwitchCalls)
+        {
+            string args = m.Groups[1].Value;
+            Assert.Contains("DraftProgram", args, StringComparison.Ordinal);
+            Assert.Equal(2, args.Count(ch => ch == ','));
+        }
+    }
+
+    [Fact]
+    public void S87_PlcLadderView_StatusBarGlyph_DownloadPendingCue_AndAutoIntHeader()
+    {
+        string repoRoot = FindRepoRoot();
+        string plcAxamlRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml"), Encoding.UTF8);
+        string plcAxaml = StripXmlComments(plcAxamlRaw);
+        string plcCsRaw = File.ReadAllText(Path.Combine(repoRoot, "WiringSim.Avalonia", "Views", "PlcLadderView.axaml.cs"), Encoding.UTF8);
+        string plcCs = StripCSharpCommentsPreservingStrings(plcCsRaw);
+
+        // 1. UpdateSelectionStatusBar routes IsInlineGlyph through FormatInlineGlyph(
+        string statusBody = ExtractMethodBody(plcCs, "private void UpdateSelectionStatusBar(");
+        Assert.Contains("IsInlineGlyph", statusBody, StringComparison.Ordinal);
+        Assert.Contains("FormatInlineGlyph(_selectedGraphNode.Kind)", statusBody, StringComparison.Ordinal);
+
+        // 2. DownloadPendingDot inside BtnDownload using AccentWarningBrush (0 banned hex)
+        int btnDlIdx = plcAxaml.IndexOf("x:Name=\"BtnDownload\"", StringComparison.Ordinal);
+        Assert.True(btnDlIdx >= 0, "BtnDownload not found in PlcLadderView.axaml.");
+        int btnDlEndIdx = plcAxaml.IndexOf("</Button>", btnDlIdx, StringComparison.Ordinal);
+        Assert.True(btnDlEndIdx > btnDlIdx);
+        string btnDlSlice = plcAxaml[btnDlIdx..btnDlEndIdx];
+        Assert.Contains("x:Name=\"DownloadPendingDot\"", btnDlSlice, StringComparison.Ordinal);
+        Assert.Contains("Background=\"{DynamicResource AccentWarningBrush}\"", btnDlSlice, StringComparison.Ordinal);
+        foreach (string bannedHex in new[] { "#2DD4BF", "#FDE047", "#FCA5A5" })
+            Assert.DoesNotContain(bannedHex, btnDlSlice, StringComparison.OrdinalIgnoreCase);
+
+        // 3. UpdateDownloadPendingVisual defined and invoked in NotifyModified, OnDownloadClick, BindPlc, RefreshLocalizedTexts
+        string pendingBody = ExtractMethodBody(plcCs, "private void UpdateDownloadPendingVisual(");
+        Assert.Contains("HasPendingDownload", pendingBody, StringComparison.Ordinal);
+        Assert.Contains("DownloadPendingDot.IsVisible", pendingBody, StringComparison.Ordinal);
+        Assert.Contains("Str.Plc.OnlineOutOfSyncTip", pendingBody, StringComparison.Ordinal);
+        Assert.Contains("Str.Plc.DownloadTip", pendingBody, StringComparison.Ordinal);
+
+        Assert.Contains("UpdateDownloadPendingVisual();", ExtractMethodBody(plcCs, "private void NotifyModified("), StringComparison.Ordinal);
+        Assert.Contains("UpdateDownloadPendingVisual();", ExtractMethodBody(plcCs, "private void OnDownloadClick("), StringComparison.Ordinal);
+        Assert.Contains("UpdateDownloadPendingVisual();", ExtractMethodBody(plcCs, "public void BindPlc("), StringComparison.Ordinal);
+        Assert.Contains("UpdateDownloadPendingVisual();", ExtractMethodBody(plcCs, "private void RefreshLocalizedTexts("), StringComparison.Ordinal);
+
+        // Must NOT use Str.Plc.OnlineOutOfSync (which contains U+2260)
+        Assert.DoesNotContain("\"Str.Plc.OnlineOutOfSync\"", plcCs, StringComparison.Ordinal);
+
+        // 4. BtnOnline dims when !powered (Opacity 0.62 and PlcGreen gated on powered)
+        string liveBody = ExtractMethodBody(plcCs, "public void RefreshLiveState(");
+        Assert.Contains("BtnOnline.Opacity", liveBody, StringComparison.Ordinal);
+        Assert.Contains("0.62", liveBody, StringComparison.Ordinal);
+        Assert.Contains("BtnOnline.Classes.Set(\"PlcGreen\", _onlineMonitoring && powered);", liveBody, StringComparison.Ordinal);
+
+        string toggleOnlineBody = ExtractMethodBody(plcCs, "private void OnToggleOnlineClick(");
+        Assert.Contains("BtnOnline.Opacity", toggleOnlineBody, StringComparison.Ordinal);
+        Assert.Contains("BtnOnline.Classes.Set(\"PlcGreen\", _onlineMonitoring && powered);", toggleOnlineBody, StringComparison.Ordinal);
+
+        // 5. GetBoxSubHeaderTypeLabel returns "Auto (Int)" and 0 "Auto (DInt)" remains
+        string subHdrBody = ExtractMethodBody(plcCs, "private string GetBoxSubHeaderTypeLabel(");
+        Assert.Contains("\"Auto (Int)\"", subHdrBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("Auto (DInt)", plcCs, StringComparison.Ordinal);
+    }
+
     private static string StripXmlComments(string source) =>
         Regex.Replace(source, @"<!--[\s\S]*?-->", string.Empty);
 

@@ -1965,7 +1965,7 @@ public partial class PlcLadderEditorControl
                 CloseInPlaceContactSwitcherPopup();
                 if (node.Kind == captured) return;
                 PushUndoSnapshot();
-                LadderGraphEditorService.SwitchContactKind(node, captured);
+                LadderGraphEditorService.SwitchContactKind(node, captured, _plc?.DraftProgram);
                 NotifyProgramChanged();
                 RenderNetworks();
                 UpdatePropertyBarForSelectedNode();
@@ -3485,7 +3485,7 @@ public partial class PlcLadderEditorControl
                 sub.Click += (_, _) =>
                 {
                     PushUndoSnapshot();
-                    LadderGraphEditorService.SwitchContactKind(node, ck);
+                    LadderGraphEditorService.SwitchContactKind(node, ck, _plc?.DraftProgram);
                     NotifyProgramChanged();
                     RenderNetworks();
                 };
@@ -4111,7 +4111,7 @@ public partial class PlcLadderEditorControl
                 {
                     e.Handled = true;
                     PushUndoSnapshot();
-                    LadderGraphEditorService.SwitchContactKind(node, captured);
+                    LadderGraphEditorService.SwitchContactKind(node, captured, _plc?.DraftProgram);
                     _inPlaceSwitcherNodeId = null;
                     NotifyProgramChanged();
                     RenderNetworks();
